@@ -746,6 +746,56 @@ function preloadWheelStripThumbs() {
   }
 }
 
+// The settled strip trails the drag cursor by one window: it only rebuilds on
+// settle (or when the cursor crosses the recenter gap), so every rebuild used
+// to pay a fresh round of thumbnail round-trips for pages the wheel had
+// already passed. Warm the browser cache around the LIVE cursor while the drag
+// is in flight; the rebuild that follows a settle then finds its thumbnails
+// cached instead of queueing them behind the reader's own page request.
+const wheelLookAheadLoaders = new Map();
+const WHEEL_LOOK_AHEAD_DEBOUNCE_MS = 120;
+const WHEEL_LOOK_AHEAD_MAX = 64;
+let wheelLookAheadTimer = 0;
+function resetWheelLookAhead() {
+  if (wheelLookAheadTimer) window.clearTimeout(wheelLookAheadTimer);
+  wheelLookAheadTimer = 0;
+  for (const img of wheelLookAheadLoaders.values()) {
+    try {
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+    } catch {
+      // ignore
+    }
+  }
+  wheelLookAheadLoaders.clear();
+}
+function preloadWheelLookAhead(livePage) {
+  if (wheelLookAheadTimer) window.clearTimeout(wheelLookAheadTimer);
+  wheelLookAheadTimer = window.setTimeout(() => {
+    wheelLookAheadTimer = 0;
+    const max = Math.max(1, Number(totalPages.value || 1));
+    const range = Number(wheelRange.value || 4);
+    const center = Math.max(1, Math.min(max, Math.round(Number(livePage || 1))));
+    const start = Math.max(1, center - range - 2);
+    const end = Math.min(max, center + range + 2);
+    for (let p = start; p <= end; p += 1) {
+      if (wheelLookAheadLoaders.has(p)) continue;
+      const src = pageThumbUrl(p);
+      if (!src) continue;
+      const img = new Image();
+      img.decoding = "async";
+      img.src = src;
+      wheelLookAheadLoaders.set(p, img);
+      // A long drag walks hundreds of pages; keep only the recent tail warm.
+      while (wheelLookAheadLoaders.size > WHEEL_LOOK_AHEAD_MAX) {
+        const oldest = wheelLookAheadLoaders.keys().next().value;
+        wheelLookAheadLoaders.delete(oldest);
+      }
+    }
+  }, WHEEL_LOOK_AHEAD_DEBOUNCE_MS);
+}
+
 function pageFromRoute() {
   const p = Number(route.query.page || 1);
   if (!Number.isFinite(p) || p < 1) return 1;
@@ -1029,6 +1079,7 @@ function onWheelPreviewPage(page) {
   } else {
     armWheelStripSettle();
   }
+  preloadWheelLookAhead(clamped);
 }
 
 // Long enough that a flick does not emit its whole path, short enough that
@@ -1344,6 +1395,7 @@ async function loadManifest() {
     return;
   }
   resetWheelThumbPreload();
+  resetWheelLookAhead();
   const startPage = Math.max(1, Number(pageFromRoute() || 1));
   try {
     const sess = await openReaderSession(arcid.value, { page: startPage, ahead: localPreloadCount.value });
@@ -1523,6 +1575,7 @@ onBeforeUnmount(() => {
   localPrefetchSeen.clear();
   clearWheelStripSettle();
   resetWheelThumbPreload();
+  resetWheelLookAhead();
   clearLocalReaderStatusPolling();
   closeLocalReaderSession().catch(() => null);
   disposeContinuousScroll();

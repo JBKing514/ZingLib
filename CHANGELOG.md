@@ -10,6 +10,11 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
+## [1.2.3-beta] - 2026-12-13
+
+- perf(feed): decode covers async so re-acquired thumbnails stay off the main thread
+- perf(reader): pre-warm wheel thumbnails around the live drag cursor
+
 ## [1.2.2] - 2026-11-24
 
 - Fixed the CSRF mismatch after a long-lived session is refreshed: /api/auth/csrf issues a new token, but auth_guard's post-route cookie refresh overwrote it with the old token from the request. The browser then held one token while the page sent another, so mutating requests such as PUT /api/config answered 403 (including over a Tailscale HTTPS proxy). The guard now keeps the token the route just issued, and the client reads the non-HttpOnly `zgl_csrf` cookie at request time so multiple tabs cannot send a stale in-memory token.

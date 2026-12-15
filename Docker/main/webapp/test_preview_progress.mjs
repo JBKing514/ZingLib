@@ -76,10 +76,11 @@ function makeTeardown(body) {
   // Every call the real teardown makes has to be stubbed here by name: this runs
   // the source slice, so a new cleanup step shows up as a ReferenceError rather
   // than as a silently missing assertion. `clearWheelStripSettle` joined the list
-  // with the v1.0.3 wheel-thumbnail work.
+  // with the v1.0.3 wheel-thumbnail work, and `resetWheelLookAhead` with the
+  // v1.2.3-beta wheel look-ahead preload.
   for (const name of ["clearLongPressTimer", "clearBookmarkSyncTimer", "clearReadQualifyTimer",
     "clearPagedProgressTimer", "clearWheelStripSettle", "resetWheelThumbPreload",
-    "clearLocalReaderStatusPolling", "disposeContinuousScroll"]) {
+    "resetWheelLookAhead", "clearLocalReaderStatusPolling", "disposeContinuousScroll"]) {
     context[name] = () => {};
   }
   const start = reader.lastIndexOf("onBeforeUnmount(() => {");

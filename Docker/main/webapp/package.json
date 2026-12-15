@@ -1,7 +1,7 @@
 {
   "name": "zinglib-webui",
   "private": true,
-  "version": "1.2.1",
+  "version": "1.2.3-beta",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -23,5 +23,8 @@
     "vite": "^7.3.8",
     "vite-plugin-pwa": "^2.0.0",
     "vite-plugin-vuetify": "^2.1.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
   }
 }

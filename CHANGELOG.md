@@ -10,7 +10,7 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
-## [1.2.3-beta] - 2026-12-13
+## [1.2.3] - 2026-12-15
 
 - perf(feed): decode covers async so re-acquired thumbnails stay off the main thread
 - perf(reader): pre-warm wheel thumbnails around the live drag cursor

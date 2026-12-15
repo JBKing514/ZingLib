@@ -10,6 +10,12 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
+## [1.2.4-beta] - 2026-12-15
+
+- deps(ci): bump actions/setup-node to 7.2.0
+- deps(py): bump fastapi, psycopg, numpy, python-multipart and httpx2
+- deps(webui): bump axios, vue-router, @vitejs/plugin-vue, vuetify and vite
+
 ## [1.2.3] - 2026-12-15
 
 - perf(feed): decode covers async so re-acquired thumbnails stay off the main thread

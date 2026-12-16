@@ -10,7 +10,7 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
-## [1.2.4-beta] - 2026-12-16
+## [1.2.4] - 2026-12-16
 
 - fix(theme): OLED pure-black mode no longer paints the reader grey -- the canvas, load card, navigation wheel, top bar, end panel, long-press search overlay and quick-settings menu all drop to true black under `html.zgl-theme-oled`, and `.v-main` loses its radial glow gradients in that mode (private mode keeps its own palette).
 - fix(theme): every registered theme now carries the complete Vuetify 4 semantic set (`surface-variant`, `surface-light`, `surface-bright`, `on-*` and full `variables`), so dark/OLED cards, dialogs and menus no longer fall back to the default light-grey `#c8c8c8` surface-variant or the white elevation overlay.

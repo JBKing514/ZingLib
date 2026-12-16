@@ -253,9 +253,66 @@
       <v-col cols="12" md="4"><v-select v-model="config.DATA_UI_THEME_PRESET" :items="themeOptions" item-title="title" item-value="value" :label="t('settings.ui.theme_preset')" variant="outlined" density="compact" color="primary" hide-details /></v-col>
       <v-col cols="12" md="4"><v-switch v-model="config.DATA_UI_THEME_OLED" :label="t('settings.ui.theme_oled')" color="primary" inset hide-details /></v-col>
 
-      <v-col cols="12" md="4"><v-text-field v-model="config.DATA_UI_THEME_CUSTOM_PRIMARY" :label="t('settings.ui.custom_primary')" type="color" variant="outlined" density="compact" color="primary" hide-details /></v-col>
-      <v-col cols="12" md="4"><v-text-field v-model="config.DATA_UI_THEME_CUSTOM_SECONDARY" :label="t('settings.ui.custom_secondary')" type="color" variant="outlined" density="compact" color="primary" hide-details /></v-col>
-      <v-col cols="12" md="4"><v-text-field v-model="config.DATA_UI_THEME_CUSTOM_ACCENT" :label="t('settings.ui.custom_accent')" type="color" variant="outlined" density="compact" color="primary" hide-details /></v-col>
+      <v-col cols="12" md="4">
+        <v-text-field
+          v-model="config.DATA_UI_THEME_CUSTOM_PRIMARY"
+          :label="t('settings.ui.custom_primary')"
+          type="color"
+          variant="outlined"
+          density="compact"
+          color="primary"
+          hide-details
+          @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_PRIMARY')"
+        />
+      </v-col>
+      <v-col cols="12" md="4">
+        <v-text-field
+          v-model="config.DATA_UI_THEME_CUSTOM_SECONDARY"
+          :label="t('settings.ui.custom_secondary')"
+          type="color"
+          variant="outlined"
+          density="compact"
+          color="primary"
+          hide-details
+          @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_SECONDARY')"
+        />
+      </v-col>
+      <v-col cols="12" md="4">
+        <v-text-field
+          v-model="config.DATA_UI_THEME_CUSTOM_ACCENT"
+          :label="t('settings.ui.custom_accent')"
+          type="color"
+          variant="outlined"
+          density="compact"
+          color="primary"
+          hide-details
+          @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_ACCENT')"
+        />
+      </v-col>
+      <v-col cols="12">
+        <div class="custom-color-preview">
+          <span
+            class="custom-color-swatch"
+            :style="{ background: config.DATA_UI_THEME_CUSTOM_PRIMARY || '#2563eb' }"
+            :title="config.DATA_UI_THEME_CUSTOM_PRIMARY || '#2563eb'"
+          ></span>
+          <span
+            class="custom-color-swatch"
+            :style="{ background: config.DATA_UI_THEME_CUSTOM_SECONDARY || '#0ea5e9' }"
+            :title="config.DATA_UI_THEME_CUSTOM_SECONDARY || '#0ea5e9'"
+          ></span>
+          <span
+            class="custom-color-swatch"
+            :style="{ background: config.DATA_UI_THEME_CUSTOM_ACCENT || '#f59e0b' }"
+            :title="config.DATA_UI_THEME_CUSTOM_ACCENT || '#f59e0b'"
+          ></span>
+          <span class="text-caption text-medium-emphasis">{{ t('settings.ui.custom_colors_current') }}</span>
+        </div>
+        <div v-if="config.DATA_UI_THEME_PRESET !== 'custom'" class="custom-color-hint text-caption text-medium-emphasis">
+          <v-icon size="14" class="mr-1">mdi-palette-outline</v-icon>
+          {{ t('settings.ui.custom_colors_hint') }}
+        </div>
+      </v-col>
     </v-row>
   </v-card>
 
@@ -301,9 +358,11 @@
 
 <script>
 import { computed, onMounted, ref, watch } from "vue";
+import { storeToRefs } from "pinia";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useAppStore } from "../../stores/appStore";
 import { verifyPassword, validateSetupDb } from "../../api";
+import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../../utils/themePalette";
 
 /**
  * The database coordinates, in the order the panel binds them.
@@ -618,6 +677,29 @@ export default {
       }
     }
 
+    // --- custom palette -------------------------------------------------------
+    // Editing any of the three swatches means the user wants *these* colours,
+    // so the preset switches to `custom` -- the only preset that renders them.
+    // Without the automatic switch the pickers silently did nothing under a
+    // fixed preset, which is how "custom colours never worked" shipped.
+    const CUSTOM_COLOR_FALLBACKS = {
+      DATA_UI_THEME_CUSTOM_PRIMARY: CUSTOM_THEME_DEFAULT_COLORS.primary,
+      DATA_UI_THEME_CUSTOM_SECONDARY: CUSTOM_THEME_DEFAULT_COLORS.secondary,
+      DATA_UI_THEME_CUSTOM_ACCENT: CUSTOM_THEME_DEFAULT_COLORS.accent,
+    };
+
+    function onCustomColorChanged(key) {
+      const raw = String(settingsStore.config?.[key] || "").trim();
+      const normalized = normalizeHexColor(raw, CUSTOM_COLOR_FALLBACKS[key]);
+      // `<input type="color">` already emits `#rrggbb`, but a pasted or
+      // restored value may not; normalise so the theme builder and the
+      // input never disagree.
+      if (normalized !== raw) settingsStore.config[key] = normalized;
+      if (settingsStore.config.DATA_UI_THEME_PRESET !== "custom") {
+        settingsStore.config.DATA_UI_THEME_PRESET = "custom";
+      }
+    }
+
     function cancelUnlock() {
       unlockDialog.value = false;
       unlockPassword.value = "";
@@ -644,6 +726,14 @@ export default {
 
     return {
       ...settingsStore,
+      // The spread above *unwraps* the store's refs at setup time: `config`
+      // would be captured as the initial `{}` and stay there even after
+      // `loadConfigData()` replaces it -- so a refresh on /settings/general
+      // left every theme/preset/custom-colour control bound to a dead object
+      // (edits neither rendered nor auto-saved). storeToRefs re-exports the
+      // live refs, and they win because they are spread last.
+      ...storeToRefs(settingsStore),
+      onCustomColorChanged,
       isRecoveryMode,
       authUser,
       settingsUnlocked,
@@ -682,5 +772,28 @@ export default {
 .danger-zone-locked {
   opacity: 0.6;
   pointer-events: none;
+}
+
+/* Live preview of the three custom colours, so the auto-save + auto-switch
+   behaviour above is visible instead of silent. */
+.custom-color-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.custom-color-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(127, 127, 127, 0.4);
+  display: inline-block;
+}
+
+.custom-color-hint {
+  display: flex;
+  align-items: center;
+  margin-top: 6px;
 }
 </style>

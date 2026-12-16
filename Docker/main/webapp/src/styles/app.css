@@ -40,6 +40,21 @@ body,
     rgb(var(--v-theme-background));
 }
 
+/* OLED pure-black mode (ZING-5): the two radial glows above tinted .v-main
+    even when the theme's own background is #000000, so pure-black mode
+    replaces the whole treatment with true black. Private mode keeps its own
+    palette (and the gradient chrome), hence the exclusion. */
+html.zgl-theme-oled #app:not(.zgl-private-mode) .v-main {
+  background: #000000;
+}
+
+/* The reader's quick-settings dropdown is teleported outside the Vuetify
+    theme class; pin it to true black under OLED so it never shows a grey
+    surface over the black canvas. */
+html.zgl-theme-oled .reader-quick-settings-menu {
+  background-color: #000000;
+}
+
 img,
 video,
 canvas {
@@ -554,14 +569,19 @@ canvas {
   background: rgba(var(--v-theme-surface), 0.94);
 }
 
-.v-theme--light .auth-gate-wrap {
+/* The registered theme names are modernLight / oceanLight / customLight ...
+    -- Vuetify mounts `v-theme--<name>` on the app element, so the old
+    literal light-theme-name selector never matched anything.
+    `html.zgl-theme-light` is synced by useThemeManager on every resolution
+    and reaches teleported overlays too. */
+html.zgl-theme-light .auth-gate-wrap {
   background:
     radial-gradient(circle at 12% 20%, rgba(var(--v-theme-primary), 0.14), transparent 34%),
     radial-gradient(circle at 82% 78%, rgba(var(--v-theme-secondary), 0.12), transparent 35%),
     linear-gradient(180deg, rgba(var(--v-theme-background), 0.98), rgba(var(--v-theme-surface), 0.96));
 }
 
-.v-theme--light .auth-gate-card {
+html.zgl-theme-light .auth-gate-card {
   border-color: rgba(var(--v-theme-on-surface), 0.14);
   background: rgba(var(--v-theme-surface), 0.98);
   box-shadow: 0 14px 30px rgba(15, 23, 42, 0.12);

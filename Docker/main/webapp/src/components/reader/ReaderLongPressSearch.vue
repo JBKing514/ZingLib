@@ -524,4 +524,12 @@ onMounted(() => {
   justify-content: center;
   color: rgba(255, 255, 255, 0.8);
 }
+
+/* OLED pure-black mode (ZING-5): the long-press overlay drops to a true-black
+   scrim. `.search-sheet` follows `--v-theme-surface` and `.result-card`
+   follows `--v-theme-surface-variant`, both of which the OLED theme sets to
+   true black / near-black. */
+:global(html.zgl-theme-oled) .longpress-overlay {
+  background: rgba(0, 0, 0, 0.84);
+}
 </style>

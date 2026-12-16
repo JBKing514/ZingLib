@@ -50,6 +50,13 @@
             <v-col cols="12" md="4"><v-select v-model="setupForm.DATA_UI_THEME_MODE" :items="settings.themeModeOptions" item-title="title" item-value="value" :label="t('settings.ui.theme_mode')" /></v-col>
             <v-col cols="12" md="6"><v-select v-model="setupForm.DATA_UI_THEME_PRESET" :items="settings.themeOptions" item-title="title" item-value="value" :label="t('settings.ui.theme_preset')" /></v-col>
             <v-col cols="12" md="6"><v-switch v-model="setupForm.DATA_UI_THEME_OLED" :label="t('settings.ui.theme_oled')" color="primary" inset hide-details /></v-col>
+            <!-- Custom palette pickers, offered exactly when the Custom preset
+                 is selected: elsewhere they would preview nothing. -->
+            <template v-if="setupForm.DATA_UI_THEME_PRESET === 'custom'">
+              <v-col cols="12" md="4"><v-text-field v-model="setupForm.DATA_UI_THEME_CUSTOM_PRIMARY" :label="t('settings.ui.custom_primary')" type="color" /></v-col>
+              <v-col cols="12" md="4"><v-text-field v-model="setupForm.DATA_UI_THEME_CUSTOM_SECONDARY" :label="t('settings.ui.custom_secondary')" type="color" /></v-col>
+              <v-col cols="12" md="4"><v-text-field v-model="setupForm.DATA_UI_THEME_CUSTOM_ACCENT" :label="t('settings.ui.custom_accent')" type="color" /></v-col>
+            </template>
           </v-row>
         </v-window-item>
 
@@ -234,6 +241,7 @@ import { useAppStore } from "../stores/appStore";
 import { useLayoutStore } from "../stores/layoutStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { apiErrorMessage, MIN_PASSWORD_LENGTH, MIN_USERNAME_LENGTH } from "../utils/apiErrors";
+import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../utils/themePalette";
 // Served from `public/ico/` so the PWA manifest and the in-app chrome share it.
 const brandLogo = "/ico/ZingLibLogo_128.png";
 
@@ -379,6 +387,9 @@ const setupForm = reactive({
   DATA_UI_THEME_MODE: "system",
   DATA_UI_THEME_PRESET: "modern",
   DATA_UI_THEME_OLED: false,
+  DATA_UI_THEME_CUSTOM_PRIMARY: CUSTOM_THEME_DEFAULT_COLORS.primary,
+  DATA_UI_THEME_CUSTOM_SECONDARY: CUSTOM_THEME_DEFAULT_COLORS.secondary,
+  DATA_UI_THEME_CUSTOM_ACCENT: CUSTOM_THEME_DEFAULT_COLORS.accent,
   POSTGRES_HOST: "localhost",
   POSTGRES_PORT: 5432,
   POSTGRES_DB: "zinglib_library",
@@ -414,6 +425,12 @@ function syncUiPreview() {
   settings.config.DATA_UI_THEME_MODE = String(setupForm.DATA_UI_THEME_MODE || "system");
   settings.config.DATA_UI_THEME_PRESET = String(setupForm.DATA_UI_THEME_PRESET || "modern");
   settings.config.DATA_UI_THEME_OLED = !!setupForm.DATA_UI_THEME_OLED;
+  // The wizard offers the Custom preset, so it must also carry the three
+  // custom colours -- otherwise choosing Custom here previewed the default
+  // palette and the picks were lost on finish.
+  settings.config.DATA_UI_THEME_CUSTOM_PRIMARY = normalizeHexColor(setupForm.DATA_UI_THEME_CUSTOM_PRIMARY, CUSTOM_THEME_DEFAULT_COLORS.primary);
+  settings.config.DATA_UI_THEME_CUSTOM_SECONDARY = normalizeHexColor(setupForm.DATA_UI_THEME_CUSTOM_SECONDARY, CUSTOM_THEME_DEFAULT_COLORS.secondary);
+  settings.config.DATA_UI_THEME_CUSTOM_ACCENT = normalizeHexColor(setupForm.DATA_UI_THEME_CUSTOM_ACCENT, CUSTOM_THEME_DEFAULT_COLORS.accent);
 }
 
 function onWelcomeMouseMove(e) {
@@ -528,6 +545,9 @@ watch(
       DATA_UI_THEME_MODE: settings.config.DATA_UI_THEME_MODE || setupForm.DATA_UI_THEME_MODE,
       DATA_UI_THEME_PRESET: settings.config.DATA_UI_THEME_PRESET || setupForm.DATA_UI_THEME_PRESET,
       DATA_UI_THEME_OLED: !!settings.config.DATA_UI_THEME_OLED,
+      DATA_UI_THEME_CUSTOM_PRIMARY: normalizeHexColor(settings.config.DATA_UI_THEME_CUSTOM_PRIMARY, CUSTOM_THEME_DEFAULT_COLORS.primary),
+      DATA_UI_THEME_CUSTOM_SECONDARY: normalizeHexColor(settings.config.DATA_UI_THEME_CUSTOM_SECONDARY, CUSTOM_THEME_DEFAULT_COLORS.secondary),
+      DATA_UI_THEME_CUSTOM_ACCENT: normalizeHexColor(settings.config.DATA_UI_THEME_CUSTOM_ACCENT, CUSTOM_THEME_DEFAULT_COLORS.accent),
       POSTGRES_HOST: settings.config.POSTGRES_HOST || setupForm.POSTGRES_HOST,
       POSTGRES_PORT: Number(settings.config.POSTGRES_PORT || setupForm.POSTGRES_PORT),
       POSTGRES_DB: settings.config.POSTGRES_DB || setupForm.POSTGRES_DB,
@@ -562,6 +582,9 @@ watch(() => setupForm.DATA_UI_TIMEZONE, syncUiPreview);
 watch(() => setupForm.DATA_UI_THEME_MODE, syncUiPreview);
 watch(() => setupForm.DATA_UI_THEME_PRESET, syncUiPreview);
 watch(() => setupForm.DATA_UI_THEME_OLED, syncUiPreview);
+watch(() => setupForm.DATA_UI_THEME_CUSTOM_PRIMARY, syncUiPreview);
+watch(() => setupForm.DATA_UI_THEME_CUSTOM_SECONDARY, syncUiPreview);
+watch(() => setupForm.DATA_UI_THEME_CUSTOM_ACCENT, syncUiPreview);
 watch(
   () => ({
     status: String(settings.siglipDownload?.status || ""),
@@ -823,7 +846,7 @@ onBeforeUnmount(() => {
   background: linear-gradient(160deg, rgba(var(--v-theme-surface), 0.98), rgba(var(--v-theme-background), 0.98));
 }
 
-:global(.v-theme--light) .setup-wizard-wrap {
+:global(html.zgl-theme-light .setup-wizard-wrap) {
   background: linear-gradient(160deg, rgba(var(--v-theme-background), 0.98), rgba(var(--v-theme-surface), 0.98));
 }
 
@@ -854,7 +877,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-:global(.v-theme--light) .setup-welcome-foreground {
+:global(html.zgl-theme-light .setup-welcome-foreground) {
   background: radial-gradient(closest-side, rgba(var(--v-theme-surface), 0.96) 34%, rgba(var(--v-theme-surface), 0) 100%);
 }
 .setup-welcome-logo,
@@ -886,7 +909,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.35);
 }
 
-:global(.v-theme--light) .first-run-guide-card {
+:global(html.zgl-theme-light .first-run-guide-card) {
   box-shadow: 0 16px 34px rgba(15, 23, 42, 0.12);
 }
 

@@ -811,11 +811,11 @@ onBeforeUnmount(() => {
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.02), rgba(0, 0, 0, 0.35));
 }
 
-:global(.v-theme--light) .preview-thumb-item.masked::after {
+:global(html.zgl-theme-light .preview-thumb-item.masked::after) {
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.05), rgba(148, 163, 184, 0.28));
 }
 
-:global(.v-theme--light) .preview-thumb-item {
+:global(html.zgl-theme-light .preview-thumb-item) {
   background: linear-gradient(180deg, rgba(241, 245, 249, 0.72), rgba(226, 232, 240, 0.92));
 }
 

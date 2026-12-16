@@ -23,6 +23,7 @@ import { useToastStore } from "./useToastStore";
 import { useControlStore } from "./controlStore";
 import { useAppStore } from "./appStore";
 import { parseCsv } from "../utils/helpers";
+import { normalizeHexColor } from "../utils/themePalette";
 import {
   BUILTIN_LOCAL_CATEGORY_DEFS,
   buildEffectiveCategoryDefs,
@@ -428,9 +429,13 @@ export const useSettingsStore = defineStore("settings", () => {
     if (!config.value.DATA_UI_THEME_MODE) config.value.DATA_UI_THEME_MODE = "system";
     if (!config.value.DATA_UI_THEME_PRESET) config.value.DATA_UI_THEME_PRESET = "modern";
     if (!config.value.DATA_UI_TIMEZONE) config.value.DATA_UI_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    if (!config.value.DATA_UI_THEME_CUSTOM_PRIMARY) config.value.DATA_UI_THEME_CUSTOM_PRIMARY = "#2563eb";
-    if (!config.value.DATA_UI_THEME_CUSTOM_SECONDARY) config.value.DATA_UI_THEME_CUSTOM_SECONDARY = "#0ea5e9";
-    if (!config.value.DATA_UI_THEME_CUSTOM_ACCENT) config.value.DATA_UI_THEME_CUSTOM_ACCENT = "#f59e0b";
+    // `<input type="color">` only accepts `#rrggbb`: normalise on load so a
+    // stray `#FFF`, an upper-case value or an empty string cannot break the
+    // picker (and keeps the theme builder's inputs canonical). Existing
+    // server values are kept; only case / 3-digit forms / empties are fixed.
+    config.value.DATA_UI_THEME_CUSTOM_PRIMARY = normalizeHexColor(config.value.DATA_UI_THEME_CUSTOM_PRIMARY, "#2563eb");
+    config.value.DATA_UI_THEME_CUSTOM_SECONDARY = normalizeHexColor(config.value.DATA_UI_THEME_CUSTOM_SECONDARY, "#0ea5e9");
+    config.value.DATA_UI_THEME_CUSTOM_ACCENT = normalizeHexColor(config.value.DATA_UI_THEME_CUSTOM_ACCENT, "#f59e0b");
     if (config.value.REC_TEMPERATURE === undefined || config.value.REC_TEMPERATURE === null || config.value.REC_TEMPERATURE === "") {
       config.value.REC_TEMPERATURE = 0.3;
     }

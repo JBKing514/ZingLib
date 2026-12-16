@@ -722,6 +722,8 @@
   "settings.ui.custom_primary": "Custom Primary",
   "settings.ui.custom_secondary": "Custom Secondary",
   "settings.ui.custom_accent": "Custom Accent",
+  "settings.ui.custom_colors_current": "Current custom palette",
+  "settings.ui.custom_colors_hint": "Editing any custom color switches the preset to Custom and applies it live",
   "settings.rec.profile_days": "Profile Window (days)",
   "settings.rec.candidate_hours": "Recommend by Recent Taste (hours)",
   "settings.rec.cluster_k": "Cluster Centers",

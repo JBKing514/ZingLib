@@ -1011,6 +1011,12 @@ export default {
   mounted() {
     this.config.REC_SHOW_PAGE_COUNT = true;
     this.refreshTouchInteraction();
+    // Real-browser probe handle: the production build strips Vue's element
+    // metadata (`__vueParentComponent` is dev-only), so a CDP probe has no
+    // DOM route onto the feed bookkeeping. One assignment, no behaviour.
+    if (typeof window !== "undefined") {
+      window.__zingDashboardPage = this;
+    }
     if (typeof this.updateViewportFlags === "function") {
       this.updateViewportFlags();
     }
@@ -1094,6 +1100,9 @@ export default {
     this.closeLongPressPicker(true);
     this._feedCoverWindow?.dispose();
     this._feedCoverWindow = null;
+    if (typeof window !== "undefined" && window.__zingDashboardPage === this) {
+      delete window.__zingDashboardPage;
+    }
     this._saveFeedScroll();
     this._stopAutoRefreshTimer();
     window.removeEventListener("scroll", this.onFeedScroll);

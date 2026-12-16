@@ -10,8 +10,16 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
-## [1.2.4-beta] - 2026-12-15
+## [1.2.4-beta] - 2026-12-16
 
+- fix(theme): OLED pure-black mode no longer paints the reader grey -- the canvas, load card, navigation wheel, top bar, end panel, long-press search overlay and quick-settings menu all drop to true black under `html.zgl-theme-oled`, and `.v-main` loses its radial glow gradients in that mode (private mode keeps its own palette).
+- fix(theme): every registered theme now carries the complete Vuetify 4 semantic set (`surface-variant`, `surface-light`, `surface-bright`, `on-*` and full `variables`), so dark/OLED cards, dialogs and menus no longer fall back to the default light-grey `#c8c8c8` surface-variant or the white elevation overlay.
+- fix(theme): custom palettes derive through HSL contrast math instead of linear RGB shifts -- dark primary/secondary/accent reach WCAG 4.5:1 on the dark surface while keeping their hue, the light background keeps a soft tint instead of truncating to `#ffffff`, and `info` no longer gets overwritten by `accent`.
+- fix(theme): the seven dead `.v-theme--light` selectors now key off `html.zgl-theme-light` (registered theme names never produced `.v-theme--light`), restoring light-mode styling for the auth gate, setup wizard and preview thumbnails; the theme manager also syncs `zgl-theme-light/dark/oled` classes and dataset attributes on `<html>` for teleported overlays.
+- fix(settings): the general settings page keeps live store references (`storeToRefs`), so theme, preset, OLED and custom-colour controls survive a refresh on `/settings/general`; editing any custom colour normalises it, switches the preset to Custom, shows a live three-colour preview and auto-saves.
+- fix(topbar): the theme button advances the mode once per click instead of skipping two steps.
+- fix(setup): the setup wizard carries the three custom colours, backfills them from the saved config and shows the colour pickers when the Custom preset is chosen; `settingsStore` normalises custom colours to `#rrggbb` on load.
+- docs(roadmap): the patch line moves to `1.2.x` and the next minor to `1.3.0`; the shipped `1.2.0` bucket and the merged dependency chore entry are removed, and the `1.2.0` changelog section loses its stale work-in-progress line.
 - deps(ci): bump actions/setup-node to 7.2.0
 - deps(py): bump fastapi, psycopg, numpy, python-multipart and httpx2
 - deps(webui): bump axios, vue-router, @vitejs/plugin-vue, vuetify and vite
@@ -34,7 +42,6 @@ versions follow Semantic Versioning:
 
 ## [1.2.0] - 2026-11-03
 
-- Work in progress: the 1.2.0 feature set is being built on this branch; see ROADMAP.md for the bucket.
 - Added Surface Duo layouts with hinge-aware gallery grids, right-panel previews and reader spreads, plus manual layout control and an optional geometry debug overlay.
 - Filter and local-library sort dialogs stay within the left panel on dual screens. Filter categories wrap into compact text-sized buttons, keeping the default menu visible without scrolling on the tested Duo 2 landscape viewport.
 - Long-press gallery pickers keep all galleries from the current row and open within the screen where the press began, keeping selection controls clear of the hinge.

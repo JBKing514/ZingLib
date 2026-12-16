@@ -10,6 +10,13 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
+## [1.2.5-beta] - 2026-12-16
+
+- fix(feed): keep dashboard scroll and card anchor across Preview Card and reader returns
+- fix(feed): coming back from the Preview Card or the reader no longer resets the feed and jumps the scroll up -- the 30s background refresh pauses with the page and only resets the feed from the top, so the appended pages survive a reading detour.
+- fix(feed): the dashboard captures a scroll + card anchor before the Preview Card opens or the reader starts, and the close/return paths re-anchor the target card at its original viewport position (phone fullscreen, tablet drawers and the duo two-column grid all land within 2px), falling back to the exact offset when the card is gone and dropping the claim on a different list.
+- fix(feed): the reader origin payload carries the pre-detour anchor, so a full reload or remount lands on the same place; the KeepAlive activation path folds it in without re-opening the preview behind the reader's Home button.
+
 ## [1.2.4] - 2026-12-16
 
 - fix(theme): OLED pure-black mode no longer paints the reader grey -- the canvas, load card, navigation wheel, top bar, end panel, long-press search overlay and quick-settings menu all drop to true black under `html.zgl-theme-oled`, and `.v-main` loses its radial glow gradients in that mode (private mode keeps its own palette).

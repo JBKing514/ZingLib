@@ -1,0 +1,1160 @@
+// ZING-7 / v1.2.5-beta: the two halves of the "scroll jumps up when coming
+// back from the Preview Card / reader" fix, as behaviour rather than shape.
+//
+//   1. The background refresh must not reset a multi-page feed behind the
+//      user: the 30s tick pauses with <KeepAlive>, and even while the page is
+//      live it only refreshes from the top of a feed that nothing else owns
+//      (no overlay, no anchor, no deep scroll, no paged stack).
+//   2. The Preview Card / reader detour must land back exactly where the user
+//      was: an anchor (offset + target card) is captured BEFORE the pane
+//      re-lays the feed, frozen against the relayout's scroll noise, and
+//      consumed when the feed is looked at again -- by card viewport position
+//      when the card is still on screen, by exact offset when it is not.
+//
+// The real methods are sliced out of DashboardScopePage.vue and exercised in
+// a VM with a fake window; only the browser is fake.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+
+import {
+  FEED_SCROLL_SAME,
+  FEED_SCROLL_STALE,
+  classifyFeedScrollRestore,
+  clearFeedScroll,
+  forgetFeedScroll,
+  readFeedScroll,
+  writeFeedScroll,
+} from "./src/utils/feedScrollMemory.js";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const json = (value) => JSON.stringify(value);
+const SRC = read("./src/views/DashboardScopePage.vue");
+
+/** Slice a brace-balanced body, skipping any destructuring in the parameters. */
+function sliceBody(source, start, name) {
+  let parens = 0;
+  let open = -1;
+  for (let i = start; i < source.length; i += 1) {
+    const c = source[i];
+    if (c === "(") parens += 1;
+    else if (c === ")") parens -= 1;
+    else if (c === "{" && parens === 0) { open = i; break; }
+  }
+  if (open < 0) throw new Error(`no body: ${name}`);
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  throw new Error(`unbalanced: ${name}`);
+}
+
+/** Slice a `name(...) {` method or hook out of the component options. */
+function extractCallable(source, name) {
+  const decl = new RegExp(`(?:async\\s+)?function ${name}\\(`).exec(source);
+  if (decl) return sliceBody(source, decl.index, name);
+  const method = new RegExp(`^\\s*(?:async\\s+)?${name}\\(`, "m").exec(source);
+  if (!method) throw new Error(`not found: ${name}`);
+  return sliceBody(source, method.index, name);
+}
+
+/** Slice an options-API watcher body (its signature is not unique enough for extractCallable). */
+function extractWatcher(source, signature) {
+  const at = source.indexOf(signature);
+  if (at < 0) throw new Error(`watcher not found: ${signature}`);
+  return sliceBody(source, at, signature);
+}
+
+/** The AUTO_REFRESH_* constants, straight out of the component module scope. */
+function autoRefreshConstants(source) {
+  const start = source.indexOf("const AUTO_REFRESH_INTERVAL_MS");
+  const mark = source.indexOf("const AUTO_REFRESH_TOP_SLOP");
+  const end = source.indexOf("\n", mark);
+  if (start < 0 || mark <= start || end < mark) throw new Error("auto-refresh constants missing");
+  return source.slice(start, end);
+}
+
+const METHOD_NAMES = [
+  // feed scroll memory (existing + anchor-aware)
+  "_feedScrollKeyFor", "_feedRowId", "_feedSavedRowIds", "_feedLiveRowIds",
+  "_rememberFeedRowIds", "_currentScrollY", "_scrollPinnedToDocumentEnd",
+  "_saveFeedScroll", "_restoreFeedScroll", "_scrollFeedToTop", "onFeedScroll",
+  // the anchor itself
+  "_feedAnchorForCurrentFeed", "_resolveFeedAnchorEl", "_rememberFeedAnchorEl",
+  "_captureFeedAnchor", "_captureFeedAnchorForPreview", "_landFeedAnchor",
+  "_applyFeedAnchorScroll", "_scheduleFeedAnchorRetry", "_restoreFeedAnchor", "_forgetFeedAnchor",
+  // refresh gating
+  "_startAutoRefreshTimer", "_stopAutoRefreshTimer", "_canAutoRefreshFeedNow",
+  "_onAutoRefreshTick", "_feedTabSwitchCanRefresh",
+  // entry points
+  "registerFeedCard", "openDetailCard", "closeMobilePreview", "startReader",
+  "syncMobilePreviewFromRoute", "applyReaderOriginRestore", "previewItemKey",
+  "findPreviewItemByKey", "onHomeSearchSubmit",
+  // lifecycle hooks
+  "mounted", "activated", "deactivated", "beforeUnmount",
+];
+
+function makePage(options = {}) {
+  clearFeedScroll();
+  const env = {
+    window: undefined,
+    document: undefined,
+    readFeedScroll,
+    writeFeedScroll,
+    clearFeedScroll,
+    forgetFeedScroll,
+    classifyFeedScrollRestore,
+    FEED_SCROLL_SAME,
+    FEED_SCROLL_STALE,
+    markRaw: (value) => value,
+    createFeedCoverWindow: () => ({ register() {}, pause() {}, resume() {}, dispose() {} }),
+    FEED_THUMB_PLACEHOLDER: "__placeholder__",
+    useReaderQueueStore: () => ({ setQueue() {} }),
+  };
+  const globals = { Number, Math, JSON, String, Object, Array, Map, Set, Promise, Date };
+  const constants = autoRefreshConstants(SRC);
+  const methods = runInNewContext(
+    `(() => { ${constants}\n return ({ ${METHOD_NAMES.map((n) => extractCallable(SRC, n)).join(",\n")} }); })()`,
+    globals,
+  );
+  const watchers = runInNewContext(
+    `(() => { ${constants}\n return ({ ${[
+      extractWatcher(SRC, "showMobilePreview(next) {"),
+      extractWatcher(SRC, "homeTab(next, prev) {"),
+      extractWatcher(SRC, "feedPaged() {"),
+      extractWatcher(SRC, "localGalleryMode(next) {"),
+    ].join(",\n")} }); })()`,
+    globals,
+  );
+  const state = {
+    y: 0,
+    maxY: Number(options.maxY || 100000),
+    scrolls: [],
+    timers: [],
+    intervals: [],
+    written: [],
+    storage: new Map(),
+    refreshCalls: [],
+    routerCalls: [],
+    queueCalls: [],
+    stale: true,
+  };
+  const ctx = {
+    homeTab: "local_gallery",
+    isLocalFolderMode: () => false,
+    localFolderPath: "",
+    $route: { name: "dashboard", query: {} },
+    $router: {
+      push: (to) => { state.routerCalls.push(["push", to]); return Promise.resolve(); },
+      replace: (to) => { state.routerCalls.push(["replace", to]); return Promise.resolve(); },
+      back: () => { state.routerCalls.push(["back"]); return Promise.resolve(); },
+    },
+    $nextTick: (cb) => cb(),
+    config: {},
+    activeHomeState: { items: [], loading: false, error: "", hasMore: true },
+    filteredHomeItems: [],
+    homeViewMode: "wide",
+    useRoutePreview: true,
+    showMobilePreview: false,
+    showDesktopHoverPreview: false,
+    tagExploreOpen: false,
+    tagExploreSeedTag: "",
+    quickTagDialogOpen: false,
+    longPressPickerOpen: false,
+    feedPaged: false,
+    feedPage: 1,
+    _feedRestoreUntil: 0,
+    _feedRestoreTarget: 0,
+    _feedRowIdsByKey: {},
+    _feedAnchor: null,
+    _feedAnchorEls: null,
+    _pageActive: true,
+    _autoRefreshTimer: null,
+    _feedPendingTop: false,
+    _feedCoverWindow: null,
+    _previewCloseSeq: 0,
+    _pressedCardEl: null,
+    _longPressTimer: null,
+    _longPressActive: false,
+    _longPressOpenedAt: 0,
+    _longPressSuppressClickUntil: 0,
+    longPressPickerActive: false,
+    longPressPickerItems: [],
+    longPressPickerLayout: null,
+    longPressPickerIndex: 0,
+    _longPressBodyLocked: false,
+    _longPressBodyPrevOverflow: "",
+    // store-side stubs
+    isRealtimeRefreshTab: () => true,
+    isFeedStale: () => state.stale !== false,
+    refreshCurrentHomeFeed: (opts) => { state.refreshCalls.push(opts); return Promise.resolve(); },
+    resetHomeFeed: () => Promise.resolve(),
+    loadHomeFeed: () => Promise.resolve(),
+    getGalleryTitle: (row) => String(row?.title || row?.arcid || ""),
+    takePendingPreviewItem: () => null,
+    isTabInScope: (t) => String(t || "").startsWith("local_"),
+    scopeDefaultTab: () => "local_gallery",
+    setHomeTab: (tab) => { ctx.homeTab = tab; },
+    isLocalScope: () => true,
+    ensureScopeTab: () => {},
+    ensureLeftTabletPreviewRailMode: () => {},
+    restoreLeftTabletPreviewRailMode: () => {},
+    syncRouteScopedTab: () => {},
+    applyRouteScopedTab: () => {},
+    refreshTouchInteraction: () => {},
+    updateViewportFlags: () => {},
+    bindHomeInfiniteScroll: () => {},
+    closeLongPressPicker: () => {},
+    closeDesktopHoverPreview: () => {},
+    runHomeSearchPlaceholder: () => "searched",
+    enterLocalFolderFromItem: () => Promise.resolve(),
+    // the real sliced methods, wired as instance members
+    ...methods,
+    // The window's own scroll position is the source of truth for the tests;
+    // the real reader takes max(window, documentElement, body) -- same answer.
+    _currentScrollY: () => state.y,
+  };
+  env.window = {
+    scrollY: 0,
+    innerHeight: 800,
+    innerWidth: 1280,
+    scrollTo: (o) => {
+      const top = Math.max(0, Number(o?.top || 0));
+      state.scrolls.push(top);
+      state.y = Math.min(top, state.maxY);
+      env.window.scrollY = state.y;
+    },
+    requestAnimationFrame: (cb) => { cb(); return 0; },
+    setTimeout: (cb) => { state.timers.push(cb); return state.timers.length; },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    sessionStorage: {
+      getItem: (k) => (state.storage.has(k) ? state.storage.get(k) : null),
+      setItem: (k, v) => { state.storage.set(k, String(v)); },
+      removeItem: (k) => { state.storage.delete(k); },
+    },
+  };
+  env.document = {
+    documentElement: { scrollTop: 0, scrollHeight: 5000 },
+    body: { scrollTop: 0, scrollHeight: 5000 },
+  };
+  // Let the harness record what the scroll-memory module would have stored.
+  env.writeFeedScroll = (key, y) => { state.written.push([key, y]); return writeFeedScroll(key, y); };
+  env.useReaderQueueStore = () => ({
+    setQueue: (feed, tab) => { state.queueCalls.push({ feed, tab }); },
+  });
+  env.setInterval = (cb, ms) => {
+    const id = state.intervals.length + 1;
+    state.intervals.push({ id, cb, ms, cleared: false });
+    return id;
+  };
+  env.clearInterval = (id) => {
+    const entry = state.intervals.find((t) => t.id === id);
+    if (entry) entry.cleared = true;
+  };
+  // Expose every env key to the VM -- after all of them are in place, so the
+  // getters see the final values (and the ones added late at all).
+  for (const key of Object.keys(env)) {
+    Object.defineProperty(globals, key, { get: () => env[key], configurable: true });
+  }
+  return { ctx, state, env, methods, watchers };
+}
+
+const rows = (...ids) => ids.map((a) => ({ source: "works", arcid: a, id: `id-${a}` }));
+
+/** A feed card whose document position can move (the layout reflows). */
+function fakeCard(state, docTop) {
+  const ref = typeof docTop === "function" ? docTop : () => docTop;
+  return {
+    isConnected: true,
+    getBoundingClientRect() {
+      const top = ref() - state.y;
+      return { top, left: 0, right: 200, bottom: top + 300, width: 200, height: 300 };
+    },
+  };
+}
+
+/** Run the deferred microtask queues the page schedules (nextTick -> rAF). */
+function makeDeferredQueue() {
+  const ticks = [];
+  const frames = [];
+  return {
+    install(ctx, env) {
+      ctx.$nextTick = (cb) => { ticks.push(cb); };
+      env.window.requestAnimationFrame = (cb) => { frames.push(cb); return 0; };
+    },
+    flush() {
+      let guard = 0;
+      while ((ticks.length || frames.length) && guard++ < 100) {
+        while (ticks.length) ticks.shift()();
+        while (frames.length) frames.shift()();
+      }
+    },
+  };
+}
+
+// --- 1. the background refresh pauses with the page and gates on safety -------
+
+test("the refresh timer is idempotent and stops with the page", () => {
+  const { ctx, state, methods } = makePage();
+  ctx._feedCoverWindow = { resume() {}, pause() {}, dispose() {} };
+  methods.activated.call(ctx);
+  assert.equal(state.intervals.length, 1, "activated starts the timer");
+  assert.equal(ctx._autoRefreshTimer, 1);
+  methods.activated.call(ctx);
+  assert.equal(state.intervals.length, 1, "a repeated activation makes no second timer");
+  methods.deactivated.call(ctx);
+  assert.equal(ctx._pageActive, false);
+  assert.equal(state.intervals[0].cleared, true, "deactivated stops it");
+  assert.equal(ctx._autoRefreshTimer, null);
+  methods.deactivated.call(ctx);
+  assert.equal(state.intervals[0].cleared, true, "stopping twice is safe");
+  methods.beforeUnmount.call(ctx);
+  assert.equal(state.intervals.length, 1, "unmount makes no new timer");
+});
+
+test("activated returns without a whole-table refresh and folded-in origin", () => {
+  const { ctx, state, methods } = makePage();
+  ctx._feedCoverWindow = { resume() {}, pause() {}, dispose() {} };
+  ctx.$route = { name: "dashboard", query: {} };
+  // A reader origin waiting in sessionStorage is consumed by activated().
+  state.storage.set("zgl_reader_origin", json({
+    tab: "local_gallery", viewMode: "wide", scrollY: 900, pv: "", at: 1,
+  }));
+  methods.activated.call(ctx);
+  assert.equal(state.storage.has("zgl_reader_origin"), false, "the origin is consumed exactly once");
+  assert.equal(state.refreshCalls.length, 0, "returning does not reset the feed");
+  assert.equal(state.intervals.length, 1);
+  assert.equal(ctx._pageActive, true);
+  // The legacy offset lands through the pixel-memory path.
+  assert.ok(state.scrolls.includes(900), "the legacy origin offset is restored");
+  assert.equal(readFeedScroll("local_gallery"), 900);
+});
+
+test("a stale feed is only refreshed from the top with nothing in the way", () => {
+  const { ctx, state } = makePage();
+  const items = rows("a", "b", "c", "d", "e", "f");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.stale = true;
+
+  state.y = 3200;
+  ctx._onAutoRefreshTick();
+  assert.equal(state.refreshCalls.length, 0, "a deep scroll position outranks staleness");
+  assert.equal(ctx.activeHomeState.items.length, items.length, "the appended pages survive");
+
+  state.y = 16;
+  ctx._onAutoRefreshTick();
+  assert.equal(state.refreshCalls.length, 1, "the top refreshes");
+
+  state.y = 17;
+  state.refreshCalls.length = 0;
+  ctx._onAutoRefreshTick();
+  assert.equal(state.refreshCalls.length, 0, "16px is the slop, 17px is deep");
+
+  for (const flag of [
+    "showMobilePreview", "showDesktopHoverPreview", "tagExploreOpen",
+    "quickTagDialogOpen", "longPressPickerOpen",
+  ]) {
+    state.y = 0;
+    state.refreshCalls.length = 0;
+    ctx[flag] = true;
+    ctx._onAutoRefreshTick();
+    assert.equal(state.refreshCalls.length, 0, `${flag} blocks the refresh`);
+    ctx[flag] = false;
+  }
+
+  // An anchor mid-flight owns the feed's place.
+  const card = fakeCard(state, 3420);
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], card);
+  ctx._captureFeedAnchor(items[0]);
+  assert.equal(state.refreshCalls.length, 0);
+  state.refreshCalls.length = 0;
+  ctx._onAutoRefreshTick();
+  assert.equal(state.refreshCalls.length, 0, "a standing anchor blocks the refresh");
+  ctx._feedAnchor = null;
+
+  // Paged mode: page one refreshes, a deep page does not.
+  ctx.feedPaged = true;
+  ctx.feedPage = 2;
+  state.refreshCalls.length = 0;
+  ctx._onAutoRefreshTick();
+  assert.equal(state.refreshCalls.length, 0, "paged page 2+ is a place, not a reset");
+  ctx.feedPage = 1;
+  ctx._onAutoRefreshTick();
+  assert.equal(state.refreshCalls.length, 1, "paged page one may refresh");
+
+  // A fresh feed never refreshes, and neither does an out-of-scope tab.
+  state.stale = false;
+  state.refreshCalls.length = 0;
+  ctx.feedPaged = false;
+  ctx._onAutoRefreshTick();
+  assert.equal(state.refreshCalls.length, 0);
+  ctx.isRealtimeRefreshTab = () => false;
+  state.stale = true;
+  ctx._onAutoRefreshTick();
+  assert.equal(state.refreshCalls.length, 0, "a non-realtime tab is left alone");
+});
+
+test("the tab watcher only refreshes a feed that is free to be reset", () => {
+  const { ctx, state, watchers } = makePage();
+  ctx.activeHomeState = { items: rows("a", "b"), loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = ctx.activeHomeState.items;
+
+  writeFeedScroll("local_history", 0);
+  assert.equal(ctx._feedTabSwitchCanRefresh("local_history"), true, "an empty feed may refresh");
+
+  writeFeedScroll("local_history", 900);
+  assert.equal(ctx._feedTabSwitchCanRefresh("local_history"), false, "a deep saved offset outranks the refresh");
+  writeFeedScroll("local_history", 16);
+  assert.equal(ctx._feedTabSwitchCanRefresh("local_history"), true);
+
+  ctx.showMobilePreview = true;
+  assert.equal(ctx._feedTabSwitchCanRefresh("local_history"), false, "an open pane blocks it");
+  ctx.showMobilePreview = false;
+
+  ctx._feedAnchor = { feedKey: "local_history", rowKey: "works:a", arcid: "a", scrollY: 0, viewportTop: null, rowIds: [], capturedAt: 1 };
+  assert.equal(ctx._feedTabSwitchCanRefresh("local_history"), false, "an anchor for the target feed blocks it");
+  assert.equal(ctx._feedTabSwitchCanRefresh("local_gallery"), true, "another feed's anchor does not block");
+
+  // The watcher itself: stale + gated in -> no reset; gated out -> reset.
+  ctx._feedAnchor = null;
+  writeFeedScroll("local_history", 900);
+  state.refreshCalls.length = 0;
+  watchers.homeTab.call(ctx, "local_history", "local_gallery");
+  assert.equal(state.refreshCalls.length, 0, "the stale target tab is not yanked to page one");
+  writeFeedScroll("local_history", 0);
+  state.refreshCalls.length = 0;
+  watchers.homeTab.call(ctx, "local_history", "local_gallery");
+  assert.equal(state.refreshCalls.length, 1, "a free target tab refreshes");
+});
+
+// --- 2. the anchor: capture, freeze, restore ----------------------------------
+
+test("openDetailCard locks the anchor before the pane opens", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b", "c");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  const doc = { top: 3420 };
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[1], fakeCard(state, () => doc.top));
+
+  ctx.openDetailCard(items[1]);
+
+  const anchor = ctx._feedAnchor;
+  assert.ok(anchor, "an anchor is captured");
+  assert.equal(anchor.rowKey, "works:b");
+  assert.equal(anchor.arcid, "b");
+  assert.equal(anchor.feedKey, "local_gallery");
+  assert.equal(anchor.scrollY, 3200, "the pre-pane offset");
+  assert.equal(anchor.viewportTop, 220, "the card's viewport position at capture");
+  assert.equal(readFeedScroll("local_gallery"), 3200, "the feed memory freezes at capture");
+  assert.deepEqual(ctx._feedRowIdsByKey.local_gallery, ["works:a", "works:b", "works:c"]);
+  // The pane state and the URL follow the capture.
+  assert.equal(ctx.mobilePreviewItem, items[1]);
+  assert.equal(ctx.tempMobileItem, items[1]);
+  assert.equal(json(state.routerCalls.at(-1)), json(["push", { query: { pv: "works:b" } }]));
+
+  // Re-opening the same target keeps the original capture.
+  state.y = 3600;
+  env.window.scrollY = 3600;
+  ctx.openDetailCard(items[1]);
+  assert.equal(ctx._feedAnchor.scrollY, 3200, "the same target does not re-capture");
+
+  // A different target re-captures at the current place.
+  ctx._rememberFeedAnchorEl(items[2], fakeCard(state, () => 3620));
+  ctx.openDetailCard(items[2]);
+  assert.equal(ctx._feedAnchor.rowKey, "works:c");
+  assert.equal(ctx._feedAnchor.scrollY, 3600);
+
+  // Source contract: the capture runs before the pane state is written.
+  const open = SRC.slice(SRC.indexOf("openDetailCard(item) {"), SRC.indexOf("closeMobilePreview() {"));
+  assert.ok(
+    open.indexOf("this._captureFeedAnchorForPreview(item);") < open.indexOf("this.tempMobileItem = item || null;"),
+    "capture before the pane opens",
+  );
+});
+
+test("registerFeedCard keeps live card nodes for anchor measurement", () => {
+  const { ctx } = makePage();
+  const item = { source: "works", arcid: "a", id: 1 };
+  const node = { isConnected: true, getBoundingClientRect: () => ({ top: 220 }) };
+  // A component instance is unwrapped to its element.
+  ctx.registerFeedCard({ $el: node }, item);
+  assert.equal(ctx._feedAnchorEls.get("works:a"), node);
+  // Folder rows carry no preview key: not registered.
+  ctx.registerFeedCard(node, { source: "folder", name: "f" });
+  assert.equal(ctx._feedAnchorEls.size, 1);
+  // A replaced (disconnected) node is not registered.
+  ctx.registerFeedCard({ isConnected: false, getBoundingClientRect: () => ({ top: 0 }) }, { source: "works", arcid: "z" });
+  assert.equal(ctx._feedAnchorEls.has("works:z"), false);
+  // Re-registration replaces the stale node.
+  const live = { isConnected: true, getBoundingClientRect: () => ({ top: 5 }) };
+  ctx.registerFeedCard(live, item);
+  assert.equal(ctx._feedAnchorEls.get("works:a"), live);
+});
+
+test("the relayout's scroll noise never rewrites the frozen place", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b", "c");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[1], fakeCard(state, () => 3420));
+  ctx._captureFeedAnchor(items[1]);
+
+  // The tablet drawer / duo re-layout shifts the window and fires scroll events.
+  state.y = 3600;
+  env.window.scrollY = 3600;
+  ctx.onFeedScroll();
+  assert.equal(readFeedScroll("local_gallery"), 3200, "a relayout scroll does not overwrite the anchor");
+  // The deactivate save keeps reporting the anchor's place, not the relaid-out one.
+  ctx._saveFeedScroll();
+  assert.equal(readFeedScroll("local_gallery"), 3200, "deactivated() freezes at the anchor");
+  assert.deepEqual(ctx._feedRowIdsByKey.local_gallery, ["works:a", "works:b", "works:c"]);
+
+  // Once the anchor is consumed, normal scroll writing resumes.
+  ctx._feedAnchor = null;
+  ctx.onFeedScroll();
+  assert.equal(readFeedScroll("local_gallery"), 3600);
+});
+
+test("viewport anchoring puts the card back where it was, after a relayout", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b", "c");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  const doc = { top: 3420 };
+  ctx._feedAnchorEls = new Map();
+  const card = fakeCard(state, () => doc.top);
+  ctx._rememberFeedAnchorEl(items[1], card);
+  ctx._captureFeedAnchor(items[1]);
+  assert.equal(ctx._feedAnchor.viewportTop, 220);
+
+  // The pane re-lays the feed: the card moves down the document, and the
+  // window follows. Restoring the old offset alone would jump.
+  doc.top = 3800;
+  state.y = 3600;
+  env.window.scrollY = 3600;
+  ctx.onFeedScroll();
+  assert.equal(readFeedScroll("local_gallery"), 3200);
+
+  // The pane closes: the card goes back to viewport top 220 -- y 3580, not 3200.
+  assert.equal(ctx._restoreFeedAnchor("local_gallery", { consume: true }), true, "the anchor takes the restore over");
+  assert.deepEqual(state.scrolls, [3580], "3600 + (3800 - 3600) - 220 = 3580");
+  assert.equal(state.y, 3580);
+  assert.equal(Math.round(card.getBoundingClientRect().top), 220, "the card sits exactly where it was");
+  assert.equal(ctx._feedAnchor, null, "consumed");
+  assert.equal(readFeedScroll("local_gallery"), 3580, "the memory follows the restored place");
+  assert.deepEqual(ctx._feedRowIdsByKey.local_gallery, ["works:a", "works:b", "works:c"]);
+
+  // No relayout at all (the phone's fixed overlay): the exact offset comes back.
+  clearFeedScroll();
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  state.scrolls.length = 0;
+  state.written.length = 0;
+  ctx._feedRowIdsByKey = {};
+  ctx._feedAnchor = null;
+  doc.top = 3420;
+  ctx._captureFeedAnchor(items[1]);
+  ctx._restoreFeedAnchor("local_gallery", { consume: true });
+  assert.deepEqual(state.scrolls, [3200]);
+  assert.equal(Math.round(card.getBoundingClientRect().top), 220);
+});
+
+test("phone, tablet drawer and duo relayouts all land within 2px", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b", "c");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  const doc = { top: 3420 };
+  ctx._feedAnchorEls = new Map();
+  const card = fakeCard(state, () => doc.top);
+  ctx._rememberFeedAnchorEl(items[1], card);
+  ctx._captureFeedAnchor(items[1]);
+
+  const layouts = [
+    { name: "phone overlay (no reflow)", docTop: 3420, currentY: 3200 },
+    { name: "tablet drawer (card pushed down)", docTop: 3800, currentY: 3600 },
+    { name: "tablet drawer (card pulled up)", docTop: 3100, currentY: 2900 },
+    { name: "duo two-column (rows taller)", docTop: 4200, currentY: 3900 },
+  ];
+  for (const layout of layouts) {
+    doc.top = layout.docTop;
+    state.y = layout.currentY;
+    env.window.scrollY = layout.currentY;
+    state.scrolls.length = 0;
+    // consume:false -- one standing anchor, every layout restored against it.
+    const taken = ctx._restoreFeedAnchor("local_gallery", { consume: false });
+    assert.equal(taken, true, layout.name);
+    const landed = state.scrolls.at(-1);
+    assert.equal(landed, layout.docTop - 220, `${layout.name}: y = docTop - viewportTop`);
+    assert.ok(Math.abs(card.getBoundingClientRect().top - 220) <= 2, `${layout.name}: within 2px`);
+  }
+});
+
+test("a gone card falls back to the exact offset; a different list drops the anchor", () => {
+  const items3 = rows("a", "b", "c");
+
+  // SAME rows, card detached (re-rendered away): the exact offset is the answer.
+  const p1 = makePage();
+  p1.ctx.activeHomeState = { items: items3, loading: false, error: "", hasMore: true };
+  p1.ctx.filteredHomeItems = items3;
+  p1.state.y = 0;
+  p1.ctx._feedAnchorEls = new Map();
+  p1.ctx._feedAnchor = {
+    feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900,
+    viewportTop: 220, rowIds: ["works:a", "works:b", "works:c"], capturedAt: 1,
+  };
+  assert.equal(p1.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  assert.deepEqual(p1.state.scrolls, [900], "the exact captured offset lands");
+  assert.equal(p1.ctx._feedAnchor, null, "consumed");
+  assert.equal(readFeedScroll("local_gallery"), 900);
+
+  // STALE: a different list and the card is gone -> the claim is dropped.
+  const p2 = makePage();
+  p2.ctx.activeHomeState = { items: rows("x", "y", "z"), loading: false, error: "", hasMore: true };
+  p2.ctx.filteredHomeItems = p2.ctx.activeHomeState.items;
+  p2.ctx._feedAnchorEls = new Map();
+  p2.ctx._feedAnchor = {
+    feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900,
+    viewportTop: 220, rowIds: ["works:a", "works:b", "works:c"], capturedAt: 1,
+  };
+  assert.equal(p2.ctx._restoreFeedAnchor("local_gallery", { consume: true }), false);
+  assert.equal(readFeedScroll("local_gallery"), 0, "the stale offset is forgotten");
+  assert.equal(p2.ctx._feedRowIdsByKey.local_gallery, undefined, "and its row claim");
+  assert.equal(p2.ctx._feedAnchor, null, "and the anchor");
+
+  // PENDING: the rows have not landed -- the anchor stays, the pixel path takes over.
+  const p3 = makePage();
+  p3.ctx.activeHomeState = { items: [], loading: true };
+  p3.ctx._feedAnchorEls = new Map();
+  p3.ctx._feedAnchor = {
+    feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 700,
+    viewportTop: null, rowIds: ["works:a"], capturedAt: 1,
+  };
+  assert.equal(p3.ctx._restoreFeedAnchor("local_gallery", { consume: true }), false);
+  assert.ok(p3.ctx._feedAnchor, "pending keeps the anchor for the rows that land");
+  assert.equal(readFeedScroll("local_gallery"), 700, "and the offset is frozen");
+
+  // Appended pages (the same rows plus more): the card is still on screen, so
+  // the anchor still wins -- this is the "list appended while away" case.
+  const p4 = makePage();
+  const items5 = rows("a", "b", "c", "d", "e");
+  p4.ctx.activeHomeState = { items: items5, loading: false, error: "", hasMore: true };
+  p4.ctx.filteredHomeItems = items5;
+  p4.state.y = 3500;
+  p4.env.window.scrollY = 3500;
+  p4.ctx._feedAnchorEls = new Map();
+  p4.ctx._rememberFeedAnchorEl(items5[1], fakeCard(p4.state, () => 3700));
+  p4.ctx._feedAnchor = {
+    feedKey: "local_gallery", rowKey: "works:b", arcid: "b", scrollY: 3200,
+    viewportTop: 220, rowIds: ["works:a", "works:b", "works:c"], capturedAt: 1,
+  };
+  // rect.top at y=3500 is 200 -> desired y = 3500 + 200 - 220 = 3480.
+  assert.equal(p4.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  assert.deepEqual(p4.state.scrolls, [3480], "an appended list still anchors to the card");
+  assert.equal(p4.ctx._feedAnchor, null);
+});
+
+test("the restore window swallows the landing's own scroll noise", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 900;
+  env.window.scrollY = 900;
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => 1120));
+  ctx._captureFeedAnchor(items[0]);
+  ctx._restoreFeedAnchor("local_gallery", { consume: true });
+  assert.ok(ctx._feedRestoreUntil > Date.now(), "the window is open after the landing");
+  state.written.length = 0;
+  ctx.onFeedScroll();
+  assert.deepEqual(state.written, [], "the landing's scroll events are our own");
+  ctx._feedRestoreUntil = 0;
+  ctx.onFeedScroll();
+  assert.deepEqual(state.written, [["local_gallery", 900]], "normal writing resumes after the window");
+});
+
+test("a newer anchor captured mid-restore is not consumed by the older landing", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b", "c");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[1], fakeCard(state, () => 3420));
+  ctx._captureFeedAnchor(items[1]);
+  const queue = makeDeferredQueue();
+  queue.install(ctx, env);
+
+  ctx._restoreFeedAnchor("local_gallery", { consume: true });
+  // Before the landing runs, the user opens ANOTHER card: a newer anchor.
+  ctx._rememberFeedAnchorEl(items[2], fakeCard(state, () => 3420));
+  ctx._captureFeedAnchor(items[2]);
+  assert.equal(ctx._feedAnchor.rowKey, "works:c");
+  queue.flush();
+
+  assert.deepEqual(state.scrolls, [3200], "the older landing still happened");
+  assert.equal(ctx._feedAnchor.rowKey, "works:c", "but the newer anchor survives");
+});
+
+test("a clamped first landing gets one bounded retry", () => {
+  const { ctx, state, env } = makePage({ maxY: 620 });
+  const items = rows("a", "b");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => 3420));
+  ctx._captureFeedAnchor(items[0]);
+  assert.equal(ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  assert.deepEqual(state.scrolls, [3200], "the restore asked for 3200");
+  assert.equal(state.y, 620, "the short document clamped it");
+
+  // The rows paint: the document grows and the clamp signature disappears.
+  state.maxY = 100000;
+  ctx._scrollPinnedToDocumentEnd = () => true;
+  state.timers.forEach((cb) => cb());
+  assert.deepEqual(state.scrolls, [3200, 3200], "one retry re-lands at the anchor");
+  assert.equal(state.y, 3200);
+
+  // An expired window is not retried, and a user move is not either.
+  const p2 = makePage({ maxY: 620 });
+  p2.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  p2.ctx.filteredHomeItems = items;
+  p2.state.y = 3200;
+  p2.env.window.scrollY = 3200;
+  p2.ctx._feedAnchorEls = new Map();
+  p2.ctx._rememberFeedAnchorEl(items[0], fakeCard(p2.state, () => 3420));
+  p2.ctx._captureFeedAnchor(items[0]);
+  p2.ctx._restoreFeedAnchor("local_gallery", { consume: true });
+  p2.ctx._feedRestoreUntil = 0;
+  p2.state.timers.forEach((cb) => cb());
+  assert.deepEqual(p2.state.scrolls, [3200], "an expired window is not retried");
+
+  const p3 = makePage({ maxY: 620 });
+  p3.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  p3.ctx.filteredHomeItems = items;
+  p3.state.y = 3200;
+  p3.env.window.scrollY = 3200;
+  p3.ctx._feedAnchorEls = new Map();
+  p3.ctx._rememberFeedAnchorEl(items[0], fakeCard(p3.state, () => 3420));
+  p3.ctx._captureFeedAnchor(items[0]);
+  p3.ctx._restoreFeedAnchor("local_gallery", { consume: true });
+  p3.ctx._scrollPinnedToDocumentEnd = () => false;
+  p3.state.timers.forEach((cb) => cb());
+  assert.deepEqual(p3.state.scrolls, [3200], "a user move is not retried");
+});
+
+// --- 3. the close paths: watcher, early exit, deep link -----------------------
+
+test("the preview-close watcher only restores on the live dashboard", () => {
+  const { ctx, watchers } = makePage();
+  const calls = [];
+  ctx._restoreFeedAnchor = (...args) => { calls.push(args); return false; };
+  ctx.showMobilePreview = true;
+
+  // A live dashboard close: restore + consume.
+  watchers.showMobilePreview.call(ctx, false);
+  assert.equal(json(calls), json([["local_gallery", { consume: true }]]));
+
+  // A deactivated page (the route change to the reader) must not consume.
+  calls.length = 0;
+  ctx._pageActive = false;
+  watchers.showMobilePreview.call(ctx, false);
+  assert.equal(calls.length, 0, "deactivated: the page is coming back");
+
+  // A route away from the dashboard must not consume.
+  ctx._pageActive = true;
+  ctx.$route = { name: "reader", query: {} };
+  watchers.showMobilePreview.call(ctx, false);
+  assert.equal(calls.length, 0, "the reader route keeps the anchor");
+
+  // Opening never restores.
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  calls.length = 0;
+  watchers.showMobilePreview.call(ctx, true);
+  assert.equal(calls.length, 0);
+});
+
+test("closing the preview consumes the anchor -- with or without a URL to fix", () => {
+  const { ctx, state, env, watchers } = makePage();
+  const items = rows("a", "b");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 900;
+  env.window.scrollY = 900;
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => 1120));
+  ctx._captureFeedAnchor(items[0]);
+
+  // With a pv: the close tears the pane down and fixes the URL; the watcher
+  // (simulated below) consumes the anchor afterwards.
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  ctx.closeMobilePreview();
+  assert.equal(state.routerCalls.at(-1)[0], "replace", "the URL is fixed");
+  assert.ok(ctx._feedAnchor, "the watcher will consume it");
+  watchers.showMobilePreview.call(ctx, false);
+  assert.equal(ctx._feedAnchor, null, "the close consumed it");
+
+  // Without a pv: the early exit consumes the standing anchor directly.
+  const p2 = makePage();
+  const items2 = rows("a", "b");
+  p2.ctx.activeHomeState = { items: items2, loading: false, error: "", hasMore: true };
+  p2.ctx.filteredHomeItems = items2;
+  p2.state.y = 900;
+  p2.env.window.scrollY = 900;
+  p2.ctx._feedAnchorEls = new Map();
+  p2.ctx._rememberFeedAnchorEl(items2[0], fakeCard(p2.state, () => 1120));
+  p2.ctx._captureFeedAnchor(items2[0]);
+  p2.ctx.$route = { name: "dashboard", query: {} };
+  p2.ctx.closeMobilePreview();
+  assert.equal(p2.ctx._feedAnchor, null, "no URL to fix: consumed right here");
+  assert.deepEqual(p2.state.scrolls, [900], "and the position came back");
+
+  // No anchor standing: the close is a no-op for the feed.
+  const p3 = makePage();
+  p3.ctx.$route = { name: "dashboard", query: {} };
+  p3.ctx.closeMobilePreview();
+  assert.equal(p3.state.scrolls.length, 0);
+});
+
+test("a deep-linked preview captures a best-effort anchor", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  state.y = 1500;
+  env.window.scrollY = 1500;
+  const doc = { top: 1720 };
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => doc.top));
+
+  ctx.syncMobilePreviewFromRoute();
+  assert.ok(ctx._feedAnchor, "the deep link captures an anchor");
+  assert.equal(ctx._feedAnchor.rowKey, "works:a");
+  assert.equal(ctx._feedAnchor.scrollY, 1500);
+  assert.equal(ctx._feedAnchor.viewportTop, 220);
+  assert.equal(readFeedScroll("local_gallery"), 1500);
+
+  // A second sync must not re-capture over the standing anchor.
+  state.y = 2000;
+  env.window.scrollY = 2000;
+  ctx.syncMobilePreviewFromRoute();
+  assert.equal(ctx._feedAnchor.scrollY, 1500, "the standing anchor is kept");
+
+  // Off-dashboard routes do not capture.
+  const p2 = makePage();
+  p2.ctx.$route = { name: "reader", query: { pv: "works:a" } };
+  p2.ctx.filteredHomeItems = items;
+  p2.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  p2.ctx.syncMobilePreviewFromRoute();
+  assert.equal(p2.ctx._feedAnchor, null, "the reader route does not capture");
+});
+
+// --- 4. the reader origin ------------------------------------------------------
+
+test("startReader writes the pre-detour anchor into the origin payload", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  const doc = { top: 3420 };
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => doc.top));
+  ctx._captureFeedAnchor(items[0]);
+
+  // The preview pane re-lays the feed: the live scroll is no longer the place.
+  doc.top = 3800;
+  state.y = 3600;
+  env.window.scrollY = 3600;
+  ctx.$route = { name: "dashboard", query: { pv: "works:a", detail: "1" } };
+  ctx.startReader(items[0], 1);
+
+  const payload = JSON.parse(state.storage.get("zgl_reader_origin"));
+  assert.equal(payload.anchor.scrollY, 3200, "the pre-detour offset, not the relaid-out 3600");
+  assert.equal(payload.scrollY, 3200);
+  assert.equal(payload.anchor.rowKey, "works:a");
+  assert.equal(payload.anchor.arcid, "a");
+  assert.equal(payload.anchor.viewportTop, 220);
+  assert.deepEqual(payload.anchor.rowIds, ["works:a", "works:b"]);
+  assert.equal(payload.pv, "works:a");
+  assert.equal(payload.tab, "local_gallery");
+  assert.equal(state.queueCalls.length, 1, "the end-screen queue handover is untouched");
+  assert.equal(json(state.routerCalls.at(-1)), json([
+    "push",
+    { name: "reader", params: { arcid: "a" }, query: { page: "1", origin: "dashboard" } },
+  ]));
+
+  // A direct list launch (no preview first): startReader captures itself.
+  const p2 = makePage();
+  const items2 = rows("a");
+  p2.ctx.activeHomeState = { items: items2, loading: false, error: "", hasMore: true };
+  p2.ctx.filteredHomeItems = items2;
+  p2.state.y = 1500;
+  p2.env.window.scrollY = 1500;
+  p2.ctx._feedAnchorEls = new Map();
+  p2.ctx._rememberFeedAnchorEl(items2[0], fakeCard(p2.state, () => 1720));
+  p2.ctx.startReader(items2[0], 3);
+  const payload2 = JSON.parse(p2.state.storage.get("zgl_reader_origin"));
+  assert.equal(payload2.anchor.scrollY, 1500);
+  assert.equal(payload2.anchor.rowKey, "works:a");
+  assert.equal(json(p2.state.routerCalls.at(-1)[1].query), json({ page: "3", origin: "dashboard" }));
+
+  // An anchor belonging to another feed is re-captured for the current one.
+  const p3 = makePage();
+  p3.ctx.filteredHomeItems = items;
+  p3.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  p3.ctx._feedAnchor = { feedKey: "local_history", rowKey: "works:z", arcid: "z", scrollY: 10, viewportTop: null, rowIds: [], capturedAt: 1 };
+  p3.ctx.startReader(items[0], 1);
+  const payload3 = JSON.parse(p3.state.storage.get("zgl_reader_origin"));
+  assert.equal(payload3.anchor.feedKey, "local_gallery", "the anchor follows the current feed");
+});
+
+test("activated folds the reader origin in and restores behind an open preview", () => {
+  const { ctx, state, env, methods, watchers } = makePage();
+  const items = rows("a");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.showMobilePreview = true;
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  ctx._feedCoverWindow = { resume() {}, pause() {}, dispose() {} };
+  state.y = 0;
+  env.window.scrollY = 0;
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => 3420));
+  state.storage.set("zgl_reader_origin", json({
+    tab: "local_gallery",
+    viewMode: "wide",
+    scrollY: 3200,
+    anchor: { feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 3200, viewportTop: 220, rowIds: ["works:a"] },
+    tagExploreOpen: false,
+    tagExploreSeedTag: "",
+    pv: "works:a",
+    at: 123,
+  }));
+
+  methods.activated.call(ctx);
+
+  assert.equal(state.storage.has("zgl_reader_origin"), false, "the origin is consumed once");
+  assert.ok(ctx._feedAnchor, "the payload anchor is installed");
+  assert.equal(ctx._feedAnchor.rowKey, "works:a");
+  // The restore runs behind the still-open pane: y 0 + (3420 - 0) - 220 = 3200.
+  assert.deepEqual(state.scrolls, [3200]);
+  assert.ok(ctx._feedAnchor, "the preview is open: the anchor waits for the close");
+  assert.equal(state.refreshCalls.length, 0, "no whole-table refresh on return");
+  assert.equal(state.intervals.length, 1, "the refresh timer restarts");
+
+  // Closing the pane consumes the anchor at the restored place.
+  watchers.showMobilePreview.call(ctx, false);
+  assert.equal(ctx._feedAnchor, null, "the close consumes it");
+  assert.deepEqual(state.scrolls, [3200, 3200], "the card is already where it should be");
+
+  // A pending rebuild still wins over everything.
+  const p2 = makePage();
+  p2.ctx._feedPendingTop = true;
+  p2.ctx._feedCoverWindow = { resume() {}, pause() {}, dispose() {} };
+  methods.activated.call(p2.ctx);
+  assert.equal(p2.ctx._feedPendingTop, false);
+  assert.deepEqual(p2.state.scrolls, [0], "the rebuilt feed starts at the top");
+  assert.equal(state.refreshCalls.length, 0);
+});
+
+test("mounted restores an origin anchor on a fresh mount and keeps it for a re-opened preview", () => {
+  const { ctx, state, env, methods } = makePage();
+  const items = rows("a");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx._feedCoverWindow = null;
+  const doc = { top: 3420 };
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => doc.top));
+
+  const payload = {
+    tab: "local_gallery",
+    viewMode: "wide",
+    scrollY: 3200,
+    anchor: { feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 3200, viewportTop: 220, rowIds: ["works:a"] },
+    tagExploreOpen: false,
+    tagExploreSeedTag: "",
+    pv: "works:a",
+    at: 1,
+  };
+
+  // (a) The origin re-opens the preview: the anchor is kept for its close.
+  const qa = makeDeferredQueue();
+  qa.install(ctx, env);
+  state.storage.set("zgl_reader_origin", json(payload));
+  state.y = 0;
+  env.window.scrollY = 0;
+  methods.mounted.call(ctx);
+  assert.equal(state.intervals.length, 1, "mounted starts the refresh timer");
+  qa.flush();
+  assert.ok(state.routerCalls.some(([kind, to]) => kind === "replace" && to?.query?.pv === "works:a"), "the preview is re-opened");
+  assert.deepEqual(state.scrolls, [3200], "the restore ran behind the re-opened preview");
+  assert.ok(ctx._feedAnchor, "the anchor waits for the preview close");
+
+  // (b) The origin carries no pv: a clean dashboard consumes it immediately.
+  const pb = makePage();
+  pb.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  pb.ctx.filteredHomeItems = items;
+  pb.ctx._feedAnchorEls = new Map();
+  pb.ctx._rememberFeedAnchorEl(items[0], fakeCard(pb.state, () => 3420));
+  const qb = makeDeferredQueue();
+  qb.install(pb.ctx, pb.env);
+  pb.state.storage.set("zgl_reader_origin", json({ ...payload, pv: "" }));
+  methods.mounted.call(pb.ctx);
+  qb.flush();
+  assert.equal(pb.state.routerCalls.length, 0, "no preview to re-open");
+  assert.deepEqual(pb.state.scrolls, [3200], "the origin anchor lands on the fresh mount");
+  assert.equal(pb.ctx._feedAnchor, null, "and is consumed -- nothing waits for a close");
+
+  // (c) A legacy payload (scrollY only, no anchor): the pixel memory carries it.
+  const pc = makePage();
+  pc.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  pc.ctx.filteredHomeItems = items;
+  const qc = makeDeferredQueue();
+  qc.install(pc.ctx, pc.env);
+  pc.state.storage.set("zgl_reader_origin", json({ tab: "local_gallery", viewMode: "wide", scrollY: 900, pv: "", at: 1 }));
+  methods.mounted.call(pc.ctx);
+  qc.flush();
+  assert.equal(pc.ctx._feedAnchor, null, "a legacy payload installs no anchor");
+  assert.equal(readFeedScroll("local_gallery"), 900, "the offset went into the feed memory");
+  assert.deepEqual(pc.state.scrolls, [900], "and the existing restore path landed it");
+
+  // (d) A deep link already carrying `pv`: the preview is open on arrival, so
+  // the anchor waits for its close instead of being consumed behind it.
+  const pd = makePage();
+  pd.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  pd.ctx.filteredHomeItems = items;
+  pd.ctx.showMobilePreview = true;
+  pd.ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  pd.ctx._feedAnchorEls = new Map();
+  pd.ctx._rememberFeedAnchorEl(items[0], fakeCard(pd.state, () => 3420));
+  const qd = makeDeferredQueue();
+  qd.install(pd.ctx, pd.env);
+  pd.state.storage.set("zgl_reader_origin", json(payload));
+  methods.mounted.call(pd.ctx);
+  qd.flush();
+  assert.equal(pd.state.routerCalls.length, 0, "the route already carries the pv");
+  assert.deepEqual(pd.state.scrolls, [3200], "the restore ran behind the open preview");
+  assert.ok(pd.ctx._feedAnchor, "the anchor waits for the preview close");
+});
+
+// --- 5. the memory-killers drop the anchor with everything else ---------------
+
+test("a mode switch and a search submission retire the anchor of their feed", () => {
+  const { ctx, state, watchers } = makePage();
+  const items = rows("a", "b");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.$route = { name: "dashboard", query: {} };
+
+  // The presentation switch replaces the whole row set: the anchor goes too.
+  ctx._feedAnchor = { feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900, viewportTop: 220, rowIds: ["works:a", "works:b"], capturedAt: 1 };
+  writeFeedScroll("local_gallery", 900);
+  watchers.feedPaged.call(ctx);
+  assert.equal(ctx._feedAnchor, null, "the mode switch drops the anchor");
+  assert.equal(readFeedScroll("local_gallery"), 0, "and the offsets with it");
+
+  // A search replaces the result set: the same feed's anchor dies, another
+  // feed's anchor (its rows untouched) survives.
+  ctx._feedAnchor = { feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900, viewportTop: 220, rowIds: ["works:a"], capturedAt: 1 };
+  ctx.onHomeSearchSubmit();
+  assert.equal(ctx._feedAnchor, null, "the search retires the same feed's anchor");
+  ctx._feedAnchor = { feedKey: "local_history", rowKey: "works:z", arcid: "z", scrollY: 10, viewportTop: null, rowIds: [], capturedAt: 1 };
+  ctx.onHomeSearchSubmit();
+  assert.equal(ctx._feedAnchor.feedKey, "local_history", "another feed's anchor is kept");
+
+  // Entering or leaving a folder is a different feed: the anchor follows suit.
+  ctx._feedAnchor = { feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 10, viewportTop: null, rowIds: [], capturedAt: 1 };
+  ctx.isLocalFolderMode = () => true;
+  ctx.localFolderPath = "/a/b";
+  watchers.localGalleryMode.call(ctx, "folder");
+  assert.equal(ctx._feedAnchor, null, "the folder feed drops the flat-mode anchor");
+  ctx._feedAnchor = { feedKey: "local_gallery|folder:a/b", rowKey: "works:a", arcid: "a", scrollY: 10, viewportTop: null, rowIds: [], capturedAt: 1 };
+  watchers.localGalleryMode.call(ctx, "folder");
+  assert.ok(ctx._feedAnchor, "the same feed's anchor survives its own mode watcher");
+});
+
+// --- 6. source contracts -------------------------------------------------------
+
+test("the lifecycle hooks wire the timer, the origin and the anchor together", () => {
+  const between = (from, to) => SRC.slice(SRC.indexOf(from), SRC.indexOf(to));
+  const activated = between("activated() {", "deactivated() {");
+  const deactivated = between("deactivated() {", "beforeUnmount() {");
+  const beforeUnmount = between("beforeUnmount() {", "watch: {");
+  const mounted = between("mounted() {", "activated() {");
+
+  assert.match(activated, /this\._pageActive = true;/);
+  assert.match(activated, /this\._startAutoRefreshTimer\(\);/, "returning restarts the refresh");
+  assert.match(activated, /this\.applyReaderOriginRestore\(\{ reopenPreview: false \}\);/, "the origin folds in without re-opening the preview");
+  assert.match(activated, /if \(this\._feedPendingTop\)/);
+  assert.match(activated, /this\._restoreFeedAnchor\(this\.homeTab, \{ consume: !this\.showMobilePreview \}\)/, "an open preview keeps the anchor");
+  assert.match(activated, /this\._restoreFeedScroll\(this\.homeTab\);/, "the pixel memory is the fallback");
+  assert.doesNotMatch(activated, /refreshCurrentHomeFeed/, "returning never resets the feed");
+  assert.doesNotMatch(activated, /loadHomeFeed\(true\)/, "nor reloads it wholesale");
+
+  assert.match(deactivated, /this\._pageActive = false;/);
+  assert.match(deactivated, /this\._stopAutoRefreshTimer\(\);/, "the feed off screen stops the refresh");
+  assert.match(deactivated, /this\._saveFeedScroll\(\);/);
+  assert.match(deactivated, /this\.closeLongPressPicker\(true\);/);
+
+  assert.match(beforeUnmount, /this\._stopAutoRefreshTimer\(\);/);
+  assert.doesNotMatch(beforeUnmount, /clearInterval\(/, "the stop helper owns the teardown");
+
+  assert.match(mounted, /const originReopenedPreview = this\.applyReaderOriginRestore\(\);/);
+  assert.match(mounted, /this\._startAutoRefreshTimer\(\);/);
+  assert.doesNotMatch(mounted, /setInterval/, "the inline timer is gone; the helper owns it");
+  assert.match(mounted, /this\._restoreFeedAnchor\(this\.homeTab, \{ consume: !originReopenedPreview && !this\.showMobilePreview \}\)/);
+});
+
+test("the preview-close paths all funnel through the anchor restore", () => {
+  const between = (from, to) => SRC.slice(SRC.indexOf(from), SRC.indexOf(to));
+  // The watcher slice: `previewDrawerSide() {` also exists as a computed
+  // above the watch block, so the end marker has to be searched from the
+  // watcher's own position.
+  const watcherStart = SRC.indexOf("showMobilePreview(next) {");
+  const watcher = SRC.slice(watcherStart, SRC.indexOf("previewDrawerSide() {", watcherStart));
+  assert.match(watcher, /this\._pageActive && String\(this\.\$route\?\.name \|\| ""\) === "dashboard"/, "only the live dashboard consumes");
+  assert.match(watcher, /this\._restoreFeedAnchor\(this\.homeTab, \{ consume: true \}\);/);
+
+  const close = between("closeMobilePreview() {", "openHomeItem(item) {");
+  assert.match(close, /this\._feedAnchorForCurrentFeed\(\)/, "the early exit checks a standing anchor");
+  assert.match(close, /this\._restoreFeedAnchor\(this\.homeTab, \{ consume: true \}\);/, "and consumes it there");
+  assert.doesNotMatch(close, /setTimeout\(/, "no fixed delay: the watcher/landing owns the timing");
+
+  // The reader origin is built from the locked anchor, never the live scroll.
+  assert.match(SRC, /scrollY: anchor\?\.scrollY \?\? this\._currentScrollY\(\),/);
+  assert.doesNotMatch(SRC, /scrollY: Number\(window\.scrollY \|\| 0\),/, "the relaid-out window scroll is not the place");
+
+  // The anchor helpers live with the feed-scroll helpers, outside the
+  // closeMobilePreview..openHomeItem slice the interactions tests pin down.
+  const anchorAt = SRC.indexOf("_restoreFeedAnchor(tabKey, opts = {}) {");
+  const pagingAt = SRC.indexOf("// --- paging ---");
+  const closeAt = SRC.indexOf("closeMobilePreview() {");
+  assert.ok(anchorAt > 0 && anchorAt < pagingAt && pagingAt < closeAt, "the restore helper is placed with the feed-scroll block");
+});

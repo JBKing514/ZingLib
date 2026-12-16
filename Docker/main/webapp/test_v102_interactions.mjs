@@ -165,7 +165,11 @@ test("a hydrated row is folded into the open preview instead of calling a ghost"
   // dead call is the bug; assert it is gone, not merely unused.
   assert.doesNotMatch(dash, /applyHydratedEhItem/, "the phantom EH-era call must not come back");
 
-  const handler = dash.slice(dash.indexOf("onPreviewHydrated(item) {"), dash.indexOf("applyReaderOriginRestore() {"));
+  // `applyReaderOriginRestore(` (not `applyReaderOriginRestore() {`): the
+  // method grew an options parameter, and the marker must keep finding the
+  // definition rather than the call in mounted() above it.
+  const handlerStart = dash.indexOf("onPreviewHydrated(item) {");
+  const handler = dash.slice(handlerStart, dash.indexOf("applyReaderOriginRestore(", handlerStart));
   assert.match(handler, /this\.patchHomeItem\(item\)/, "the rows are patched by identity");
   assert.match(handler, /_mergeHydratedItem\(this\.mobilePreviewItem, item\)/, "and the open pane is refreshed");
   assert.match(handler, /_mergeHydratedItem\(this\.tempMobileItem, item\)/, "including the snapshot that shadows the feed");

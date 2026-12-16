@@ -1,7 +1,7 @@
 {
   "name": "zinglib-webui",
   "private": true,
-  "version": "1.2.3",
+  "version": "1.2.4",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -11,16 +11,16 @@
   },
   "dependencies": {
     "@mdi/font": "^7.4.47",
-    "axios": "^1.9.0",
+    "axios": "^1.22.0",
     "pinia": "^4.1.0",
     "plotly.js-dist-min": "^4.2.0",
     "vue": "^3.5.44",
-    "vue-router": "^5.4.0",
-    "vuetify": "^4.3.1"
+    "vue-router": "^5.6.1",
+    "vuetify": "^4.4.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.11",
-    "vite": "^7.3.8",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "vite": "^8.4.2",
     "vite-plugin-pwa": "^2.0.0",
     "vite-plugin-vuetify": "^2.1.1"
   },

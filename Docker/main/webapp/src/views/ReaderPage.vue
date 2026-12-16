@@ -1812,4 +1812,19 @@ onBeforeUnmount(() => {
   transform: translateX(-28px);
   opacity: 0.75;
 }
+
+/* OLED pure-black mode (ZING-5). The canvas keeps its near-black #090909 in
+   light and ordinary dark mode -- a pure-white flash behind the page is
+   worse than one shade of grey -- but pure-black mode means true black: the
+   root and every reader surface drop to #000000 / pure-black overlays.
+   Note the syntax: the whole descendant selector must go *inside*
+   `:global(...)` -- Vue's scoped-CSS compiler replaces `:global(A) B` with
+   just `A`, silently dropping `B`. */
+:global(html.zgl-theme-oled .reader-root) {
+  background: #000000;
+}
+
+:global(html.zgl-theme-oled .reader-load-card) {
+  background: rgba(0, 0, 0, 0.92);
+}
 </style>

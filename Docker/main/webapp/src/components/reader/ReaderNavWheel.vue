@@ -650,4 +650,32 @@ function canUseSprite(entry) {
 .wheel-slider-right :deep(.v-slider .v-input__control) {
   min-height: 100%;
 }
+
+/* OLED pure-black mode (ZING-5): every wheel surface -- bottom/side gradient
+   masks, the thumb placeholder, item backgrounds and the page label -- drops
+   to true black, so the wheel no longer floats a grey haze over the black
+   canvas. Light and ordinary dark keep their original values. */
+:global(html.zgl-theme-oled .wheel-bottom) {
+  background: radial-gradient(ellipse 100% var(--edge-mask-size) at bottom center, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.36) 40%, transparent 100%);
+}
+
+:global(html.zgl-theme-oled .mask-left) {
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.46) 46%, rgba(0, 0, 0, 0.16) 72%, transparent 100%);
+}
+
+:global(html.zgl-theme-oled .mask-right) {
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.46) 46%, rgba(0, 0, 0, 0.16) 72%, transparent 100%);
+}
+
+:global(html.zgl-theme-oled .wheel-thumb-placeholder) {
+  background: #000000;
+}
+
+:global(html.zgl-theme-oled .wheel-item) {
+  background: #000000;
+}
+
+:global(html.zgl-theme-oled .wheel-label) {
+  background: rgba(0, 0, 0, 0.78);
+}
 </style>

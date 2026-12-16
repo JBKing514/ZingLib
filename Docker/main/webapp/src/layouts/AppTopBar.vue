@@ -106,9 +106,11 @@ const handleLanguageChange = async (newLang) => {
   }
 };
 const handleCycleTheme = async () => {
-  const current = settings.config.DATA_UI_THEME_MODE || "system";
-  const next = current === "system" ? "light" : current === "light" ? "dark" : "system";
-  settings.config.DATA_UI_THEME_MODE = next;
+  // One writer: `layoutStore.cycleThemeMode()` owns the
+  // system -> light -> dark -> system cycle (MainLayout wires this emit to
+  // it). The old version advanced the setting here *and* let the parent
+  // advance it again, so one click jumped two steps. Persist after the
+  // single advance so the new mode survives a refresh.
   emit("cycle-theme");
   try {
     await settings.saveConfig();

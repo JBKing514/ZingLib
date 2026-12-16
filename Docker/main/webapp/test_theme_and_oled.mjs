@@ -442,27 +442,30 @@ test("no dead .v-theme--light selectors remain anywhere in src", () => {
 });
 
 test("the reader goes pure black under html.zgl-theme-oled", () => {
+  // Vue's scoped-CSS compiler replaces `:global(A) B` with just `A`, so the
+  // whole descendant selector must live inside the parens -- the regexes pin
+  // that shape, not just the rule's presence.
   const reader = read("./src/views/ReaderPage.vue");
-  assert.match(reader, /:global\(html\.zgl-theme-oled\) \.reader-root\s*\{[^}]*background:\s*#000000/);
-  assert.match(reader, /:global\(html\.zgl-theme-oled\) \.reader-load-card\s*\{[^}]*background:\s*rgba\(0, 0, 0, 0\.92\)/);
+  assert.match(reader, /:global\(html\.zgl-theme-oled \.reader-root\)\s*\{[^}]*background:\s*#000000/);
+  assert.match(reader, /:global\(html\.zgl-theme-oled \.reader-load-card\)\s*\{[^}]*background:\s*rgba\(0, 0, 0, 0\.92\)/);
 
   const wheel = read("./src/components/reader/ReaderNavWheel.vue");
-  assert.match(wheel, /:global\(html\.zgl-theme-oled\) \.wheel-bottom\s*\{[^}]*rgba\(0, 0, 0/);
-  assert.match(wheel, /:global\(html\.zgl-theme-oled\) \.mask-left\s*\{[^}]*rgba\(0, 0, 0/);
-  assert.match(wheel, /:global\(html\.zgl-theme-oled\) \.mask-right\s*\{[^}]*rgba\(0, 0, 0/);
-  assert.match(wheel, /:global\(html\.zgl-theme-oled\) \.wheel-thumb-placeholder\s*\{[^}]*background:\s*#000000/);
-  assert.match(wheel, /:global\(html\.zgl-theme-oled\) \.wheel-item\s*\{[^}]*background:\s*#000000/);
-  assert.match(wheel, /:global\(html\.zgl-theme-oled\) \.wheel-label\s*\{[^}]*background:\s*rgba\(0, 0, 0/);
+  assert.match(wheel, /:global\(html\.zgl-theme-oled \.wheel-bottom\)\s*\{[^}]*rgba\(0, 0, 0/);
+  assert.match(wheel, /:global\(html\.zgl-theme-oled \.mask-left\)\s*\{[^}]*rgba\(0, 0, 0/);
+  assert.match(wheel, /:global\(html\.zgl-theme-oled \.mask-right\)\s*\{[^}]*rgba\(0, 0, 0/);
+  assert.match(wheel, /:global\(html\.zgl-theme-oled \.wheel-thumb-placeholder\)\s*\{[^}]*background:\s*#000000/);
+  assert.match(wheel, /:global\(html\.zgl-theme-oled \.wheel-item\)\s*\{[^}]*background:\s*#000000/);
+  assert.match(wheel, /:global\(html\.zgl-theme-oled \.wheel-label\)\s*\{[^}]*background:\s*rgba\(0, 0, 0/);
 
   const topBar = read("./src/components/reader/ReaderTopBar.vue");
-  assert.match(topBar, /:global\(html\.zgl-theme-oled\) \.reader-topbar\s*\{[^}]*rgba\(0, 0, 0/);
+  assert.match(topBar, /:global\(html\.zgl-theme-oled \.reader-topbar\)\s*\{[^}]*rgba\(0, 0, 0/);
 
   const endPanel = read("./src/components/reader/ReaderEndPanel.vue");
-  assert.match(endPanel, /:global\(html\.zgl-theme-oled\) \.reader-end-hint\s*\{[^}]*background:\s*rgba\(0, 0, 0/);
-  assert.match(endPanel, /:global\(html\.zgl-theme-oled\) \.reader-end-rec-cover-wrap\s*\{[^}]*background:\s*#000000/);
+  assert.match(endPanel, /:global\(html\.zgl-theme-oled \.reader-end-hint\)\s*\{[^}]*background:\s*rgba\(0, 0, 0/);
+  assert.match(endPanel, /:global\(html\.zgl-theme-oled \.reader-end-rec-cover-wrap\)\s*\{[^}]*background:\s*#000000/);
 
   const longPress = read("./src/components/reader/ReaderLongPressSearch.vue");
-  assert.match(longPress, /:global\(html\.zgl-theme-oled\) \.longpress-overlay\s*\{[^}]*background:\s*rgba\(0, 0, 0, 0\.84\)/);
+  assert.match(longPress, /:global\(html\.zgl-theme-oled \.longpress-overlay\)\s*\{[^}]*background:\s*rgba\(0, 0, 0, 0\.84\)/);
 
   const css = read("./src/styles/app.css");
   assert.match(css, /html\.zgl-theme-oled #app:not\(\.zgl-private-mode\) \.v-main\s*\{\s*background:\s*#000000/);
@@ -474,11 +477,11 @@ test("light-mode selectors key off html.zgl-theme-light", () => {
   assert.match(css, /html\.zgl-theme-light \.auth-gate-wrap\s*\{/);
   assert.match(css, /html\.zgl-theme-light \.auth-gate-card\s*\{/);
   const preview = read("./src/components/dashboard/PreviewCard.vue");
-  assert.match(preview, /:global\(html\.zgl-theme-light\) \.preview-thumb-item/);
+  assert.match(preview, /:global\(html\.zgl-theme-light \.preview-thumb-item/);
   const wizard = read("./src/components/SetupWizard.vue");
-  assert.match(wizard, /:global\(html\.zgl-theme-light\) \.setup-wizard-wrap/);
-  assert.match(wizard, /:global\(html\.zgl-theme-light\) \.setup-welcome-foreground/);
-  assert.match(wizard, /:global\(html\.zgl-theme-light\) \.first-run-guide-card/);
+  assert.match(wizard, /:global\(html\.zgl-theme-light \.setup-wizard-wrap/);
+  assert.match(wizard, /:global\(html\.zgl-theme-light \.setup-welcome-foreground/);
+  assert.match(wizard, /:global\(html\.zgl-theme-light \.first-run-guide-card/);
 });
 
 test("the top bar cycles the theme mode exactly once per click", () => {

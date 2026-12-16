@@ -75,7 +75,7 @@ defineEmits(["back", "home", "toggle-settings"]);
 
 /* OLED pure-black mode (ZING-5): deepen the top gradient so no grey edge
    remains above the title bar on a true-black canvas. */
-:global(html.zgl-theme-oled) .reader-topbar {
+:global(html.zgl-theme-oled .reader-topbar) {
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.12) 100%);
 }
 </style>

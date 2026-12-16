@@ -529,7 +529,7 @@ onMounted(() => {
    scrim. `.search-sheet` follows `--v-theme-surface` and `.result-card`
    follows `--v-theme-surface-variant`, both of which the OLED theme sets to
    true black / near-black. */
-:global(html.zgl-theme-oled) .longpress-overlay {
+:global(html.zgl-theme-oled .longpress-overlay) {
   background: rgba(0, 0, 0, 0.84);
 }
 </style>

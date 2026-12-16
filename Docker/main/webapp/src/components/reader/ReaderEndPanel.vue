@@ -244,11 +244,11 @@ function onForward() {
 /* OLED pure-black mode (ZING-5): the end-of-book hint and the recommendation
    cover wells drop to true black. `.reader-end-recs` itself already follows
    `--v-theme-surface`, which the OLED theme sets to #000000. */
-:global(html.zgl-theme-oled) .reader-end-hint {
+:global(html.zgl-theme-oled .reader-end-hint) {
   background: rgba(0, 0, 0, 0.86);
 }
 
-:global(html.zgl-theme-oled) .reader-end-rec-cover-wrap {
+:global(html.zgl-theme-oled .reader-end-rec-cover-wrap) {
   background: #000000;
 }
 </style>

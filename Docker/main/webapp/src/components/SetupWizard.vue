@@ -846,7 +846,7 @@ onBeforeUnmount(() => {
   background: linear-gradient(160deg, rgba(var(--v-theme-surface), 0.98), rgba(var(--v-theme-background), 0.98));
 }
 
-:global(html.zgl-theme-light) .setup-wizard-wrap {
+:global(html.zgl-theme-light .setup-wizard-wrap) {
   background: linear-gradient(160deg, rgba(var(--v-theme-background), 0.98), rgba(var(--v-theme-surface), 0.98));
 }
 
@@ -877,7 +877,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-:global(html.zgl-theme-light) .setup-welcome-foreground {
+:global(html.zgl-theme-light .setup-welcome-foreground) {
   background: radial-gradient(closest-side, rgba(var(--v-theme-surface), 0.96) 34%, rgba(var(--v-theme-surface), 0) 100%);
 }
 .setup-welcome-logo,
@@ -909,7 +909,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.35);
 }
 
-:global(html.zgl-theme-light) .first-run-guide-card {
+:global(html.zgl-theme-light .first-run-guide-card) {
   box-shadow: 0 16px 34px rgba(15, 23, 42, 0.12);
 }
 

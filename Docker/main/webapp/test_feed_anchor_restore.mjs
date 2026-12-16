@@ -484,7 +484,7 @@ test("openDetailCard locks the anchor before the pane opens", () => {
   );
 });
 
-test("registerFeedCard keeps live card nodes for anchor measurement", () => {
+test("registerFeedCard keeps card nodes across the ref/insertion timing", () => {
   const { ctx } = makePage();
   const item = { source: "works", arcid: "a", id: 1 };
   const node = { isConnected: true, getBoundingClientRect: () => ({ top: 220 }) };
@@ -494,13 +494,82 @@ test("registerFeedCard keeps live card nodes for anchor measurement", () => {
   // Folder rows carry no preview key: not registered.
   ctx.registerFeedCard(node, { source: "folder", name: "f" });
   assert.equal(ctx._feedAnchorEls.size, 1);
-  // A replaced (disconnected) node is not registered.
-  ctx.registerFeedCard({ isConnected: false, getBoundingClientRect: () => ({ top: 0 }) }, { source: "works", arcid: "z" });
+  // Vue fires the ref BEFORE the fresh node is inserted into the document --
+  // the real browser probe showed every first-screen card landing in this
+  // window. The node is registered anyway; only the resolve side gates on
+  // connectivity.
+  const fresh = { isConnected: false, getBoundingClientRect: () => ({ top: 0 }) };
+  ctx.registerFeedCard(fresh, { source: "works", arcid: "z" });
+  assert.equal(ctx._feedAnchorEls.get("works:z"), fresh, "registered while not yet connected");
+  assert.equal(ctx._resolveFeedAnchorEl("works:z"), null, "not resolvable while disconnected");
+  fresh.isConnected = true;
+  assert.equal(ctx._resolveFeedAnchorEl("works:z"), fresh, "resolvable once inserted");
+  // A torn-down ref drops the stale registration instead of letting the old
+  // node linger.
+  ctx.registerFeedCard(null, { source: "works", arcid: "z" });
   assert.equal(ctx._feedAnchorEls.has("works:z"), false);
   // Re-registration replaces the stale node.
   const live = { isConnected: true, getBoundingClientRect: () => ({ top: 5 }) };
   ctx.registerFeedCard(live, item);
   assert.equal(ctx._feedAnchorEls.get("works:a"), live);
+});
+
+test("a first-paint card anchors with a real viewportTop", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b", "c");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  // The mount-time ref fired before insertion: the first-screen card is
+  // registered while disconnected, exactly like the real browser's feed.
+  const doc = { top: 3420 };
+  const card = fakeCard(state, () => doc.top);
+  card.isConnected = false;
+  ctx._feedAnchorEls = new Map();
+  ctx.registerFeedCard(card, items[1]);
+  assert.equal(ctx._resolveFeedAnchorEl("works:b"), null, "not measurable before insertion");
+  // The user scrolls and clicks: by capture time the card is in the document.
+  card.isConnected = true;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  ctx._captureFeedAnchor(items[1]);
+  assert.ok(ctx._feedAnchor, "the anchor is captured");
+  assert.equal(ctx._feedAnchor.viewportTop, 220, "the first-paint card anchors for real -- never null");
+  assert.equal(ctx._feedAnchor.scrollY, 3200);
+});
+
+test("an appended list and a +323px reflow still land the target at its original viewport position", () => {
+  const { ctx, state, env } = makePage();
+  // The reviewer's real-browser numbers: 48 rows with the target card at
+  // docTop 14606 / viewport top 185 / scrollY 14421; the observer then
+  // appends a third page (58 rows) and content-visibility reflow moves the
+  // card to docTop 14929 (+323) while the window stays at 14421.
+  const items = [];
+  for (let i = 0; i < 48; i += 1) items.push({ source: "works", arcid: `r${i}`, id: i });
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  const target = items[44];
+  const doc = { top: 14606 };
+  const card = fakeCard(state, () => doc.top);
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(target, card);
+  state.y = 14421;
+  env.window.scrollY = 14421;
+  ctx._captureFeedAnchor(target);
+  assert.equal(ctx._feedAnchor.viewportTop, 185);
+  // The feed appends page three and the layout reflows under the anchor.
+  const grown = items.concat([...Array(10)].map((_, i) => ({ source: "works", arcid: `r${48 + i}`, id: 48 + i })));
+  ctx.activeHomeState = { items: grown, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = grown;
+  doc.top = 14929;
+  state.y = 14421;
+  env.window.scrollY = 14421;
+  // Closing the pane: the exact offset alone would leave the card 323px low
+  // -- the viewport anchor must win even though the list grew.
+  assert.equal(ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  assert.equal(state.scrolls.at(-1), 14744, "14421 + 508 - 185 = 14744");
+  assert.ok(Math.abs(card.getBoundingClientRect().top - 185) <= 2, "back at the original viewport position");
+  assert.equal(ctx.activeHomeState.items.length, 58, "the appended list did not collapse");
+  assert.equal(ctx._feedAnchor, null, "consumed");
 });
 
 test("the relayout's scroll noise never rewrites the frozen place", () => {

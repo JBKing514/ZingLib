@@ -1809,9 +1809,20 @@ export default {
     },
     _rememberFeedAnchorEl(item, node) {
       const key = this.previewItemKey(item);
-      if (!key || !node || typeof node.getBoundingClientRect !== "function") return;
-      if (node.isConnected === false) return;
+      if (!key) return;
+      if (!node || typeof node.getBoundingClientRect !== "function") {
+        // The row's ref was torn down (unmounted or replaced): drop the stale
+        // registration so an old node cannot linger in the Map.
+        if (this._feedAnchorEls) this._feedAnchorEls.delete(key);
+        return;
+      }
       if (!this._feedAnchorEls) this._feedAnchorEls = markRaw(new Map());
+      // Registered even while NOT yet connected: Vue fires the ref callback
+      // before a freshly mounted node is inserted into the document, and a
+      // first-paint card gets no later ref callback to register with -- the
+      // real browser probe found every first-screen card missing. The resolve
+      // side re-checks connectivity, so an entry is only ever measured once
+      // it is really in the document.
       this._feedAnchorEls.set(key, node);
     },
     // Lock the feed's place BEFORE the detour, before any layout change can

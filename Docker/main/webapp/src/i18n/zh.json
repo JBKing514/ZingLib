@@ -722,6 +722,8 @@
   "settings.ui.custom_primary": "自定义主色",
   "settings.ui.custom_secondary": "自定义次色",
   "settings.ui.custom_accent": "自定义强调色",
+  "settings.ui.custom_colors_current": "当前自定义配色",
+  "settings.ui.custom_colors_hint": "调整任意自定义颜色会自动将配色方案切换为 Custom 并实时生效",
   "settings.rec.profile_days": "画像窗口天数",
   "settings.rec.candidate_hours": "按最近口味推荐窗口(小时)",
   "settings.rec.cluster_k": "聚类中心数",

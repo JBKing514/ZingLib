@@ -1,13 +1,57 @@
 import { watch } from "vue";
 import { useTheme } from "vuetify";
-import { asBool, ensureHexColor, shiftHex } from "../utils/helpers";
+import { asBool } from "../utils/helpers.js";
+import {
+  buildCustomThemes,
+  buildOledTheme,
+  CUSTOM_THEME_DEFAULT_COLORS,
+  normalizeHexColor,
+} from "../utils/themePalette.js";
 
-export function useThemeManager(configRef, privateModeRef = null) {
-  const theme = useTheme();
+/**
+ * Resolve the saved UI-theme config into the live Vuetify theme.
+ *
+ * `themeInstance` exists for the contract tests: it lets a test inject a fake
+ * Vuetify theme (plus a fake `document`/`window`) and drive the whole
+ * preset x mode x OLED x private-mode matrix without mounting an app. In the
+ * real app it stays null and `useTheme()` provides the instance.
+ */
+export function useThemeManager(configRef, privateModeRef = null, themeInstance = null) {
+  const theme = themeInstance || useTheme();
 
   let stopThemeWatch = null;
   let prefersDarkMedia = null;
   let prefersDarkListener = null;
+
+  function switchTheme(targetName) {
+    // `theme.change` is the Vuetify 4 API; assigning `global.name.value`
+    // still works but logs a deprecation. Either way the target must exist
+    // in `themes` first, or `change()` warns and keeps the previous theme.
+    if (typeof theme.change === "function") {
+      theme.change(targetName);
+    } else {
+      theme.global.name.value = targetName;
+    }
+  }
+
+  /**
+   * Mirror the resolved theme onto `<html>` so plain CSS can react to it
+   * (reader OLED pure-black rules, light-mode selectors, teleported dialogs
+   * and menus that live outside the Vuetify theme class). Vuetify's own
+   * `v-theme--*` class lands on the `.v-application` element and its name is
+   * the *preset* theme name, so app-level selectors had no reliable hook.
+   */
+  function syncSemanticState(dark, oled, preset, targetName) {
+    if (typeof document === "undefined" || !document.documentElement) return;
+    const root = document.documentElement;
+    root.classList.toggle("zgl-theme-light", !dark);
+    root.classList.toggle("zgl-theme-dark", dark);
+    root.classList.toggle("zgl-theme-oled", oled);
+    root.dataset.themeMode = dark ? "dark" : "light";
+    root.dataset.themePreset = String(preset || "");
+    root.dataset.themeOled = oled ? "1" : "0";
+    root.dataset.themeName = String(targetName || "");
+  }
 
   function applyTheme() {
     const config = configRef?.value || {};
@@ -21,31 +65,18 @@ export function useThemeManager(configRef, privateModeRef = null) {
     const useCustom = preset === "custom";
 
     if (useCustom) {
-      const primary = ensureHexColor(config.DATA_UI_THEME_CUSTOM_PRIMARY, "#2563eb");
-      const secondary = ensureHexColor(config.DATA_UI_THEME_CUSTOM_SECONDARY, "#0ea5e9");
-      const accent = ensureHexColor(config.DATA_UI_THEME_CUSTOM_ACCENT, "#f59e0b");
-      themes.customLight = {
-        dark: false,
-        colors: {
-          primary,
-          secondary,
-          accent,
-          info: accent,
-          surface: "#ffffff",
-          background: shiftHex(primary, 235),
-        },
-      };
-      themes.customDark = {
-        dark: true,
-        colors: {
-          primary: shiftHex(primary, 72),
-          secondary: shiftHex(secondary, 72),
-          accent: shiftHex(accent, 72),
-          info: shiftHex(accent, 72),
-          surface: "#1d1b20",
-          background: asBool(config.DATA_UI_THEME_OLED) ? "#000000" : "#141218",
-        },
-      };
+      const primary = normalizeHexColor(config.DATA_UI_THEME_CUSTOM_PRIMARY, CUSTOM_THEME_DEFAULT_COLORS.primary);
+      const secondary = normalizeHexColor(config.DATA_UI_THEME_CUSTOM_SECONDARY, CUSTOM_THEME_DEFAULT_COLORS.secondary);
+      const accent = normalizeHexColor(config.DATA_UI_THEME_CUSTOM_ACCENT, CUSTOM_THEME_DEFAULT_COLORS.accent);
+      const built = buildCustomThemes({ primary, secondary, accent });
+      // Assign *fresh objects* on every evaluation: Vuetify 4's
+      // `computedThemes` -> `styles` -> `<style id="vuetify-theme-stylesheet">`
+      // pipeline is reactive on object identity, so mutating an entry in place
+      // (or only writing the entry that happens to be active) would leave the
+      // stylesheet stale while the user sits on customLight/customDark.
+      themes.customLight = built.customLight;
+      themes.customDark = built.customDark;
+      themes.customDarkOled = buildOledTheme(built.customDark);
     }
 
     const mode = dark ? "Dark" : "Light";
@@ -56,21 +87,16 @@ export function useThemeManager(configRef, privateModeRef = null) {
 
     if (oled) {
       const oledName = `${resolvedBaseName}Oled`;
-      const baseTheme = themes[resolvedBaseName];
-      themes[oledName] = {
-        ...baseTheme,
-        dark: true,
-        colors: {
-          ...(baseTheme?.colors || {}),
-          background: "#000000",
-          surface: "#000000",
-        },
-      };
-      theme.global.name.value = oledName;
+      if (!themes[oledName]) {
+        themes[oledName] = buildOledTheme(themes[resolvedBaseName]);
+      }
+      switchTheme(oledName);
+      syncSemanticState(true, true, preset, oledName);
       return;
     }
 
-    theme.global.name.value = resolvedBaseName;
+    switchTheme(resolvedBaseName);
+    syncSemanticState(dark, false, preset, resolvedBaseName);
   }
 
   function initTheme() {
@@ -120,5 +146,6 @@ export function useThemeManager(configRef, privateModeRef = null) {
   return {
     initTheme,
     stopTheme,
+    applyTheme,
   };
 }

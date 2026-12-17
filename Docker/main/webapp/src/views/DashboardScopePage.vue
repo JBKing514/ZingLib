@@ -1007,6 +1007,8 @@ export default {
       // Bookkeeping only -- never rendered.
       _feedVirtualScrollRaf: 0,
       _feedVirtualMeasureRaf: 0,
+      // The double-rAF handle of the pending post-paint row measurement.
+      _feedVirtualRowMeasureRaf: 0,
       _leftPreviewPrevRail: null,
       _mobilePreviewSwipeTracking: false,
       _mobilePreviewSwipeStartX: 0,
@@ -1218,9 +1220,12 @@ export default {
     // 301px default inflates the document by the overscan rows' delta (a
     // compact row is 222px: a 33% phantom tail). Painted rows keep their
     // remembered real size (`auto`); this only seeds the unpainted ones.
+    // `contain-intrinsic-size` sizes the content box, and the card adds its
+    // 1px-per-side border: the variable carries rowHeight - 2 so an unpainted
+    // row's border box equals the engine's stride exactly.
     feedVirtualRowIntrinsicPx() {
       const h = Number(this.feedVirtualGridSnapshot.rowHeight || 0);
-      return h > 0 ? `${Math.round(h)}px` : "301px";
+      return h > 2 ? `${Math.round(h) - 2}px` : "301px";
     },
     feedVirtualTotalHeightPx() {
       return this.feedVirtualGridSnapshot.totalHeightPx;
@@ -1363,6 +1368,10 @@ export default {
     if (this._feedVirtualMeasureRaf && typeof window.cancelAnimationFrame === "function") {
       window.cancelAnimationFrame(this._feedVirtualMeasureRaf);
       this._feedVirtualMeasureRaf = 0;
+    }
+    if (this._feedVirtualRowMeasureRaf && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(this._feedVirtualRowMeasureRaf);
+      this._feedVirtualRowMeasureRaf = 0;
     }
     window.removeEventListener("scroll", this.closeDesktopHoverPreview);
     window.removeEventListener("resize", this.closeDesktopHoverPreview);
@@ -1626,10 +1635,9 @@ export default {
       const next = Number(y);
       this.feedVirtualScrollY = Number.isFinite(next) && next > 0 ? next : 0;
     },
-    // Viewport height + content origin + row geometry. The origin is derived
-    // from the first mounted row's real position: the window's padding
-    // telescopes (row r sits at windowTop + r * rowStride whatever window is
-    // mounted), so any child padding (v-list) folds into the correction.
+    // Viewport height + the zone's document top: immediate (both are
+    // paint-independent). The row-derived refinement -- the content-origin
+    // correction and the row geometry cache -- waits for a paint.
     _measureFeedVirtualLayout() {
       if (typeof window === "undefined") return;
       const vh = Number(window.innerHeight || 0);
@@ -1639,7 +1647,33 @@ export default {
       const rect = zone.getBoundingClientRect();
       if (!rect) return;
       const zoneTop = Number(rect.top || 0) + this._currentScrollY();
-      let offsetTop = Number.isFinite(zoneTop) ? Math.max(0, zoneTop) : 0;
+      if (Number.isFinite(zoneTop)) this.feedVirtualListOffsetTop = Math.max(0, zoneTop);
+      this._scheduleFeedVirtualRowMeasure();
+    },
+    // The window's rows must have PAINTED once: a never-painted card answers
+    // `contain-intrinsic-size`, and content-visibility only remembers a real
+    // size after the first paint -- measuring in the same frame as the DOM
+    // change reads the placeholder, and the intrinsic variable feeding back
+    // off it climbs the cache (+2px per round). Double rAF runs after the
+    // frame's paint.
+    _scheduleFeedVirtualRowMeasure() {
+      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+        this._refineFeedVirtualGeometry();
+        return;
+      }
+      if (this._feedVirtualRowMeasureRaf) return;
+      this._feedVirtualRowMeasureRaf = window.requestAnimationFrame(() => {
+        this._feedVirtualRowMeasureRaf = window.requestAnimationFrame(() => {
+          this._feedVirtualRowMeasureRaf = 0;
+          this._refineFeedVirtualGeometry();
+        });
+      });
+    },
+    // Fold the painted window into the layout: the content-origin correction
+    // (the window's padding telescopes -- row r sits at windowTop + r *
+    // rowStride whatever window is mounted -- so any child padding, e.g.
+    // v-list, folds into the derivation) and the row geometry cache.
+    _refineFeedVirtualGeometry() {
       const win = this.$refs?.feedVirtualWindow;
       if (win && !this.feedPaged && typeof win.querySelector === "function") {
         const firstRow = win.querySelector(".v-list-item") || win.querySelector(".v-col");
@@ -1650,22 +1684,23 @@ export default {
           if (rowRect && Number.isFinite(Number(rowRect.top))) {
             const rowDocTop = Number(rowRect.top || 0) + this._currentScrollY();
             const derived = rowDocTop - Number(grid?.visibleStartRow || 0) * stride;
-            if (Number.isFinite(derived) && derived >= 0) offsetTop = derived;
+            if (Number.isFinite(derived) && derived >= 0) this.feedVirtualListOffsetTop = derived;
           }
         }
       }
-      this.feedVirtualListOffsetTop = offsetTop;
       this._measureFeedVirtualRowHeight();
     },
     // Read the REAL geometry of the mounted window and let the cache refine
-    // itself. The window's first rows are overscan rows above the viewport,
-    // and `content-visibility: auto` answers a never-painted card with
-    // `contain-intrinsic-size` (301px + border) instead of its real height
-    // -- so the measurement picks a row that actually intersects the
-    // viewport, where the browser lays the card out for real. At most one
-    // write per layout key: a measurement within 0.5px of the cache changes
-    // nothing, and the reactive cache invalidates the window computeds
-    // immediately (no version counter, no waiting for an unrelated scroll).
+    // itself. A FULLY visible row is the reliable pick: it is on screen, so
+    // it has painted and answers its real height -- the window's first rows
+    // are overscan rows straddling the viewport top, and a never-painted
+    // straddler would answer the intrinsic placeholder and feed it straight
+    // back into the cache (+2px per round). A straddling row is the fallback
+    // (no fully-visible row: a very tall row or a short viewport) -- it is
+    // on screen too, so by the deferred measurement it has painted.
+    // At most one write per layout key: a measurement within 0.5px of the
+    // cache changes nothing, and the reactive cache invalidates the window
+    // computeds immediately (no version counter, no waiting for a scroll).
     _measureFeedVirtualRowHeight() {
       if (typeof window === "undefined" || this.feedPaged) return;
       const win = this.$refs?.feedVirtualWindow;
@@ -1676,13 +1711,22 @@ export default {
       let rowEl = null;
       for (const el of rows) {
         const r = el.getBoundingClientRect();
-        if (r && Number.isFinite(Number(r.height)) && r.bottom > 0 && r.top < vh) {
+        if (r && Number.isFinite(Number(r.height)) && r.top >= 0 && r.bottom <= vh) {
           rowEl = el;
           break;
         }
       }
-      // Nothing painted in view yet (a first-frame window above the list):
-      // keep the cache instead of writing an intrinsic placeholder.
+      if (!rowEl) {
+        for (const el of rows) {
+          const r = el.getBoundingClientRect();
+          if (r && Number.isFinite(Number(r.height)) && r.bottom > 0 && r.top < vh) {
+            rowEl = el;
+            break;
+          }
+        }
+      }
+      // Nothing on screen yet (a first-frame window above the list): keep
+      // the cache instead of writing an intrinsic placeholder.
       if (!rowEl || typeof rowEl.getBoundingClientRect !== "function") return;
       const rowRect = rowEl.getBoundingClientRect();
       const rowHeight = Number(rowRect?.height || 0);
@@ -1706,7 +1750,7 @@ export default {
       const stamp = `${this.feedVirtualLayoutKey}|${this.feedVirtualStartRow}|${this.feedVirtualEndRow}`;
       if (stamp === this.feedVirtualMeasuredStamp) return;
       this.feedVirtualMeasuredStamp = stamp;
-      this._measureFeedVirtualRowHeight();
+      this._scheduleFeedVirtualRowMeasure();
     },
     // Uploading galleries lives in the toolbox file manager, not on the feed, so
     // the empty-library state has to hand the user the path to it -- otherwise

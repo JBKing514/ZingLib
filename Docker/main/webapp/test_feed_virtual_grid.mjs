@@ -443,9 +443,11 @@ test("the page wires the cache reactively and measures painted rows only", () =>
     dash.indexOf("_measureFeedVirtualRowHeight() {"),
     dash.indexOf("_maybeMeasureFeedVirtualRows() {"),
   );
-  assert.match(measure, /r\.bottom > 0 && r\.top < vh/, "a viewport-intersecting row is measured");
-  assert.match(measure, /if \(!rowEl/, "no viewport row: the cache is kept, not polluted");
-  assert.doesNotMatch(measure, /querySelector\("\.v-col"\) \|\|/, "the first (overscan) row is not the default pick");
+  assert.match(measure, /r\.top >= 0 && r\.bottom <= vh/, "a fully-visible painted row is preferred");
+  assert.match(measure, /r\.bottom > 0 && r\.top < vh/, "a straddling row is the fallback");
+  assert.match(measure, /if \(!rowEl/, "no row on screen: the cache is kept, not polluted");
+  assert.match(dash, /h > 2 \? `\$\{Math\.round\(h\) - 2\}px` : "301px"/,
+    "the intrinsic variable compensates the card's 1px-per-side border");
   // The virtual window seeds its never-painted rows with the measured
   // height instead of content-visibility's 301px default.
   assert.match(dash, /'--feed-virtual-row-intrinsic': feedVirtualRowIntrinsicPx/,
@@ -498,6 +500,13 @@ test("the measurement takes the painted viewport row, not the intrinsic overscan
   env.FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
   methods._measureFeedVirtualRowHeight.call(makeCtx([row(303, -900), row(303, -500)], {}));
   assert.equal(env.FEED_VIRTUAL_ROW_HEIGHT_CACHE.size, 0, "no viewport row: no intrinsic write");
+
+  // Only a straddling row (no fully-visible one): the fallback takes it --
+  // it is on screen, so by the deferred measurement it has painted.
+  env.FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
+  methods._measureFeedVirtualRowHeight.call(makeCtx([row(303, -400), row(222, -50)], {}));
+  assert.equal(env.FEED_VIRTUAL_ROW_HEIGHT_CACHE.get("compact|4|single").rowHeight, 222,
+    "the straddling fallback measures the on-screen row");
 
   // List view: no `.v-row` host -- `.v-list-item` rows, gap 0.
   env.FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();

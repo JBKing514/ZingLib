@@ -98,7 +98,11 @@ function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: 
     `(() => { ${NAMES.map((n) => sliceFn(SRC, n)).join("\n")}\n return { ${NAMES.join(", ")} }; })()`,
     globals,
   );
-  return { fns, state, props, refs };
+  return {
+    fns, state, props, refs,
+    get generation() { return generation; },
+    get cancelled() { return cancelled; },
+  };
 }
 
 test("the deferred strip keeps the first frame free of thumbnail nodes", async () => {
@@ -200,33 +204,52 @@ test("the dashboard passes a positive defer to every real preview pane", () => {
 // `false` cancels at the close itself and the in-flight manifest request is
 // aborted, not just its late answer retired.
 
-test("active=false cancels the deferred strip at the close itself", () => {
+test("active=false soft-cancels at the close itself: loads stop, the strip waits for unmount", () => {
   const h = makeHarness({ deferThumbLoadMs: 240 });
   h.fns.armThumbLoad.call(null);
   const pending = h.state.timers[0];
+  const genBefore = h.generation;
   h.fns.onActiveChange.call(null, false);
   assert.equal(pending.cleared, true, "the pending defer timer is cleared on close");
+  assert.ok(h.generation > genBefore, "the close bumps the generation: late answers are dropped");
+  assert.equal(h.cancelled, true, "the grid is marked cancelled -- no re-arm until active returns");
+  // The leaving pane keeps its mounted strip: emptying it inside the close
+  // landing's own frame cost the duo N=1,000 close rAF2 ~79ms (probed), so
+  // the removal patch waits for the unmount -- which still zeroes it.
+  assert.equal(h.refs.deferLoadingActive.value, true, "the leaving pane keeps its shimmer");
+  h.fns.cancelThumbLoad.call(null); // the onBeforeUnmount path
   assert.equal(h.refs.deferLoadingActive.value, false);
   assert.equal(h.refs.thumbItems.value.length, 0);
   assert.equal(h.refs.renderedCount.value, 0);
   assert.equal(h.refs.initialThumbLoading.value, false);
-  assert.equal(h.refs.thumbLoading.value, false);
 });
 
-test("active=true re-arms a cancelled grid, and is a no-op while active", () => {
-  const fresh = makeHarness({ deferThumbLoadMs: 240 });
-  fresh.fns.onActiveChange.call(null, true);
-  assert.equal(fresh.state.timers.length, 0, "an already-active pane arms nothing extra");
-  assert.equal(fresh.refs.deferLoadingActive.value, false);
+test("active=false aborts the in-flight manifest at the close", async () => {
+  const h = makeHarness({ deferThumbLoadMs: 240, item: { source: "works", arcid: "c9", page_count: 0 } });
+  h.state.manifestImpl = () => new Promise((resolve) => { h.state.resolveManifest = resolve; });
+  h.fns.armThumbLoad.call(null);
+  h.state.timers[0].cb(); // the defer timer fires: the manifest fallback starts
+  await tick();
+  assert.equal(h.state.manifestCalls.length, 1);
+  const signal = h.state.lastManifestConfig?.signal;
+  assert.ok(signal, "the manifest request carries an abort signal");
+  h.fns.onActiveChange.call(null, false);
+  assert.equal(signal.aborted, true, "the close retires the in-flight request itself");
+  h.state.resolveManifest({ page_count: 7 }); // the late answer lands on the soft-cancelled pane
+  await tick();
+  assert.equal(h.refs.thumbItems.value.length, 0, "the stale generation drops the late answer");
+});
 
+test("active=true re-arms a soft-cancelled grid from a clean loading state", () => {
   const h = makeHarness({ deferThumbLoadMs: 240 });
   h.fns.armThumbLoad.call(null);
-  h.fns.cancelThumbLoad.call(null);
-  assert.equal(h.state.timers.length, 1, "the cancelled timer is gone");
-  h.fns.onActiveChange.call(null, true);
+  h.fns.onActiveChange.call(null, false); // soft cancel: flags may be mid-flight
+  h.fns.onActiveChange.call(null, true);  // re-open before the unmount
   assert.equal(h.state.timers.length, 2, "re-opening re-arms the deferred strip");
   assert.equal(h.state.timers[1].ms, 240);
+  assert.equal(h.cancelled, false);
   assert.equal(h.refs.deferLoadingActive.value, true);
+  assert.equal(h.refs.initialThumbLoading.value, false, "the re-arm starts from clean flags");
 });
 
 test("cancelThumbLoad aborts the in-flight manifest REQUEST, not just its answer", async () => {

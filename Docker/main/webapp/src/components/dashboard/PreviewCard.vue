@@ -575,14 +575,33 @@ function cancelThumbLoad() {
   deferLoadingActive.value = false;
 }
 
-// ZING-18: the pane-close signal. `false` cancels at the exact moment the
-// close begins (not 240ms later, when the leave transition finally unmounts
-// this still-mounted component); `true` re-arms a cancelled grid the same way
-// `onActivated` does. Idempotent: the item watcher / activation / unmount
-// paths all funnel through `cancelThumbLoad` / `armThumbLoad`.
+// ZING-18: the pane-close signal. `false` retires the LOADS at the exact
+// moment the close begins (not 240ms later, when the leave transition
+// finally unmounts this still-mounted component); `true` re-arms a cancelled
+// grid the same way `onActivated` does.
 function onActiveChange(next) {
   if (next === false) {
-    cancelThumbLoad();
+    // SOFT cancel: the pending defer timer, the in-flight manifest request
+    // and any further strip work stop here -- but the already-mounted strip
+    // nodes stay until the component unmounts. Emptying them inside the
+    // close landing's own frame put the removal patch (~18 thumb rows on
+    // the duo's 2753x1890 surface) inside the measured close rAF2: probed
+    // at N=1,000 it cost the landing ~79ms (224ms vs 145ms for a close
+    // before the strip mounted) and pushed the close gate over the line.
+    // The full `cancelThumbLoad` (rows zeroed) still runs on unmount, on
+    // deactivation and on every item switch -- the removal simply lands
+    // where ZING-17's converged gates measured it: outside the landing.
+    loadGeneration += 1;
+    thumbCancelled = true;
+    clearWarmLoadTimer();
+    if (thumbAbort) {
+      try {
+        thumbAbort.abort();
+      } catch {
+        // An already-settled controller: nothing to retire.
+      }
+      thumbAbort = null;
+    }
     return;
   }
   if (thumbCancelled) armThumbLoad();
@@ -590,6 +609,11 @@ function onActiveChange(next) {
 
 function armThumbLoad() {
   thumbCancelled = false;
+  // Idempotent re-arm: a soft-cancelled pane (active=false kept the mounted
+  // strip but stopped its loads) re-arms from a clean loading state.
+  initialThumbLoading.value = false;
+  thumbLoading.value = false;
+  deferLoadingActive.value = false;
   const delay = Math.max(0, Number(props.deferThumbLoadMs || 0));
   if (delay > 0) {
     // ZING-17: the transition's first frame keeps ONLY the cover, the title,

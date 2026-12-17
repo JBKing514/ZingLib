@@ -1,4 +1,4 @@
-import { computed, markRaw, ref, watch } from "vue";
+import { computed, markRaw, reactive, ref, watch } from "vue";
 import { defineStore } from "pinia";
 import { getHomeFavorite, getHomeHistory, getHomeLocal, getHomeTagSuggest, getLocalFolderList, getReaderManifest, postHomeFavoriteToggle, postHomeRatingSet, searchByImage, searchByImageUpload, searchByText } from "../api";
 import { useSettingsStore } from "./settingsStore";
@@ -29,6 +29,12 @@ export const FEED_DEFAULT_PAGE_SIZE = 20;
 // Rows per request while appending on scroll. Unchanged from the pre-paging
 // behaviour so switching nothing keeps nothing different.
 export const FEED_INFINITE_LIMIT = 24;
+
+// Max concurrent fallback manifest requests while backfilling page counts
+// for rows the backend did not carry a `page_count` for. Bounded so a cold
+// library cannot fire one manifest per visible card at once (the ZING-12
+// storm); the normal path never reaches this -- list feeds carry the count.
+export const PAGE_COUNT_FETCH_CONCURRENCY = 4;
 
 export function normalizeFeedMode(value) {
   return String(value ?? "").trim().toLowerCase() === FEED_MODE_PAGED ? FEED_MODE_PAGED : FEED_MODE_INFINITE;
@@ -99,8 +105,20 @@ export const useDashboardStore = defineStore("dashboard", () => {
   // owned by MainLayout, not by the page that opens the picker.
   const longPressPickerActive = ref(false);
   const lastWindowScrollY = ref(0);
-  const pageCountCache = ref({});
-  const pageCountLoading = ref({});
+  // Fine-grained page-count cache. A reactive Map tracks per key, so one
+  // backfilled gallery re-renders only the cards reading that key; the old
+  // `ref({...})` whole-object replacement re-rendered the entire feed on
+  // every manifest answer -- the O(N^2) storm ZING-12 measured.
+  const pageCountCache = reactive(new Map());
+  // Fallback backfill bookkeeping. Closure state on purpose: no template
+  // renders "this arcid is loading", so these are not reactive dependencies.
+  //   pending: queued arcids awaiting a free fetch slot (insertion-ordered);
+  //   active:  arcids whose manifest request is in flight;
+  //   results: answers waiting for the next batched flush into the cache.
+  const pageCountPending = new Set();
+  const pageCountActive = new Set();
+  const pageCountResults = new Map();
+  let pageCountFlushScheduled = false;
   const feedRequestSeq = ref({});
   const feedLastFetchedAt = ref({});
   // Which page each feed is on (1-based), plus the highest page it has ever
@@ -424,35 +442,103 @@ export const useDashboardStore = defineStore("dashboard", () => {
     return config.value.REC_SHOW_PAGE_COUNT !== false;
   }
 
+  /**
+   * Page count a row already carries, normalised to a positive integer.
+   *
+   * Priority follows the shapes the backend (and older payloads) use: the
+   * top-level `page_count` the list feeds now return, then `meta`, then the
+   * `raw` spellings. A hit here is all a card needs -- no cache lookup, no
+   * manifest request -- which is what keeps the feed's main path at zero
+   * `/manifest` traffic.
+   */
+  function inlinePageCount(item) {
+    const candidates = [
+      item?.page_count,
+      item?.meta?.page_count,
+      item?.raw?.page_count,
+      item?.raw?.pagecount,
+    ];
+    for (const candidate of candidates) {
+      const n = Number(candidate);
+      if (Number.isFinite(n) && n > 0) return Math.floor(n);
+    }
+    return 0;
+  }
+
+  /**
+   * Fallback backfill for rows the backend did not carry a page_count for.
+   *
+   * Idempotent per arcid: an inline count, a cached answer (including the 0
+   * negative cache for failed/empty lookups), an in-flight request or a
+   * queued arcid all short-circuit, so the two render paths that ask for a
+   * count (`pageCount` and `itemProgressPercent`) can call this on every
+   * render without stacking requests. Queued arcids are fetched at most
+   * `PAGE_COUNT_FETCH_CONCURRENCY` at a time; answers land in `pageCountResults`
+   * and are committed to the reactive cache in one batched flush per
+   * microtask window, never one whole-store mutation per response.
+   */
   function requestWorkPageCount(item) {
     const arcid = String(item?.arcid || "").trim();
     if (!arcid) return;
-    if (pageCountCache.value[arcid] !== undefined) return;
-    if (pageCountLoading.value[arcid]) return;
-    pageCountLoading.value = { ...pageCountLoading.value, [arcid]: true };
-    getReaderManifest(arcid).then((res) => {
-      const n = Number(res?.page_count || 0);
-      const total = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-      pageCountCache.value = {
-        ...pageCountCache.value,
-        [arcid]: total,
-      };
+    // Inline first: a list that now carries the count must not be shadowed by
+    // an earlier failed-lookup 0 in the cache.
+    if (inlinePageCount(item) > 0) return;
+    if (pageCountCache.has(arcid)) return;
+    if (pageCountActive.has(arcid) || pageCountPending.has(arcid)) return;
+    pageCountPending.add(arcid);
+    schedulePageCountFlush();
+  }
+
+  function schedulePageCountFlush() {
+    if (pageCountFlushScheduled) return;
+    pageCountFlushScheduled = true;
+    // Microtask coalescing: every request queued in the same render pass
+    // shares one flush, so a batch of new cards commits together instead of
+    // mutating the cache once per manifest answer.
+    queueMicrotask(flushPageCounts);
+  }
+
+  function flushPageCounts() {
+    pageCountFlushScheduled = false;
+    while (pageCountActive.size < PAGE_COUNT_FETCH_CONCURRENCY && pageCountPending.size > 0) {
+      const next = pageCountPending.values().next();
+      if (next.done) break;
+      const arcid = next.value;
+      pageCountPending.delete(arcid);
+      pageCountActive.add(arcid);
+      getReaderManifest(arcid).then((res) => {
+        const n = Number(res?.page_count || 0);
+        pageCountResults.set(arcid, Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+      }).catch(() => {
+        // Negative cache: a failed lookup stores 0 so a broken gallery is not
+        // re-fetched on every render, and no progress denominator is published
+        // for it.
+        pageCountResults.set(arcid, 0);
+      }).finally(() => {
+        pageCountActive.delete(arcid);
+        // Commit this answer together with everything else that landed in the
+        // same window -- one flush per microtask, not per response.
+        schedulePageCountFlush();
+      });
+    }
+    commitPageCountResults();
+  }
+
+  function commitPageCountResults() {
+    if (!pageCountResults.size) return;
+    const progressStore = usePreviewProgressStore();
+    for (const [arcid, total] of pageCountResults) {
+      // Reactive Map, per-key tracking: setting one gallery re-renders only
+      // the readers of that key, never the whole feed.
+      pageCountCache.set(arcid, total);
       if (total > 0) {
         // The feed row already carries raw.bookmark. Publishing the denominator
         // lets the progress store combine persisted history with the manifest
         // count instead of requiring the gallery to be opened this session.
-        usePreviewProgressStore().publish({ arcid, total });
+        progressStore.publish({ arcid, total });
       }
-    }).catch(() => {
-      pageCountCache.value = {
-        ...pageCountCache.value,
-        [arcid]: 0,
-      };
-    }).finally(() => {
-      const next = { ...pageCountLoading.value };
-      delete next[arcid];
-      pageCountLoading.value = next;
-    });
+    }
+    pageCountResults.clear();
   }
 
   function pageCount(item) {
@@ -460,9 +546,15 @@ export const useDashboardStore = defineStore("dashboard", () => {
     if (String(item?.source || "") === "works") {
       const arcid = String(item?.arcid || "").trim();
       if (!arcid) return 0;
-      const cached = Number(pageCountCache.value[arcid]);
+      // Inline first: a hit returns without touching the cache Map and never
+      // fires a manifest request.
+      const inline = inlinePageCount(item);
+      if (inline > 0) return inline;
+      const cached = Number(pageCountCache.get(arcid));
       if (Number.isFinite(cached) && cached > 0) return Math.floor(cached);
-      requestWorkPageCount(item);
+      // Unknown only: a cached 0 (negative) stays cached -- the backend or a
+      // later list refresh supplies the inline count instead.
+      if (!pageCountCache.has(arcid)) requestWorkPageCount(item);
     }
     return 0;
   }
@@ -572,9 +664,18 @@ export const useDashboardStore = defineStore("dashboard", () => {
     // Progress owns its denominator lookup. Previously only itemSubtitle()
     // reached requestWorkPageCount(), so compact cards loaded by infinite
     // scroll had a bookmark numerator but never fetched their manifest total.
-    // requestWorkPageCount() deduplicates both cached and in-flight arcids.
+    // The fallback is queued only when the denominator is genuinely unknown:
+    // an inline page count, a cached answer (including a failed-lookup 0) or
+    // an already queued/in-flight request all answer, so repeated renders of
+    // the same card never stack manifest requests.
     const bookmark = Number(item?.raw?.bookmark ?? item?.bookmark ?? 0);
-    if (Number.isFinite(bookmark) && bookmark > 0) requestWorkPageCount(item);
+    if (Number.isFinite(bookmark) && bookmark > 0
+      && inlinePageCount(item) <= 0
+      && !pageCountCache.has(arcid)
+      && !pageCountActive.has(arcid)
+      && !pageCountPending.has(arcid)) {
+      requestWorkPageCount(item);
+    }
     return usePreviewProgressStore().progressPercent(item);
   }
 

@@ -118,13 +118,28 @@ test("compact cards request their own progress denominator", () => {
     "the progress path triggers the manifest lookup itself");
   assert.ok(helper.indexOf("requestWorkPageCount(item)") < helper.indexOf("progressPercent(item)"),
     "the denominator request starts before the percentage is read");
+  assert.match(helper, /inlinePageCount\(item\) <= 0/,
+    "a row carrying its own page_count never fires the fallback manifest");
+  assert.match(helper, /!pageCountCache\.has\(arcid\)/,
+    "an already resolved (or negative-cached) denominator is not requested again");
+  assert.match(helper, /!pageCountActive\.has\(arcid\)/,
+    "an in-flight request is shared instead of stacked");
 
   const requestAt = store.indexOf("function requestWorkPageCount(");
   const request = store.slice(requestAt, store.indexOf("\n  }\n", requestAt));
-  assert.match(request, /pageCountCache\.value\[arcid\] !== undefined/,
+  assert.match(request, /pageCountCache\.has\(arcid\)/,
     "already resolved manifests are not fetched again");
-  assert.match(request, /pageCountLoading\.value\[arcid\]/,
-    "concurrent renders share one in-flight manifest request");
+  assert.match(request, /pageCountActive\.has\(arcid\) \|\| pageCountPending\.has\(arcid\)/,
+    "concurrent renders share one in-flight or queued manifest request");
+
+  // The ZING-12 storm: one whole-object cache replacement per manifest answer
+  // re-rendered the entire feed. Per-key reactive Map writes replace it.
+  assert.doesNotMatch(store, /pageCountCache\.value = \{/,
+    "no whole-cache-object replacement per manifest answer");
+  assert.doesNotMatch(store, /pageCountLoading\.value/,
+    "the in-flight map is closure state, never a replaced ref");
+  assert.match(store, /const pageCountCache = reactive\(new Map\(\)\)/,
+    "the cache is a per-key reactive Map");
 });
 
 test("a row may carry its own page count without a session publish", () => {

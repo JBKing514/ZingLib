@@ -42,6 +42,7 @@ export const usePreviewProgressStore = defineStore("previewProgress", () => {
       ?? item?.page_count
       ?? item?.meta?.page_count
       ?? item?.raw?.page_count
+      ?? item?.raw?.pagecount
       ?? 0
     );
     if (!Number.isFinite(total) || total <= 0) return null;

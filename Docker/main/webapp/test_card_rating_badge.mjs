@@ -81,7 +81,16 @@ test("the half star is an outline base + clipped solid glyph, existing font only
   assert.match(badge, /\.rating-star--half::after/, "the half overlay is a pseudo-element (no DOM node)");
   assert.match(badge, /content: "\\F04CE"/, "the mdi-star codepoint from the installed @mdi/font bundle");
   assert.match(badge, /clip-path: polygon\(0 0, 50% 0, 50% 100%, 0 100%\)/, "only the left half paints");
-  assert.match(badge, /mdi-star-outline/, "the outline glyph stays as the base");
+  // The base glyph selection must NOT be satisfiable by the empty branch
+  // alone: only `full` picks the solid glyph, half AND empty share the
+  // outline base -- otherwise a half star paints solid-over-solid and reads
+  // as a full star (the ZING-15 review regression).
+  assert.match(badgeTemplate, /state === 'full' \? 'mdi-star' : 'mdi-star-outline'/,
+    "only the full state picks the solid glyph; half and empty share the outline base");
+  assert.match(badgeTemplate, /\{ 'rating-star--half': state === 'half' \}/,
+    "the half modifier (clipped solid overlay on the outline base) rides on the half state");
+  assert.doesNotMatch(badgeTemplate, /state === 'empty' \? 'mdi-star-outline' : 'mdi-star'/,
+    "the inverted ternary that made half stars read as full stars is gone");
   assert.doesNotMatch(badge, /@mdi\/js|materialdesignicons\.css|import .*font/,
     "no new icon dependency -- the global @mdi/font classes do the work");
 });

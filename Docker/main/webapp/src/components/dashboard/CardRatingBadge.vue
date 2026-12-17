@@ -19,7 +19,7 @@
       :key="index"
       class="mdi rating-star"
       :class="[
-        state === 'empty' ? 'mdi-star-outline' : 'mdi-star',
+        state === 'full' ? 'mdi-star' : 'mdi-star-outline',
         { 'rating-star--half': state === 'half' },
       ]"
       aria-hidden="true"

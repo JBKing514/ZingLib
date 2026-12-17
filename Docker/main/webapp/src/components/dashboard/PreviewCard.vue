@@ -450,12 +450,18 @@ async function loadThumbs(generation) {
     return;
   }
   try {
-    const m = await getReaderManifest(arcid);
-    // The user may have opened the reader while this was still in flight;
-    // dropping the result leaves the <img> rows unmounted, and an unmounted
-    // <img> is how the browser is told to drop its queued page requests.
-    if (generation !== loadGeneration) return;
-    const n = Math.max(0, Number(m?.page_count || 0));
+    // v1.2.6-beta: feed rows carry `page_count` -- build the strip from it
+    // instead of a manifest round trip per preview open; the manifest stays
+    // the fallback for rows without a count.
+    let n = Math.max(0, Number(it.page_count || 0));
+    if (n <= 0) {
+      const m = await getReaderManifest(arcid);
+      // The user may have opened the reader while this was still in flight;
+      // dropping the result leaves the <img> rows unmounted, and an unmounted
+      // <img> is how the browser is told to drop its queued page requests.
+      if (generation !== loadGeneration) return;
+      n = Math.max(0, Number(m?.page_count || 0));
+    }
     thumbItems.value = Array.from({ length: n }).map((_, i) => ({
       page: i + 1,
       mode: "image",

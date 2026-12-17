@@ -327,3 +327,14 @@ test("the store source keeps the anti-storm shapes", () => {
   assert.match(storeSource, /queueMicrotask\(flushPageCounts\)/,
     "fallback answers are coalesced through a microtask flush");
 });
+
+test("the preview card builds its thumb strip from the inline page count", () => {
+  // Opening a preview used to cost its own manifest round trip just to size
+  // the page-thumb strip; the feed row's page_count answers that now, and
+  // the manifest stays the fallback for rows without a count.
+  const preview = read("./src/components/dashboard/PreviewCard.vue");
+  assert.match(preview, /Math\.max\(0, Number\(it\.page_count \|\| 0\)\)/,
+    "the inline count is read first");
+  assert.match(preview, /if \(n <= 0\) \{\s*const m = await getReaderManifest\(arcid\)/,
+    "the manifest is the fallback, not the first choice");
+});

@@ -2338,7 +2338,9 @@ export default {
     // A relaid-out document can clamp the first scrollTo: the rows have not
     // painted yet and the document is still short. One bounded retry, inside
     // the restore window, only while the clamp -- not the user -- is what
-    // left us somewhere else.
+    // left us somewhere else. Plus (ZING-16) a settle correction: the
+    // virtual window's fresh rows answer `contain-intrinsic-size` until they
+    // paint once, so a viewport landing can measure mid-relayout.
     _scheduleFeedAnchorRetry(anchor, key, desiredY, consume) {
       window.setTimeout(() => {
         if (Date.now() > Number(this._feedRestoreUntil || 0)) return;
@@ -2353,6 +2355,24 @@ export default {
         }
         this._landFeedAnchor(key, anchor, retryY, consume);
       }, 150);
+      window.setTimeout(() => {
+        if (Date.now() > Number(this._feedRestoreUntil || 0)) return;
+        this._correctFeedAnchorSettle(anchor, key, this._currentScrollY(), consume);
+      }, 300);
+    },
+    // ZING-16: correct a landing that measured a mid-relayout position --
+    // only while the drift is a settling amount (the rows above the anchor
+    // painting to their real height). A genuine user move (large error), an
+    // unmeasurable card or a missing capture point is left alone.
+    _correctFeedAnchorSettle(anchor, key, y, consume) {
+      const live = this._resolveFeedAnchorEl(anchor.rowKey);
+      const rect = live ? live.getBoundingClientRect() : null;
+      if (!rect || !Number.isFinite(Number(rect.top))) return;
+      const vpTop = Number(anchor.viewportTop);
+      if (!Number.isFinite(vpTop)) return;
+      const err = Math.abs(Number(rect.top) - vpTop);
+      if (err <= 8 || err > 128) return;
+      this._landFeedAnchor(key, anchor, Math.max(0, Math.round(y + Number(rect.top) - vpTop)), consume);
     },
     // Put the feed back at the anchor. Returns true when the anchor took the
     // restore over (the caller must not run the pixel restore on top); false

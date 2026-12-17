@@ -92,7 +92,8 @@ const METHOD_NAMES = [
   // the anchor itself
   "_feedAnchorForCurrentFeed", "_resolveFeedAnchorEl", "_rememberFeedAnchorEl",
   "_captureFeedAnchor", "_captureFeedAnchorForPreview", "_landFeedAnchor",
-  "_applyFeedAnchorScroll", "_scheduleFeedAnchorRetry", "_restoreFeedAnchor", "_forgetFeedAnchor",
+  "_applyFeedAnchorScroll", "_scheduleFeedAnchorRetry", "_correctFeedAnchorSettle",
+  "_restoreFeedAnchor", "_forgetFeedAnchor",
   // ZING-16: the virtual grid's anchor fallback (the row-height estimate is
   // a ctx stub -- the tests only need sane geometry, not the page's constants)
   "_feedItemIndexOf", "_feedVirtualGridAt", "_feedVirtualAnchorY",
@@ -917,6 +918,59 @@ test("a clamped first landing gets one bounded retry", () => {
   p3.ctx._scrollPinnedToDocumentEnd = () => false;
   p3.state.timers.forEach((cb) => cb());
   assert.deepEqual(p3.state.scrolls, [3200], "a user move is not retried");
+});
+
+test("ZING-16: a settle-sized drift gets one correction, a user move does not", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  state.y = 3200;
+  env.window.scrollY = 3200;
+  ctx._feedAnchorEls = new Map();
+  const doc = { top: 3420 };
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => doc.top));
+  ctx._captureFeedAnchor(items[0]);
+  assert.equal(ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  assert.deepEqual(state.scrolls, [3200], "the viewport landing happened");
+
+  // The virtual window's fresh rows paint to their real height after the
+  // landing: the card sits 71px below its captured point -- a settle drift.
+  // The retry timers the landing scheduled (clamp + settle) both run here.
+  doc.top = 3491;
+  state.timers.forEach((cb) => cb());
+  assert.deepEqual(state.scrolls, [3200, 3271], "3200 + (3491 - 3200) - 220 = 3271: one correction re-lands the card");
+
+  // A genuine user move (a drift beyond the settle band) is left alone.
+  const p2 = makePage();
+  const items2 = rows("a", "b");
+  p2.ctx.activeHomeState = { items: items2, loading: false, error: "", hasMore: true };
+  p2.ctx.filteredHomeItems = items2;
+  p2.state.y = 3200;
+  p2.env.window.scrollY = 3200;
+  p2.ctx._feedAnchorEls = new Map();
+  const doc2 = { top: 3720 }; // a 300px drift: the user moved, not the layout
+  p2.ctx._rememberFeedAnchorEl(items2[0], fakeCard(p2.state, () => doc2.top));
+  p2.ctx._captureFeedAnchor(items2[0]);
+  p2.state.scrolls.length = 0;
+  p2.state.timers.length = 0;
+  p2.ctx._scheduleFeedAnchorRetry(
+    { feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 3200, viewportTop: 220, rowIds: ["works:a", "works:b"], itemIndex: 0, inRowOffset: 0, capturedAt: 1 },
+    "local_gallery", 3200, true,
+  );
+  p2.state.timers.forEach((cb) => cb());
+  assert.deepEqual(p2.state.scrolls, [], "a large drift is not corrected");
+
+  // An unmeasurable card is not corrected either.
+  const p3 = makePage();
+  p3.ctx._feedAnchorEls = new Map();
+  p3.state.scrolls.length = 0;
+  p3.ctx._scheduleFeedAnchorRetry(
+    { feedKey: "local_gallery", rowKey: "works:gone", arcid: "gone", scrollY: 900, viewportTop: 220, rowIds: [], itemIndex: -1, inRowOffset: null, capturedAt: 1 },
+    "local_gallery", 900, true,
+  );
+  p3.state.timers.forEach((cb) => cb());
+  assert.deepEqual(p3.state.scrolls, []);
 });
 
 // --- 3. the close paths: watcher, early exit, deep link -----------------------

@@ -70,6 +70,16 @@ export default {
   margin-right: -3px;
 }
 
+/* Vuetify centred the 15px glyph inside its 12px button, so the baseline's
+   first icon started 1.5px LEFT of the rating container (icon boxes at
+   31.5/43.5/... against a container at 33). Shifting the group by the same
+   amount keeps the measured star positions pixel-identical; the value's
+   left margin below absorbs the last star's overflow so the numeric label
+   lands on the baseline x too. */
+.rating-star:first-child {
+  margin-left: -1.5px;
+}
+
 /* Half star: the `::before` outline glyph (from `.mdi-star-outline`) stays as
    the base; a clipped solid `mdi-star` (F04CE) paints the left half over it.
    Pseudo-elements add no DOM nodes. Font metrics mirror `.mdi::before`. */
@@ -92,7 +102,11 @@ export default {
    margin re-opens the gap the old row's `ga-1` had between rating and value. */
 .card-rating-badge::after {
   content: attr(data-value);
-  margin-left: 4px;
+  /* The baseline row put the value 4px past the 60px rating container --
+     which is 2.5px past the last glyph's ink (it overflows the container).
+     Here the star group's margin box ends 3px before its ink (the -3px
+     pitch margin), so 3px + 2.5px lands the value on the same x. */
+  margin-left: 5.5px;
   color: color-mix(in srgb, rgb(var(--v-theme-on-background)) calc(var(--v-medium-emphasis-opacity) * 100%), transparent);
 }
 </style>

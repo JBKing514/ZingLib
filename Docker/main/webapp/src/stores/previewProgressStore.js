@@ -1,4 +1,4 @@
-import { reactive, ref } from "vue";
+import { reactive } from "vue";
 import { defineStore } from "pinia";
 
 // Session-only overlay: previews update without replacing or reordering feed rows.
@@ -7,22 +7,21 @@ export const usePreviewProgressStore = defineStore("previewProgress", () => {
   // Total page count per gallery, published by the reader once its manifest is
   // known. The capsule needs a denominator to render a percentage; without it a
   // page number alone cannot say how far through the gallery the user is.
+  //
+  // Both Maps are the ONLY reactivity channel: a reader of `pages.get(arcid)`
+  // / `totals.get(arcid)` -- a feed card's progress capsule, for example --
+  // re-renders when that key changes, and nothing else. No global version
+  // counter belongs here: it would turn one gallery's publish into a
+  // whole-list re-render (the ZING-14 review regression).
   const totals = reactive(new Map());
-  // Bumped on every effective publish. The feed grid's cards are memoized on
-  // the progress pipeline (a reactive Map's identity never changes, so a memo
-  // dependency on it alone would never fire): this counter is the dependency
-  // that lets a denominator/page update still re-render the cards reading it.
-  const publishVersion = ref(0);
 
   function publish({ arcid, page, total } = {}) {
     const key = String(arcid || "").trim();
     if (!key) return;
-    let wrote = false;
     const value = Number(page);
-    if (Number.isFinite(value) && value >= 1) { pages.set(key, Math.floor(value)); wrote = true; }
+    if (Number.isFinite(value) && value >= 1) pages.set(key, Math.floor(value));
     const t = Number(total);
-    if (Number.isFinite(t) && t > 0) { totals.set(key, Math.floor(t)); wrote = true; }
-    if (wrote) publishVersion.value += 1;
+    if (Number.isFinite(t) && t > 0) totals.set(key, Math.floor(t));
   }
 
   function resumePage(item) {
@@ -62,5 +61,5 @@ export const usePreviewProgressStore = defineStore("previewProgress", () => {
     return Math.round(ratio * 100);
   }
 
-  return { publish, resumePage, progressPercent, pages, totals, publishVersion };
+  return { publish, resumePage, progressPercent, pages, totals };
 });

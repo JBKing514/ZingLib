@@ -1,12 +1,19 @@
-// ZING-14 (review blocker 1): constrained render isolation for the feed grid.
+// ZING-14 (review regressions 2+3, AB arbitration): the feed grid's v-memo
+// stays a MINIMAL isolation.
 //
 // An append re-runs DashboardScopePage's render function for the whole list;
 // without a memo every existing card's subtree is patched again -- the O(N^2)
 // tail of the ZING-12 scroll storm that ZING-15's FeedCard extraction
-// finishes. These tests pin the v-memo dependency set to exactly what one
-// card's subtree reads, and the preview store's publish counter that lets a
-// memoized card still react to its progress denominator (a reactive Map's
-// identity never changes, so the Map alone can never be a working dep).
+// finishes. The memo carries exactly the `<v-col>`'s own props and loop
+// locals; everything a card DISPLAYS beyond that (lang, config.*, category
+// map, per-key progress entries) lives in the VCol/VCard default slot, which
+// runs inside the child components' OWN render effects and tracks those reads
+// per key/field. Two regressions are pinned shut here:
+//   * the identity-stable `config` proxy container (or any container object)
+//     as a dep -- it never invalidates and misleads readers;
+//   * a global progress counter (`publishVersion` / `feedProgressVersion`)
+//     as a shared dep -- one gallery's publish would re-render all N cards,
+//     breaking "a single backfill must not re-render the whole list".
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -18,47 +25,39 @@ import { usePreviewProgressStore } from "./src/stores/previewProgressStore.js";
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const dash = read("./src/views/DashboardScopePage.vue");
 const store = read("./src/stores/dashboardStore.js");
+const preview = read("./src/stores/previewProgressStore.js");
 
-test("the grid cards carry a constrained v-memo", () => {
-  const m = /v-for="\(item, itemIndex\) in filteredHomeItems"[\s\S]{0,900}?v-memo="\[([^\]]+)\]"/.exec(dash);
+test("the grid cards carry a strictly constrained v-memo", () => {
+  const m = /v-for="\(item, itemIndex\) in filteredHomeItems"[\s\S]{0,1600}?v-memo="\[([^\]]+)\]"/.exec(dash);
   assert.ok(m, "the v-for grid cell declares a v-memo");
   const deps = m[1].split(",").map((x) => x.trim());
-  // Every dependency is one real read of the card's subtree: the row object
-  // (favourited/rated/hydrated patches replace it), its index and the
-  // layout state feeding feedCellStyle, the category map and config behind
-  // the title/subtitle text, and the progress publish counter behind the
-  // capsule. Nothing else belongs in the list -- that is what keeps an
-  // append from invalidating existing cards.
-  for (const dep of [
-    "item",
-    "itemIndex",
-    "homeViewMode",
-    "dualScreenActive",
-    "showMobilePreview",
-    "categoryMap",
-    "config",
-    "feedProgressVersion",
-  ]) {
-    assert.ok(deps.includes(dep), `the memo depends on ${dep}`);
-  }
-  assert.equal(deps.length, 8, "the memo stays constrained to the card's read surface");
+  assert.deepEqual(
+    deps,
+    ["item", "itemIndex", "homeViewMode", "dualScreenActive", "showMobilePreview"],
+    "exactly the v-col's own props and loop locals -- the slot content tracks lang/config.*/categoryMap/progress keys inside the child components' own render effects",
+  );
 });
 
-test("the progress store publishes a version counter", () => {
+test("no global counter and no stable container dep survives", () => {
+  assert.doesNotMatch(preview, /publishVersion/,
+    "previewProgressStore publishes through its reactive Maps alone");
+  assert.doesNotMatch(store, /feedProgressVersion/,
+    "the dashboard store surfaces no global progress counter");
+  assert.doesNotMatch(dash, /feedProgressVersion|publishVersion/,
+    "the template references neither counter");
+  const m = /v-memo="\[([^\]]+)\]"/.exec(dash);
+  assert.ok(m && !/\bconfig\b/.test(m[1]), "the identity-stable config proxy container is not a memo dep");
+  assert.ok(m && !/\bcategoryMap\b/.test(m[1]), "the category map is tracked by the slot's own effect, not a memo dep");
+});
+
+test("progress publishing stays on the per-key reactive Maps", () => {
   setActivePinia(createPinia());
   const s = usePreviewProgressStore();
-  assert.equal(s.publishVersion, 0);
-  s.publish({ arcid: "a", total: 10 });
-  assert.ok(s.publishVersion > 0, "a denominator publish bumps the counter");
-  const v1 = s.publishVersion;
-  s.publish({ arcid: "", total: 10 });
-  assert.equal(s.publishVersion, v1, "an empty key writes nothing and bumps nothing");
-  s.publish({ arcid: "b", page: 3 });
-  assert.ok(s.publishVersion > v1, "a page publish bumps the counter too");
-  assert.equal(s.progressPercent({ arcid: "a", raw: { bookmark: 3 } }), 30);
-});
-
-test("the dashboard store surfaces the counter for the memo", () => {
-  assert.match(store, /const feedProgressVersion = computed\(\(\) => usePreviewProgressStore\(\)\.publishVersion\)/);
-  assert.match(store, /feedProgressVersion,/, "the store returns it for the template");
+  s.publish({ arcid: "a", page: 5, total: 10 });
+  assert.equal(s.totals.get("a"), 10);
+  assert.equal(s.pages.get("a"), 5);
+  assert.equal(s.progressPercent({ arcid: "a", raw: { bookmark: 5 } }), 50);
+  // One gallery's publish touches exactly its own keys -- the other card's
+  // capsule stays unknown, which is the O(1) per-key contract.
+  assert.equal(s.progressPercent({ arcid: "b" }), null);
 });

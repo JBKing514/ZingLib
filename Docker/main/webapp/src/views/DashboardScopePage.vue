@@ -208,14 +208,21 @@
                    re-runs this render function for the whole list, and without
                    a memo every existing card's subtree is patched again -- the
                    O(N^2) tail of the ZING-12 scroll storm that ZING-15's
-                   FeedCard extraction finishes. The dependency list is exactly
-                   what one card's subtree reads: the row itself (a favourited /
-                   rated / hydrated patch replaces it), its index plus the
-                   view/duo/preview layout state feeding `feedCellStyle`, the
-                   category map and config behind the title/subtitle text, and
-                   the preview store's publish counter behind the progress
-                   capsule. ZING-15 moves this memo into the extracted FeedCard;
-                   the dependency set carries over unchanged. -->
+                   FeedCard extraction finishes. The memo carries exactly the
+                   `<v-col>`'s own props and loop locals: the row itself (a
+                   favourited / rated / hydrated patch replaces it), its index
+                   and the view/duo/preview layout state feeding
+                   `feedCellStyle`. Everything a card DISPLAYS beyond that --
+                   `lang`, `config.*` (timezone, JPN titles, page-count
+                   toggle), `categoryMap`, the per-key `pageCountCache` entry
+                   and the preview store's `pages`/`totals` keys -- lives in
+                   the VCol/VCard default slot, which runs inside the child
+                   components' OWN render effects and tracks those reads per
+                   key/field; a stable `config` proxy container or a global
+                   progress counter as deps would freeze or over-invalidate it
+                   (the ZING-14 review regressions). ZING-15: if the memo ever
+                   moves onto plain DOM nodes, pass the actually-changing
+                   scalars and the per-card values explicitly. -->
               <v-col
                v-for="(item, itemIndex) in filteredHomeItems"
                 :key="item.id"
@@ -224,7 +231,7 @@
                 :md="homeViewMode === 'wide' ? 4 : 3"
                 :lg="homeViewMode === 'wide' ? 3 : 2"
                 :style="feedCellStyle(itemIndex)"
-                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, showMobilePreview, categoryMap, config, feedProgressVersion]"
+                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, showMobilePreview]"
               >
               <v-card
                 :ref="(el) => registerFeedCard(el, item)"

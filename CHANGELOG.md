@@ -10,7 +10,7 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
-## [1.2.5-beta] - 2026-12-17
+## [1.2.5] - 2026-12-17
 
 - fix(duo): the dual-screen dashboard grid no longer degrades into three misaligned columns -- the feed row becomes an explicit CSS Grid (two cards, hinge slot, two cards) with a fixed 12px gap instead of fighting Vuetify 4's `.v-row` gap model, so cards 0-3 share a row and 4-7 the next with neither panel's cards touching the physical hinge; the Preview Card open state keeps the left screen two columns side by side instead of collapsing to one, the bottom pager and pull affordances stay on the left panel, the sidebar drawer stays an overlay under the duo layout (the permanent desktop drawer shifted every duo track off the hinge; nav taps auto-close it, a duo cold start puts it away instead of painting a scrim over the feed, and the brand / feedback label / rail toggle read the effective rail state so duo never shows a control that changes nothing), the panel split now measures `documentElement.clientWidth` -- tracked with a `ResizeObserver` so a scrollbar appearing or disappearing mid-session re-splits the panels -- so classic desktop scrollbars no longer shift the content midline ~7.5px off the hinge.
 - fix(feed): keep dashboard scroll and card anchor across Preview Card and reader returns

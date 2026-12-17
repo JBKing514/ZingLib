@@ -287,11 +287,7 @@
           <div
             ref="feedVirtualWindow"
             class="feed-virtual-window"
-            :style="{
-              paddingTop: feedVirtualPaddingTopPx,
-              paddingBottom: feedVirtualPaddingBottomPx,
-              '--feed-virtual-row-intrinsic': feedVirtualRowIntrinsicPx,
-            }"
+            :style="{ paddingTop: feedVirtualPaddingTopPx, paddingBottom: feedVirtualPaddingBottomPx }"
           >
             <v-list
               v-if="homeViewMode === 'list'"
@@ -1214,18 +1210,6 @@ export default {
     },
     feedVirtualPaddingBottomPx() {
       return `${this.feedVirtualGridSnapshot.bottomSpacerPx}px`;
-    },
-    // Never-painted rows inside the virtual window must answer the SAME
-    // height the engine's stride assumes -- otherwise `content-visibility`'s
-    // 301px default inflates the document by the overscan rows' delta (a
-    // compact row is 222px: a 33% phantom tail). Painted rows keep their
-    // remembered real size (`auto`); this only seeds the unpainted ones.
-    // `contain-intrinsic-size` sizes the content box, and the card adds its
-    // 1px-per-side border: the variable carries rowHeight - 2 so an unpainted
-    // row's border box equals the engine's stride exactly.
-    feedVirtualRowIntrinsicPx() {
-      const h = Number(this.feedVirtualGridSnapshot.rowHeight || 0);
-      return h > 2 ? `${Math.round(h) - 2}px` : "301px";
     },
     feedVirtualTotalHeightPx() {
       return this.feedVirtualGridSnapshot.totalHeightPx;
@@ -3548,14 +3532,15 @@ export default {
   touch-action: pan-y pinch-zoom;
 }
 
-/* ZING-16 review: inside the virtual window a never-painted card must
-   answer with the engine-measured row height, not `content-visibility`'s
-   301px default -- an overscan row at the wrong height inflates the whole
-   document by its delta (a compact row is 222px: a 33% phantom tail).
-   `auto` still remembers a painted card's real size. The paged branch and
-   every other `.home-card` keep FeedCard's own 301px rule. */
+/* ZING-16 review: inside the virtual window every mounted card (<=64, all
+   near the viewport) must lay out at its REAL height -- `content-visibility`'s
+   skip made never-painted rows answer `contain-intrinsic-size`, and the
+   placeholder fed straight back into the measured cache (+2px per round,
+   and a 301px default inflating a 222px compact row's total height by 33%).
+   The skip's benefit lives where the list is long: the paged branch keeps
+   FeedCard's own `content-visibility: auto` rule untouched. */
 .feed-virtual-window :deep(.home-card) {
-  contain-intrinsic-size: auto var(--feed-virtual-row-intrinsic, 301px);
+  content-visibility: visible;
 }
 
 /* ZING-15: the `.home-card` selection/callout/press guards and the

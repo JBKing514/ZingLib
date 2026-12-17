@@ -446,17 +446,15 @@ test("the page wires the cache reactively and measures painted rows only", () =>
   assert.match(measure, /r\.top >= 0 && r\.bottom <= vh/, "a fully-visible painted row is preferred");
   assert.match(measure, /r\.bottom > 0 && r\.top < vh/, "a straddling row is the fallback");
   assert.match(measure, /if \(!rowEl/, "no row on screen: the cache is kept, not polluted");
-  assert.match(dash, /h > 2 \? `\$\{Math\.round\(h\) - 2\}px` : "301px"/,
-    "the intrinsic variable compensates the card's 1px-per-side border");
-  // The virtual window seeds its never-painted rows with the measured
-  // height instead of content-visibility's 301px default.
-  assert.match(dash, /'--feed-virtual-row-intrinsic': feedVirtualRowIntrinsicPx/,
-    "the intrinsic variable is bound on the window");
+  // The virtual window lays every mounted card out for real: content-
+  // visibility's skip made never-painted rows answer contain-intrinsic-size,
+  // and the placeholder fed straight back into the measured cache.
   assert.match(
     dash,
-    /\.feed-virtual-window :deep\(\.home-card\) \{\s*contain-intrinsic-size: auto var\(--feed-virtual-row-intrinsic, 301px\);\s*\}/,
-    "the virtual window overrides the intrinsic size for its cards",
+    /\.feed-virtual-window :deep\(\.home-card\) \{\s*content-visibility: visible;\s*\}/,
+    "the virtual window disables the intrinsic skip",
   );
+  assert.doesNotMatch(dash, /--feed-virtual-row-intrinsic/, "no intrinsic variable feedback path");
 });
 
 test("the measurement takes the painted viewport row, not the intrinsic overscan row", () => {

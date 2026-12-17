@@ -12,13 +12,25 @@ Nothing in this module touches the network.
 from __future__ import annotations
 
 import io
+import logging
+import os
 import re
+import secrets
 from pathlib import Path
 from typing import Any
 
 from PIL import Image
 
 from ..core.constants import THUMB_GALLARY_DIR
+
+logger = logging.getLogger(__name__)
+
+# libwebp's compression effort. 6 is the slowest setting and dominated the
+# cold-start wall time of every cover and reader derivative (the encode runs
+# on first view, in front of the user); 2 keeps the visual difference under
+# normal comic-page content while cutting the CPU cost several-fold. One
+# constant so the cover grid and the reader can never drift apart again.
+WEBP_ENCODE_METHOD = 2
 
 # Preset name -> longest edge in pixels. "mid" is the default everywhere.
 _PRESET_ALIASES: dict[str, str] = {
@@ -63,6 +75,40 @@ def work_thumb_cache_file(arcid: str, preset: str) -> Path:
     return THUMB_GALLARY_DIR / f"{safe}_cover_{safe_preset}_box.webp"
 
 
+def invalidate_work_thumb_cache(arcid: str = "") -> int:
+    """Drop cached cover thumbnails, and return how many files were removed.
+
+    Call this whenever a gallery's files change: a re-uploaded gallery reuses
+    the path-derived arcid, so the old cover would otherwise keep rendering
+    over the new files. With a non-empty arcid only that gallery's covers
+    (every preset) and any leftover ``.tmp`` are removed; with "" every work
+    cover goes. Staged-review thumbnails (``staged_*``) live in the same
+    directory under a different naming scheme and are deliberately untouched.
+    """
+    removed = 0
+    try:
+        THUMB_GALLARY_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return 0
+    safe = re.sub(r"[^0-9A-Za-z._-]+", "_", str(arcid or "").strip())
+    for path in THUMB_GALLARY_DIR.iterdir():
+        if not path.is_file():
+            continue
+        name = path.name
+        if name.startswith("staged_"):
+            continue
+        if "_cover_" not in name or not name.endswith((".webp", ".tmp")):
+            continue
+        if safe and not name.startswith(f"{safe}_cover_"):
+            continue
+        try:
+            path.unlink()
+            removed += 1
+        except OSError:
+            logger.debug("cover cache unlink failed for %s", path, exc_info=True)
+    return removed
+
+
 def thumbnail_resample_filter() -> int:
     """Cheap, high-quality area downsampling for scrolling cover grids."""
     resampling = getattr(Image, "Resampling", Image)
@@ -80,9 +126,12 @@ def build_thumb_cache(src: Path | bytes, cache_file: Path, preset: str) -> bytes
         frame = img.convert("RGB")
         frame.thumbnail(target_size, resample=thumbnail_resample_filter())
         bio = io.BytesIO()
-        frame.save(bio, format="WEBP", quality=quality, method=6)
+        frame.save(bio, format="WEBP", quality=quality, method=WEBP_ENCODE_METHOD)
         data = bio.getvalue()
-    tmp = cache_file.with_suffix(".tmp")
+    # A unique temp name: the background warmer and an on-demand request can
+    # race on the same cover, and a fixed `.tmp` would let one rename the
+    # other's half-written file.
+    tmp = cache_file.with_name(f"{cache_file.name}.{secrets.token_hex(4)}.tmp")
     tmp.write_bytes(data)
-    tmp.replace(cache_file)
+    os.replace(tmp, cache_file)
     return data

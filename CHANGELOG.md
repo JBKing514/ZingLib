@@ -10,12 +10,17 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
-## [1.2.5-beta] - 2026-12-16
+## [1.2.5-beta] - 2026-12-17
 
 - fix(feed): keep dashboard scroll and card anchor across Preview Card and reader returns
 - fix(feed): coming back from the Preview Card or the reader no longer resets the feed and jumps the scroll up -- the 30s background refresh pauses with the page and only resets the feed from the top, so the appended pages survive a reading detour.
 - fix(feed): the dashboard captures a scroll + card anchor before the Preview Card opens or the reader starts, and the close/return paths re-anchor the target card at its original viewport position (phone fullscreen, tablet drawers and the duo two-column grid all land within 2px), falling back to the exact offset when the card is gone and dropping the claim on a different list.
 - fix(feed): the reader origin payload carries the pre-detour anchor, so a full reload or remount lands on the same place; the KeepAlive activation path folds it in without re-opening the preview behind the reader's Home button.
+- perf(media): cover thumbnails and reader page images now carry `ETag` / `Last-Modified` / `Cache-Control` and answer `If-None-Match` / `If-Modified-Since` with `304 Not Modified`, so repeat visits transfer headers only instead of re-downloading every image.
+- perf(reader): reader image URLs are stable across sessions -- the per-open `session_id` is gone from the page/thumbnail URLs and the manifest revision (`v`) is the only version component, so the browser's strong cache survives a reader close/reopen and an updated gallery invalidates by URL with no stale page left behind.
+- perf(reader): reader derivatives are keyed on source file metadata (`arcid`, page path, source mtime/size, mode, resolution, quality) instead of a whole-page SHA-256, so a cache hit never re-reads or re-decodes the source image; same-stat overwrites are covered by an explicit invalidation epoch.
+- perf(reader): all page I/O (DB lookup, zip/file reads, PIL encode, cache writes) moved off the event loop into worker threads, the session prefetch worker pre-encodes neighbouring pages in the reader's current quality (a cache hit no longer means an on-the-spot transcode), and WebP encoding dropped from libwebp's slowest `method=6` to `method=2` for covers and reader derivatives alike.
+- perf(media): newly ingested galleries get their default-preset covers pre-warmed by a low-priority background thread after a scan or upload commit, and the reader derivative cache is bounded by a background LRU sweep (size + file-count caps) so long-term use cannot grow the disk cache without limit.
 
 ## [1.2.4] - 2026-12-16
 

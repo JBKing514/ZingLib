@@ -42,6 +42,7 @@ from ..services.thumb_service import (
     build_thumb_cache as _build_work_thumb_cache,
     normalize_thumb_preset as _normalize_thumb_preset,
 )
+from ..services.thumb_warm import enqueue_work_thumb_warm
 from ..services.schedule_service import append_run_history
 from ..services.tag_reapply_service import (
     ReapplyBusyError,
@@ -707,6 +708,11 @@ async def trigger_local_lib_scan(payload: dict[str, Any] | None = None) -> dict[
             # otherwise keep describing files that the scan just changed.
             from .reader import invalidate_reader_caches
             invalidate_reader_caches("")
+            # Queued, not awaited: the galleries this scan ingested get their
+            # default-preset covers rendered by the background warmer, so the
+            # request returns as fast as the scan itself and the first grid
+            # visit does not pay for cold cover encodes.
+            enqueue_work_thumb_warm(result.get("new_arcids") or [])
             content = (
                 f"[{started}] task=local_lib_scan status=success reason={reason}\n"
                 f"path_hint={path_hint}\n"
@@ -992,7 +998,13 @@ async def commit_staged_gallery(payload: dict[str, Any] | None = None) -> dict[s
     # A same-named gallery re-uploaded after a delete reuses the same arcid, so any
     # cached manifest for it now describes the *previous* files. Drop it.
     from .reader import invalidate_reader_caches
-    invalidate_reader_caches(local_arcid_from_dir(dest_rel))
+    committed_arcid = local_arcid_from_dir(dest_rel)
+    invalidate_reader_caches(committed_arcid)
+    # The committed gallery is new to the library even when the ingest scan
+    # stubbed its report: warm its cover from the arcid we just computed, and
+    # prefer the scan's own new-arcid list when it has one.
+    new_ids = result.get("new_arcids") if isinstance(result, dict) else None
+    enqueue_work_thumb_warm(new_ids or [committed_arcid])
 
     return {
         "ok": True,

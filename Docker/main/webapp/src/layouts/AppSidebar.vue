@@ -2,7 +2,7 @@
   <v-navigation-drawer
     :model-value="modelValue"
     @update:model-value="emit('update:modelValue', $event)"
-    :rail="!mobile && !duoActive && rail"
+    :rail="effectiveRail"
     :width="280"
     :temporary="mobile || duoActive"
     class="app-sidebar-drawer"
@@ -11,7 +11,7 @@
       <v-avatar rounded="lg" size="36" class="mr-3">
         <img :src="brandLogo" alt="ZingLib" style="width: 100%; height: 100%; object-fit: cover;" />
       </v-avatar>
-      <div v-if="!(!mobile && rail)" class="text-subtitle-1 font-weight-bold text-truncate">ZingLib</div>
+      <div v-if="!effectiveRail" class="text-subtitle-1 font-weight-bold text-truncate">ZingLib</div>
     </div>
 
     <v-divider />
@@ -57,18 +57,18 @@
           rel="noopener noreferrer"
           class="mb-1 justify-start"
         >
-          <span v-if="mobile || !rail">{{ t('nav.feedback') }}</span>
+          <span v-if="mobile || !effectiveRail">{{ t('nav.feedback') }}</span>
         </v-btn>
         <v-btn
-          v-if="!mobile"
+          v-if="!mobile && !duoActive"
           block
           variant="text"
           color="medium-emphasis"
           @click="emit('update:rail', !rail)"
           class="px-0"
         >
-          <v-icon>{{ rail ? 'mdi-chevron-right' : 'mdi-chevron-left' }}</v-icon>
-          <span v-if="!rail" class="ml-2">{{ t('nav.compact') }}</span>
+          <v-icon>{{ effectiveRail ? 'mdi-chevron-right' : 'mdi-chevron-left' }}</v-icon>
+          <span v-if="!effectiveRail" class="ml-2">{{ t('nav.compact') }}</span>
         </v-btn>
       </div>
     </template>
@@ -107,6 +107,13 @@ const { mobile } = useDisplay();
 const dual = useDualScreen();
 const duoActive = computed(() => dual.isActive.value);
 
+// The rail only ever applies to a PERMANENT drawer (mobile and duo force the
+// overlay, where a rail would be a 56px strip floating over the content). The
+// template reads this effective state everywhere -- the brand, the feedback
+// label and the toggle itself -- so a duo desktop can never show a toggle that
+// changes nothing, or hide the brand behind a rail that is not there.
+const effectiveRail = computed(() => !mobile.value && !duoActive.value && Boolean(props.rail));
+
 // One tap has to both navigate and put the drawer away. Emitting the route change
 // on its own left the drawer to close itself through the model round-trip, and on
 // a phone the overlay drawer's own close transition swallowed the first tap
@@ -115,7 +122,9 @@ const duoActive = computed(() => dual.isActive.value);
 // chosen first, then the panel that carried the tap gets out of the way.
 function onNavClick(event, value) {
   emit(event, value);
-  if (mobile.value) emit("update:modelValue", false);
+  // An overlay drawer (phone OR duo desktop) gets out of the way of the
+  // destination; a permanent desktop drawer stays where the user parked it.
+  if (mobile.value || duoActive.value) emit("update:modelValue", false);
 }
 
 const homeNavItems = computed(() => {

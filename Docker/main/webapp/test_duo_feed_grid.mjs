@@ -228,7 +228,7 @@ test("the duo drawer stays an overlay so the content keeps spanning the viewport
   // device does, and the width-taking rail off.
   assert.match(sidebar, /from "\.\.\/composables\/useDualScreen"/, "the sidebar knows the duo state");
   assert.match(sidebar, /:temporary="mobile \|\| duoActive"/, "duo forces the overlay drawer");
-  assert.match(sidebar, /:rail="!mobile && !duoActive && rail"/, "and the width-taking rail");
+  assert.match(sidebar, /:rail="effectiveRail"/, "and the width-taking rail is off under duo");
 });
 
 test("the duo header, reader spread and filter dialogs keep explicit geometry", () => {

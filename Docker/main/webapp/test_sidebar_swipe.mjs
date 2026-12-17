@@ -141,12 +141,23 @@ test("one tap on a sidebar item both navigates and closes the drawer", () => {
   assert.doesNotMatch(sidebar, /@click="emit\('go-tab', item\.key\)"/);
   assert.match(sidebar, /@click="onNavClick\('go-home', item\.homeTab\)"/);
   assert.match(sidebar, /@click="onNavClick\('go-tab', item\.key\)"/);
-  assert.match(sidebar, /function onNavClick\(event, value\) \{[\s\S]*?emit\(event, value\);[\s\S]*?if \(mobile\.value\) emit\("update:modelValue", false\);[\s\S]*?\n\}/);
+  assert.match(sidebar, /function onNavClick\(event, value\) \{[\s\S]*?emit\(event, value\);[\s\S]*?if \(mobile\.value \|\| duoActive\.value\) emit\("update:modelValue", false\);[\s\S]*?\n\}/);
   // The other half: an explicit mode, so `isTemporary` cannot flip underneath the
   // user when the breakpoint resolves after the first paint. Duo forces the
   // overlay too (ZING-11): the duo geometry vocabulary is viewport-relative, so
   // a space-taking drawer would shift every track off the physical hinge.
   assert.match(sidebar, /:temporary="mobile \|\| duoActive"/);
+  // An overlay drawer that stays open after a nav tap hides the destination, so
+  // the close condition above must cover duo as well -- and the rail UI must
+  // read the EFFECTIVE rail state: under duo the drawer is full-width always,
+  // so a toggle bound to the raw prop would be a control that changes nothing,
+  // and a stored `rail=true` would hide the brand behind a rail that is not
+  // there.
+  assert.match(sidebar, /const effectiveRail = computed\(\(\) => !mobile\.value && !duoActive\.value && Boolean\(props\.rail\)\);/);
+  assert.match(sidebar, /:rail="effectiveRail"/, "the drawer itself binds the effective state");
+  assert.match(sidebar, /v-if="!effectiveRail" class="text-subtitle-1/, "the brand follows the effective rail");
+  assert.match(sidebar, /v-if="mobile \|\| !effectiveRail"/, "the feedback label follows the effective rail");
+  assert.match(sidebar, /v-if="!mobile && !duoActive"[\s\S]{0,220}@click="emit\('update:rail', !rail\)"[\s\S]{0,120}effectiveRail \? 'mdi-chevron-right'/, "the toggle is duo-hidden and reads the effective rail");
 });
 
 test("a blank tap in the tablet pane puts the preview away", () => {

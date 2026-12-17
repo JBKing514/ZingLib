@@ -1202,6 +1202,14 @@ export const useDashboardStore = defineStore("dashboard", () => {
       if (!_isFeedRequestCurrent(tabKey, requestId)) return;
       _applyHomeFeedPayload(res, { replace: !!reset });
       markFeedFetched(tabKey);
+      // Re-observe the sentinel after an append. An append followed quickly
+      // by a scroll back can happen between two IntersectionObserver
+      // computations, and the sentinel's exit crossing is then never
+      // delivered -- the feed would sit idle with the sentinel still in view
+      // (the ZING-14 stall rounds). A fresh observer delivers the current
+      // state on its first frame, so the next page fires on the next real
+      // entry, or immediately when a small tail append left it in view.
+      bindHomeInfiniteScroll();
     } catch (e) {
       if (_isFeedRequestCurrent(tabKey, requestId)) state.error = String(e?.response?.data?.detail || e);
     } finally {

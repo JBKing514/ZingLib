@@ -2,9 +2,9 @@
   <v-navigation-drawer
     :model-value="modelValue"
     @update:model-value="emit('update:modelValue', $event)"
-    :rail="!mobile && rail"
+    :rail="!mobile && !duoActive && rail"
     :width="280"
-    :temporary="mobile"
+    :temporary="mobile || duoActive"
     class="app-sidebar-drawer"
   >
     <div class="drawer-brand px-3 py-4 d-flex align-center" style="min-height: 64px;">
@@ -78,6 +78,7 @@
 <script setup>
 import { computed } from "vue";
 import { useDisplay } from "vuetify";
+import { useDualScreen } from "../composables/useDualScreen";
 
 const props = defineProps({
   modelValue: { type: Boolean, default: true },
@@ -94,6 +95,17 @@ const props = defineProps({
 const emit = defineEmits(["update:modelValue", "update:rail", "go-tab", "go-home"]);
 
 const { mobile } = useDisplay();
+
+// The duo layout is built on one assumption: the content spans the whole
+// viewport, because the hinge marker, the header tracks, the feed grid tracks
+// and the detail pane are all positioned against the viewport's centre line.
+// A space-taking drawer (the desktop default above Vuetify's 1145px mobile
+// breakpoint) shifts the content right and drags every one of those tracks off
+// the physical hinge -- measured at 1200x800 as a 280px offset. Under duo the
+// drawer therefore stays an overlay, exactly like the device's own temporary
+// drawer; the rail (which also takes width) is disabled for the same reason.
+const dual = useDualScreen();
+const duoActive = computed(() => dual.isActive.value);
 
 // One tap has to both navigate and put the drawer away. Emitting the route change
 // on its own left the drawer to close itself through the model round-trip, and on

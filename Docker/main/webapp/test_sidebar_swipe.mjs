@@ -143,8 +143,10 @@ test("one tap on a sidebar item both navigates and closes the drawer", () => {
   assert.match(sidebar, /@click="onNavClick\('go-tab', item\.key\)"/);
   assert.match(sidebar, /function onNavClick\(event, value\) \{[\s\S]*?emit\(event, value\);[\s\S]*?if \(mobile\.value\) emit\("update:modelValue", false\);[\s\S]*?\n\}/);
   // The other half: an explicit mode, so `isTemporary` cannot flip underneath the
-  // user when the breakpoint resolves after the first paint.
-  assert.match(sidebar, /:temporary="mobile"/);
+  // user when the breakpoint resolves after the first paint. Duo forces the
+  // overlay too (ZING-11): the duo geometry vocabulary is viewport-relative, so
+  // a space-taking drawer would shift every track off the physical hinge.
+  assert.match(sidebar, /:temporary="mobile \|\| duoActive"/);
 });
 
 test("a blank tap in the tablet pane puts the preview away", () => {

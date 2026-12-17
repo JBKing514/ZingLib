@@ -221,6 +221,16 @@ test("the bottom affordances stay on the left panel on a dual screen", () => {
 // 5. The rest of the duo chain keeps its explicit geometry (audit anchors)
 // ---------------------------------------------------------------------------
 
+test("the duo drawer stays an overlay so the content keeps spanning the viewport", () => {
+  const sidebar = read("./src/layouts/AppSidebar.vue");
+  // A space-taking drawer (desktop >= Vuetify's 1145px mobile breakpoint) would
+  // shift the content off the hinge; duo mode keeps it temporary like the
+  // device does, and the width-taking rail off.
+  assert.match(sidebar, /from "\.\.\/composables\/useDualScreen"/, "the sidebar knows the duo state");
+  assert.match(sidebar, /:temporary="mobile \|\| duoActive"/, "duo forces the overlay drawer");
+  assert.match(sidebar, /:rail="!mobile && !duoActive && rail"/, "and the width-taking rail");
+});
+
 test("the duo header, reader spread and filter dialogs keep explicit geometry", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.match(

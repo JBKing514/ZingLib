@@ -204,6 +204,18 @@
           </v-list>
 
           <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
+              <!-- ZING-14 constrained render isolation: appending a feed page
+                   re-runs this render function for the whole list, and without
+                   a memo every existing card's subtree is patched again -- the
+                   O(N^2) tail of the ZING-12 scroll storm that ZING-15's
+                   FeedCard extraction finishes. The dependency list is exactly
+                   what one card's subtree reads: the row itself (a favourited /
+                   rated / hydrated patch replaces it), its index plus the
+                   view/duo/preview layout state feeding `feedCellStyle`, the
+                   category map and config behind the title/subtitle text, and
+                   the preview store's publish counter behind the progress
+                   capsule. ZING-15 moves this memo into the extracted FeedCard;
+                   the dependency set carries over unchanged. -->
               <v-col
                v-for="(item, itemIndex) in filteredHomeItems"
                 :key="item.id"
@@ -212,6 +224,7 @@
                 :md="homeViewMode === 'wide' ? 4 : 3"
                 :lg="homeViewMode === 'wide' ? 3 : 2"
                 :style="feedCellStyle(itemIndex)"
+                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, showMobilePreview, categoryMap, config, feedProgressVersion]"
               >
               <v-card
                 :ref="(el) => registerFeedCard(el, item)"

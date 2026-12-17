@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { reactive, ref } from "vue";
 import { defineStore } from "pinia";
 
 // Session-only overlay: previews update without replacing or reordering feed rows.
@@ -8,14 +8,21 @@ export const usePreviewProgressStore = defineStore("previewProgress", () => {
   // known. The capsule needs a denominator to render a percentage; without it a
   // page number alone cannot say how far through the gallery the user is.
   const totals = reactive(new Map());
+  // Bumped on every effective publish. The feed grid's cards are memoized on
+  // the progress pipeline (a reactive Map's identity never changes, so a memo
+  // dependency on it alone would never fire): this counter is the dependency
+  // that lets a denominator/page update still re-render the cards reading it.
+  const publishVersion = ref(0);
 
   function publish({ arcid, page, total } = {}) {
     const key = String(arcid || "").trim();
     if (!key) return;
+    let wrote = false;
     const value = Number(page);
-    if (Number.isFinite(value) && value >= 1) pages.set(key, Math.floor(value));
+    if (Number.isFinite(value) && value >= 1) { pages.set(key, Math.floor(value)); wrote = true; }
     const t = Number(total);
-    if (Number.isFinite(t) && t > 0) totals.set(key, Math.floor(t));
+    if (Number.isFinite(t) && t > 0) { totals.set(key, Math.floor(t)); wrote = true; }
+    if (wrote) publishVersion.value += 1;
   }
 
   function resumePage(item) {
@@ -55,5 +62,5 @@ export const usePreviewProgressStore = defineStore("previewProgress", () => {
     return Math.round(ratio * 100);
   }
 
-  return { publish, resumePage, progressPercent, pages, totals };
+  return { publish, resumePage, progressPercent, pages, totals, publishVersion };
 });

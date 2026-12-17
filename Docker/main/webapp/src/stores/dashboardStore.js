@@ -443,6 +443,16 @@ export const useDashboardStore = defineStore("dashboard", () => {
   }
 
   /**
+   * The preview store's publish counter, surfaced for the feed cards' v-memo.
+   *
+   * The grid cards memoize on the progress pipeline, and a reactive Map's
+   * identity never changes when it is mutated -- so a denominator or page
+   * update would never reach a memoized card without an explicit counter in
+   * the dependency list. ZING-15's FeedCard extraction carries the same dep.
+   */
+  const feedProgressVersion = computed(() => usePreviewProgressStore().publishVersion);
+
+  /**
    * Page count a row already carries, normalised to a positive integer.
    *
    * Priority follows the shapes the backend (and older payloads) use: the
@@ -1515,6 +1525,7 @@ export const useDashboardStore = defineStore("dashboard", () => {
     pageCountText,
     categoryBadgeStyle,
     itemProgressPercent,
+    feedProgressVersion,
     itemHoverTags,
     isFavorited,
     toggleFavorite,

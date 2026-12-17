@@ -571,6 +571,16 @@ test("feedVirtualBrowseAnchor locates the viewport-top card in O(1)", () => {
   // Without an explicit origin the snapshot's own rowTopForIndex(0) stands in.
   const derived = feedVirtualBrowseAnchor(g2, { scrollY: 5000 });
   assert.equal(derived.itemIndex, deep.itemIndex, "the derived origin matches the explicit one");
+  assert.equal(derived.viewportTop, deep.viewportTop, "the derived viewportTop matches the explicit one");
+  // `Number(null)` is 0 and finite: an explicit null origin must fall back to
+  // the snapshot origin, not adopt 0 (ZING-17 review #3).
+  const nullOrigin = feedVirtualBrowseAnchor(g2, { scrollY: 5000, listOffsetTop: null });
+  assert.equal(nullOrigin.viewportTop, deep.viewportTop, "a null origin derives the snapshot origin");
+  const rangeExplicit = feedVirtualViewportRowRange(g2, 5000, 100);
+  const rangeDerived = feedVirtualViewportRowRange(g2, 5000);
+  const rangeNull = feedVirtualViewportRowRange(g2, 5000, null);
+  assert.deepEqual(rangeDerived, rangeExplicit, "the row range derives the same origin");
+  assert.deepEqual(rangeNull, rangeExplicit, "and a null origin too");
 });
 
 test("feedVirtualViewportRowRange covers the viewport rows without overscan", () => {

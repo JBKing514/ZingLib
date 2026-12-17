@@ -175,9 +175,12 @@ export function feedVirtualGrid({
  * The content origin a snapshot was built with -- `rowTopForIndex(0)` IS the
  * origin by definition (row 0 starts exactly there), so the ZING-17 helpers
  * can recover it from a bare snapshot without the caller threading it back.
+ * Only an absent / non-numeric origin falls back to the snapshot: `Number(null)`
+ * is 0 and finite, so a plain `isFinite` check would silently adopt 0 and
+ * skew every derived offset by the grid's real origin (ZING-17 review #3).
  */
 const gridOffsetTop = (grid, listOffsetTop) => {
-  if (Number.isFinite(Number(listOffsetTop))) return Math.max(0, Number(listOffsetTop));
+  if (listOffsetTop != null && Number.isFinite(Number(listOffsetTop))) return Math.max(0, Number(listOffsetTop));
   const derived = Number(grid?.rowTopForIndex?.(0));
   return Number.isFinite(derived) ? Math.max(0, derived) : 0;
 };

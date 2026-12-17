@@ -121,6 +121,9 @@ const METHOD_NAMES = [
   "_refineFeedVirtualPreviewLanding", "_updateFeedVirtualListOffsetTopOnce",
   "_releaseVirtualViewportCovers", "_previewEffectiveAnchor",
   "_restorePreviewVirtualAnchor", "_landPreviewVirtualTarget",
+  // ZING-17 review fixes: landing prediction / cache seeding / browse state
+  "_primePreviewRowCache", "_feedVirtualPredictedOffsetTop",
+  "_stampFeedVirtualOffsetTop", "_previewBrowseState", "_feedVirtualOverscanRows",
   // refresh gating
   "_startAutoRefreshTimer", "_stopAutoRefreshTimer", "_canAutoRefreshFeedNow",
   "_onAutoRefreshTick", "_feedTabSwitchCanRefresh",
@@ -156,6 +159,8 @@ function makePage(options = {}) {
     feedVirtualBrowseAnchor,
     feedVirtualViewportRowRange,
     FEED_VIRTUAL_ROW_HEIGHT_CACHE: new Map(),
+    // ZING-17 review #1: the per-signature content-origin memory.
+    FEED_VIRTUAL_OFFSET_BY_KEY: new Map(),
     FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
     FEED_VIRTUAL_MAX_RENDERED_ITEMS,
   };
@@ -243,6 +248,7 @@ function makePage(options = {}) {
     feedVirtualViewportHeight: 800,
     feedVirtualLayoutKey: "vm-test",
     feedVirtualScrollY: 0,
+    dualScreenActive: false,
     _feedVirtualScrollRaf: 0,
     _feedVirtualMeasureRaf: 0,
     // ZING-17: preview landing bookkeeping -- the sliced methods read these.
@@ -1261,6 +1267,10 @@ test("a deep-linked preview captures a best-effort anchor", () => {
   assert.equal(ctx._feedAnchor.scrollY, 1500);
   assert.equal(ctx._feedAnchor.viewportTop, 220);
   assert.equal(readFeedScroll("local_gallery"), 1500);
+  // ZING-17 (review, non-blocking #4): the deep-link capture is a
+  // preview-flow anchor -- the close lands through the virtual O(1) branch.
+  assert.equal(ctx._feedAnchor.previewFlow, true);
+  assert.ok(ctx._feedAnchor.previewLayoutKey != null, "and carries the preview geometry");
 
   // A second sync must not re-capture over the standing anchor.
   state.y = 2000;
@@ -1815,4 +1825,115 @@ test("ZING-17: the watcher and the close path keep their source contracts", () =
   );
   assert.match(restore, /anchor\.previewFlow === true/, "the virtual branch gates on previewFlow");
   assert.match(restore, /this\._restorePreviewVirtualAnchor\(key, anchor, consume\)/);
+});
+
+test("ZING-17 review #2: the reader origin round-trip keeps the browsed place", () => {
+  const { ctx, state, env, methods, watchers } = makePage();
+  const items = Array.from({ length: 48 }, (_, i) => ({ source: "works", arcid: `r${i}`, id: i }));
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  ctx.feedVirtualListOffsetTop = 100;
+  ctx.feedVirtualViewportHeight = 756;
+  state.virtualSync = [];
+  ctx._syncFeedVirtualScroll = (y) => { state.virtualSync.push(y); ctx.feedVirtualScrollY = y; };
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => 100));
+  state.y = 0;
+  env.window.scrollY = 0;
+  ctx.openDetailCard(items[0]);
+  ctx.showMobilePreview = true;
+  ctx.feedVirtualColumns = 2;
+  ctx.feedVirtualLayoutKey = "wide|2|duo-pv|w8";
+  watchers.showMobilePreview.call(ctx, true);
+  assert.equal(ctx._feedAnchor.previewBrowseY, 0, "the landing stamps the browse place");
+
+  // Browse deep, then start the reader from the open pane.
+  state.y = 5000;
+  env.window.scrollY = 5000;
+  ctx.startReader(items[0], 1);
+  const payload = JSON.parse(state.storage.get("zgl_reader_origin"));
+  assert.equal(payload.anchor.previewBrowseY, 5000, "the origin snapshots the live browse scroll");
+  assert.equal(payload.anchor.itemIndex, 32, "and the browsed card's row math");
+
+  // The detour: the feed comes back on a reader-scroll window (0) while
+  // KeepAlive holds the stale live anchor -- the payload must win. The pane
+  // is STILL open (route keeps `pv`), so the feed is in the preview layout:
+  // the return lands at the browsed place in preview coordinates (5000),
+  // not the top and not the destination page's 0.
+  state.y = 0;
+  env.window.scrollY = 0;
+  methods.activated.call(ctx);
+  assert.equal(ctx._feedAnchor.previewBrowseY, 5000, "the payload anchor replaced the stale one");
+  assert.deepEqual(state.scrolls, [0, 5000], "the return restores the browsed place in the open preview layout");
+
+  // Closing the pane maps the same saved place through the base layout.
+  ctx.showMobilePreview = false;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  state.scrolls.length = 0;
+  watchers.showMobilePreview.call(ctx, false);
+  assert.deepEqual(state.scrolls, [2568], "the close maps the browsed place to the base layout");
+  assert.equal(ctx._feedAnchor, null, "consumed");
+});
+
+test("ZING-17 review #1: a stale landing rAF never touches the new landing", () => {
+  const { ctx, state, env, items, watchers } = duoPreviewSetup();
+  const queue = makeDeferredQueue();
+  queue.install(ctx, env);
+  ctx.openDetailCard(items[5]);
+  duoPreviewOpen(ctx);
+  watchers.showMobilePreview.call(ctx, true);
+  const staleToken = ctx._feedPreviewLandToken;
+  ctx._feedPreviewLandingActive = true;
+  // A newer landing takes the token before the stale rAF runs.
+  ctx._feedPreviewLandToken += 1;
+  ctx._refineFeedVirtualPreviewLanding(staleToken, 624, ctx._feedAnchor, () => {
+    state.scrolls.push("stale-onCorrect");
+  });
+  assert.equal(ctx._feedPreviewLandingActive, true, "the stale refine leaves the new flag alone");
+  queue.flush();
+  assert.equal(ctx._feedPreviewLandingActive, true, "and so does every queued stale callback");
+  assert.deepEqual(state.scrolls, [], "the stale landing wrote nothing");
+});
+
+test("ZING-17 review #2: the rect continuity check closes the model drift", () => {
+  const { ctx, state, env, watchers } = makePage();
+  const items = Array.from({ length: 48 }, (_, i) => ({ source: "works", arcid: `r${i}`, id: i }));
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  ctx.feedVirtualListOffsetTop = 100;
+  ctx.feedVirtualViewportHeight = 756;
+  state.virtualSync = [];
+  ctx._syncFeedVirtualScroll = (y) => { state.virtualSync.push(y); ctx.feedVirtualScrollY = y; };
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[0], fakeCard(state, () => 100));
+  state.y = 0;
+  env.window.scrollY = 0;
+  ctx.openDetailCard(items[0]);
+  ctx.showMobilePreview = true;
+  ctx.feedVirtualColumns = 2;
+  ctx.feedVirtualLayoutKey = "wide|2|duo-pv|w8";
+  watchers.showMobilePreview.call(ctx, true);
+  state.y = 5000;
+  env.window.scrollY = 5000;
+  // The browse target's painted card drifts 52px below the row math.
+  ctx._rememberFeedAnchorEl(items[32], fakeCard(state, () => 2584));
+  // The browse window's mounted rows (preview row 16 = items 32-33): the
+  // grounding reads the row's painted card through them.
+  ctx.feedVirtualCards = items.slice(32, 34).map((item, i) => ({ item, itemIndex: 32 + i }));
+  ctx.showMobilePreview = false;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  state.scrolls.length = 0;
+  watchers.showMobilePreview.call(ctx, false);
+  // Grounding reads the painted card (2584 - 5000 = -2416) as the browse
+  // viewport place: the model landing follows it (2532 + 2416 = 4948), then
+  // the rect check closes the residual drift in ONE bounded step (5000).
+  assert.deepEqual(state.scrolls, [4948, 5000], "grounding + one rect correction");
+  assert.equal(readFeedScroll("local_gallery"), 5000, "and the memory follows the correction");
+  assert.equal(ctx._feedAnchor, null, "consumed");
 });

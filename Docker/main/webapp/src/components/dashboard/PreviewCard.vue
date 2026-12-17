@@ -31,7 +31,12 @@
     <div class="text-body-2 font-weight-medium mb-1 cover-link-title">{{ getGalleryTitle(item) }}</div>
 
     <div v-if="canRateItem || resolvedRating !== null" class="d-flex align-center ga-1 mb-2">
+      <!-- ZING-17 (review #1): the interactive rating is the heaviest node in
+           the pane's first frame (93 nodes); the acceptance first frame keeps
+           cover, title, action buttons and tags, so the widget mounts one
+           frame later behind a same-height static glyph row. -->
       <v-rating
+        v-if="ratingReady"
         :model-value="resolvedRating ?? 0"
         :readonly="!canRateItem"
         :hover="canRateItem"
@@ -45,6 +50,14 @@
         half-icon="mdi-star-half-full"
         @update:model-value="onRatingChange"
       />
+      <span v-else class="preview-rating-glyphs" aria-hidden="true">
+        <span
+          v-for="i in 5"
+          :key="i"
+          class="preview-rating-star"
+          :class="i <= Math.round(Number(resolvedRating ?? 0)) ? 'on' : 'off'"
+        >★</span>
+      </span>
       <span class="text-caption text-medium-emphasis">{{ (resolvedRating ?? 0).toFixed(1) }}</span>
     </div>
 
@@ -185,6 +198,26 @@ const renderedCount = ref(0);
 const thumbLoading = ref(false);
 const initialThumbLoading = ref(false);
 const deferLoadingActive = ref(false);
+// ZING-17 (review #1): the interactive rating mounts one frame after the pane
+// (a same-height static glyph row holds the layout meanwhile) -- the pane's
+// first frame keeps only cover, title, buttons and tags.
+const ratingReady = ref(false);
+let ratingPaintRaf = 0;
+
+function armRatingPaint() {
+  ratingReady.value = false;
+  if (typeof requestAnimationFrame !== "function") {
+    ratingReady.value = true;
+    return;
+  }
+  if (ratingPaintRaf) cancelAnimationFrame(ratingPaintRaf);
+  ratingPaintRaf = requestAnimationFrame(() => {
+    ratingPaintRaf = requestAnimationFrame(() => {
+      ratingPaintRaf = 0;
+      ratingReady.value = true;
+    });
+  });
+}
 // The card is its own scroll container, so it survives the gallery switch that
 // swaps `item` -- and would otherwise keep the previous gallery's offset.
 const cardEl = ref(null);
@@ -649,6 +682,7 @@ watch(
     cancelThumbLoad();
     armThumbLoad();
     resetCardScroll();
+    armRatingPaint();
   },
   { immediate: true },
 );
@@ -666,10 +700,13 @@ onDeactivated(() => {
 // the reader, where the grid was cancelled and needs re-arming.
 onActivated(() => {
   if (thumbCancelled) armThumbLoad();
+  if (!ratingReady.value) armRatingPaint();
 });
 
 onBeforeUnmount(() => {
   cancelThumbLoad();
+  if (ratingPaintRaf) cancelAnimationFrame(ratingPaintRaf);
+  ratingPaintRaf = 0;
 });
 </script>
 
@@ -913,5 +950,24 @@ onBeforeUnmount(() => {
 @keyframes thumb-skeleton-shimmer {
   0% { background-position: 100% 0; }
   100% { background-position: -100% 0; }
+}
+
+/* ZING-17 (review #1): the one-frame stand-in for the interactive rating --
+   same row height so the layout does not jump when the widget mounts. */
+.preview-rating-glyphs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 20px;
+  line-height: 24px;
+  min-height: 24px;
+}
+
+.preview-rating-star.on {
+  color: #ffc107;
+}
+
+.preview-rating-star.off {
+  color: rgba(var(--v-theme-on-surface), 0.26);
 }
 </style>

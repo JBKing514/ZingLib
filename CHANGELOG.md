@@ -12,7 +12,9 @@ versions follow Semantic Versioning:
 
 ## [1.2.6-beta] - 2026-12-17
 
-- perf(feed): return gallery page_count in list feeds, batch page-count backfills and cache Intl.DateTimeFormat
+- perf(feed): every works list exit (`/api/home/local|favorite|history`, `/api/local-lib/folder/list`, text/image/hybrid/NL search) now carries a positive integer `page_count` per row -- persisted into `works.raw` at scan/ingest time (merge-safe: `bookmark`/`user_meta`/`eh_raw` survive) and served from a lightweight in-memory index otherwise -- so a dashboard card no longer needs its own `/api/reader/<arcid>/manifest` round trip just to learn its page count (ZING-12 baseline: 504 cards -> 312 manifests, 127s on the test device).
+- perf(feed): the page-count fallback backfill became a concurrency-capped queue (at most 4 in-flight manifests) whose answers land in one batched microtask flush as per-key reactive Map writes -- replacing the whole-cache-object replacement that re-rendered the entire feed for every single response (O(N^2) -> O(N)); rows that already carry `page_count` never touch the cache or the network, and a failed lookup is negative-cached instead of retried per render.
+- perf(feed): `Intl.DateTimeFormat` is cached per `(kind, locale, timezone)` key and the default-timezone probe resolves once per process, so loading 500 cards plus opening/closing previews constructs at most 5 formatters instead of ~120,900 (34.4s of CPU on the baseline device); output, locale mapping, fallbacks and the invalid-timezone throw are unchanged.
 
 ## [1.2.5] - 2026-12-17
 

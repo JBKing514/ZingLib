@@ -38,6 +38,7 @@ from ..services.local_upload_service import (
     new_staging_id,
     stage_dir_for,
 )
+from ..services.page_count_index import hydrate_page_counts, remember_page_count
 from ..services.thumb_service import (
     build_thumb_cache as _build_work_thumb_cache,
     normalize_thumb_preset as _normalize_thumb_preset,
@@ -569,7 +570,7 @@ def _folder_list_payload(path: str, *, cursor: str = "", limit: int = 24, lite: 
 
     base_sql = (
         "WITH scoped AS ("
-        "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, local_dir, source, raw->>'rating' AS rating, raw->>'bookmark' AS bookmark, "
+        "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, local_dir, source, raw, raw->>'rating' AS rating, raw->>'bookmark' AS bookmark, "
         + rel_expr
         + " AS rel "
         "FROM works "
@@ -616,7 +617,7 @@ def _folder_list_payload(path: str, *, cursor: str = "", limit: int = 24, lite: 
     else:
         direct_rows = query_rows(
             base_sql
-            + "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, local_dir, source, rating, bookmark "
+            + "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, local_dir, source, raw, rating, bookmark "
             "FROM scoped "
             "WHERE position('/' in rel) = 0 "
             "ORDER BY lower(COALESCE(title, local_dir)) ASC, arcid ASC "
@@ -672,6 +673,9 @@ def _folder_list_payload(path: str, *, cursor: str = "", limit: int = 24, lite: 
         cfg, _ = resolve_config()
         galleries = [_item_from_work(r, cfg) for r in direct_rows]
         galleries.sort(key=lambda x: str(x.get("title") or "").lower())
+        # Folder-mode feeds render the same cards as the flat feed, so the
+        # served slice carries page_count too (bounded by the listing limit).
+        galleries = hydrate_page_counts(galleries)
 
     return {
         "ok": True,
@@ -1000,6 +1004,12 @@ async def commit_staged_gallery(payload: dict[str, Any] | None = None) -> dict[s
     from .reader import invalidate_reader_caches
     committed_arcid = local_arcid_from_dir(dest_rel)
     invalidate_reader_caches(committed_arcid)
+    # The ingest scan persists raw.page_count for the committed gallery. Seed
+    # the in-memory cache with the pre-move count too, so the feed shows the
+    # right "NP" immediately even when the scan report was stubbed or the row
+    # already existed (a re-upload under the same name reuses the arcid).
+    if source_pages > 0:
+        remember_page_count(committed_arcid, source_pages)
     # The committed gallery is new to the library even when the ingest scan
     # stubbed its report: warm its cover from the arcid we just computed, and
     # prefer the scan's own new-arcid list when it has one.

@@ -30,6 +30,7 @@ from ..services.http_cache import (
     conditional_cache_response,
 )
 from ..services.local_lib_service import first_local_gallery_image, get_work_source_local_dir, list_local_gallery_pages, _safe_join_local_dir
+from ..services.page_count_index import invalidate_page_count_cache, remember_page_count
 from ..services.rec_service_local import similar_items_for_gallery
 from ..services.thumb_service import WEBP_ENCODE_METHOD, invalidate_work_thumb_cache
 
@@ -344,6 +345,11 @@ def invalidate_reader_caches(arcid: str = "") -> None:
     cleanups are bounded (one gallery's directories).
     """
     key = str(arcid or "").strip()
+    # The page-count index is keyed by the same arcid (a hash of the gallery
+    # path): whatever changes a gallery's files or row must drop its cached
+    # count too, or a re-uploaded gallery keeps answering with the previous
+    # gallery's page count.
+    invalidate_page_count_cache(key)
     if not key:
         _reader_manifest_cache.clear()
         _reader_wheel_thumb_cache.clear()
@@ -791,6 +797,10 @@ async def _reader_manifest_entry(arcid: str, *, force: bool = False) -> dict[str
         return source_kind, local_dir, local_pages
 
     source_kind, local_dir, local_pages = await asyncio.to_thread(_load_sync)
+    # Share the computed page count with the feed's page-count index: the
+    # manifest is the reader's own authoritative count, so the feed can stop
+    # requesting manifests just to learn a number it already has.
+    remember_page_count(key, len(local_pages))
     entry = {
         "pages": list(local_pages),
         "mode": "local",

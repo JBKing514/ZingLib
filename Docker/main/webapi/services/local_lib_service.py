@@ -18,6 +18,7 @@ from ..core.constants import LOCAL_LIB_DIR, TRANSLATION_DIR
 from .atomic_io import atomic_write_bytes
 from .config_service import ensure_dirs, resolve_config
 from .db_service import query_rows
+from .page_count_index import remember_page_count
 
 # ---------------------------------------------------------------------------
 # Local tag translation table
@@ -1230,13 +1231,16 @@ def scan_local_lib(path_hint: str = "") -> dict[str, Any]:
 
             try:
                 with zipfile.ZipFile(zip_path, "r") as zf:
-                    has_images = any(
-                        Path(name).suffix.lower() in IMAGE_EXTS
+                    # Count in the same pass that decides "has images": the
+                    # central directory is already open, and the count is what
+                    # `raw.page_count` persists for the feed's "NP" label.
+                    page_members = [
+                        name for name in zf.namelist()
+                        if Path(name).suffix.lower() in IMAGE_EXTS
                         and not name.endswith("/")
                         and "__MACOSX" not in name
-                        for name in zf.namelist()
-                    )
-                if not has_images:
+                    ]
+                if not page_members:
                     continue
             except Exception:
                 continue
@@ -1247,11 +1251,13 @@ def scan_local_lib(path_hint: str = "") -> dict[str, Any]:
             prev_source = str((prev[0] or {}).get("source") or "").strip().lower() if prev else ""
             query_rows(
                 "INSERT INTO works (arcid, title, tags, raw, local_dir, source, last_seen_at) "
-                "VALUES (%s, %s, ARRAY[]::text[], '{}'::jsonb, %s, 'local', now()) "
+                "VALUES (%s, %s, ARRAY[]::text[], jsonb_build_object('page_count', %s), %s, 'local', now()) "
                 "ON CONFLICT (arcid) DO UPDATE SET "
-                "title = EXCLUDED.title, local_dir = EXCLUDED.local_dir, source = 'local', last_seen_at = now() ",
-                (arcid, title, rel_zip),
+                "title = EXCLUDED.title, local_dir = EXCLUDED.local_dir, source = 'local', last_seen_at = now(), "
+                "raw = COALESCE(works.raw, '{}'::jsonb) || jsonb_build_object('page_count', %s) ",
+                (arcid, title, len(page_members), rel_zip, len(page_members)),
             )
+            remember_page_count(arcid, len(page_members))
             if prev_source == "missing":
                 recovered += 1
             upserts += 1
@@ -1279,15 +1285,23 @@ def scan_local_lib(path_hint: str = "") -> dict[str, Any]:
 
         arcid = local_arcid_from_dir(local_dir)
         title = cur.name.strip() or local_dir.rsplit("/", 1)[-1]
+        # The reader's manifest serves len(list_local_gallery_pages(local_dir))
+        # -- recursive for directories -- so that count, not the top-level
+        # image_names list, is what raw.page_count must carry; otherwise a
+        # gallery with nested image folders would show an "NP" label (and a
+        # progress-capsule denominator) that disagrees with the reader.
+        page_total = len(list_local_gallery_pages(local_dir))
         prev = query_rows("SELECT source FROM works WHERE arcid = %s LIMIT 1", (arcid,))
         prev_source = str((prev[0] or {}).get("source") or "").strip().lower() if prev else ""
         query_rows(
             "INSERT INTO works (arcid, title, tags, raw, local_dir, source, last_seen_at) "
-            "VALUES (%s, %s, ARRAY[]::text[], '{}'::jsonb, %s, 'local', now()) "
+            "VALUES (%s, %s, ARRAY[]::text[], jsonb_build_object('page_count', %s), %s, 'local', now()) "
             "ON CONFLICT (arcid) DO UPDATE SET "
-            "title = EXCLUDED.title, local_dir = EXCLUDED.local_dir, source = 'local', last_seen_at = now() ",
-            (arcid, title, local_dir),
+            "title = EXCLUDED.title, local_dir = EXCLUDED.local_dir, source = 'local', last_seen_at = now(), "
+            "raw = COALESCE(works.raw, '{}'::jsonb) || jsonb_build_object('page_count', %s) ",
+            (arcid, title, page_total, local_dir, page_total),
         )
+        remember_page_count(arcid, page_total)
         if prev_source == "missing":
             recovered += 1
         upserts += 1

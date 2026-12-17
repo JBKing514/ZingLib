@@ -12,6 +12,13 @@ from ..core.config_values import as_bool as _as_bool
 from .ai_provider import _extract_tags_by_llm, _llm_timeout_s, _provider_embedding
 from .config_service import resolve_config
 from .db_service import query_rows
+from .page_count_index import (
+    cached_page_count,
+    enqueue_page_count_warm,
+    has_cached_page_count,
+    hydrate_page_counts,
+    raw_page_count,
+)
 from .vision_service import _embed_image_siglip, _embed_text_siglip, _model_status
 
 
@@ -167,6 +174,18 @@ def _item_from_work(row: dict[str, Any], cfg: dict[str, Any] | None = None) -> d
             bookmark = max(0, int(row.get("bookmark") or 0))
         except Exception:
             bookmark = 0
+    # Page count for the feed's "NP" label and the progress capsule's
+    # denominator. Read-only and O(1): persisted raw first, then the memory
+    # cache; an unknown arcid is queued for the background warm worker, never
+    # resolved on disk here -- the XP build calls this over every candidate
+    # row and a per-row disk walk would put the whole library in front of the
+    # first feed page's TTFB.
+    arcid = str(row.get("arcid") or "")
+    page_count = raw_page_count(row.get("raw"))
+    if page_count <= 0:
+        page_count = cached_page_count(arcid)
+    if page_count <= 0 and arcid and not has_cached_page_count(arcid):
+        enqueue_page_count_warm([{"arcid": arcid, "local_dir": local_dir}])
     raw_obj = row.get("raw") if isinstance(row.get("raw"), dict) else {}
     user_meta = raw_obj.get("user_meta") if isinstance(raw_obj.get("user_meta"), dict) else {}
     user_title = str(user_meta.get("title") or "").strip()
@@ -247,6 +266,7 @@ def _item_from_work(row: dict[str, Any], cfg: dict[str, Any] | None = None) -> d
         "thumb_url": f"/api/thumb/work/{quote(str(row.get('arcid') or ''), safe='')}?preset={quote(thumb_preset, safe='')}",
         "reader_url": "",
         "score": float(row.get("score") or 0.0),
+        "page_count": int(page_count),
         "meta": {
             "read_time": _norm_epoch(row.get("read_time")),
             "eh_posted": _norm_epoch(row.get("eh_posted")),
@@ -450,7 +470,7 @@ def _search_text_non_llm(
 
     if scope in ("works", "both"):
         rows = query_rows(
-            "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, raw->>'rating' AS rating, raw->>'bookmark' AS bookmark "
+            "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, local_dir, raw, raw->>'rating' AS rating, raw->>'bookmark' AS bookmark "
             "FROM works "
             "WHERE (title ILIKE %s OR array_to_string(tags, ' ') ILIKE %s) "
             "OR (tags && %s::text[]) "
@@ -469,7 +489,7 @@ def _search_text_non_llm(
             break
     filtered = _filter_items(list(dedup.values()), include_categories or [], include_tags or [], min_rating=min_rating)
     return {
-        "items": filtered[: int(limit)],
+        "items": hydrate_page_counts(filtered[: int(limit)]),
         "next_cursor": "",
         "has_more": False,
         "meta": {
@@ -504,7 +524,7 @@ def _search_by_visual_vector(
     work_page_w /= wp_sum
     if scope in ("works", "both"):
         works_rows = query_rows(
-            "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, raw->>'rating' AS rating, raw->>'bookmark' AS bookmark, "
+            "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, local_dir, raw, raw->>'rating' AS rating, raw->>'bookmark' AS bookmark, "
             "(CASE WHEN visual_embedding IS NOT NULL THEN (visual_embedding <=> (%s)::vector) END) AS dist_cover, "
             "(CASE WHEN page_visual_embedding IS NOT NULL THEN (page_visual_embedding <=> (%s)::vector) END) AS dist_page "
             "FROM works "
@@ -532,7 +552,7 @@ def _search_by_visual_vector(
     items.sort(key=lambda x: float(x.get("score") or 0.0), reverse=True)
     items = _filter_items(items, include_categories or [], include_tags or [], min_rating=min_rating)
     return {
-        "items": items[: int(limit)],
+        "items": hydrate_page_counts(items[: int(limit)]),
         "next_cursor": "",
         "has_more": False,
         "meta": {"mode": "image_search", "scope": scope, "filters": {"categories": include_categories or [], "tags": include_tags or []}},
@@ -671,7 +691,7 @@ def _agent_nl_search(
     ranked_ids = _rrf_merge_weighted(channels, weights, k=60, topn=max(int(limit) * 3, 60))
     work_ids = [x.split(":", 1)[1] for x in ranked_ids if x.startswith("work:")]
     work_rows = query_rows(
-        "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, raw->>'rating' AS rating, raw->>'bookmark' AS bookmark FROM works WHERE arcid = ANY(%s)",
+        "SELECT arcid, title, tags, eh_posted, date_added, lastreadtime, local_dir, raw, raw->>'rating' AS rating, raw->>'bookmark' AS bookmark FROM works WHERE arcid = ANY(%s)",
         (work_ids or [""],),
     ) if work_ids else []
     wm = {f"work:{str(r.get('arcid') or '').strip()}": _item_from_work(r, cfg) for r in work_rows}
@@ -682,7 +702,7 @@ def _agent_nl_search(
             ordered.append(it)
     items = _filter_items(ordered, include_categories, filter_tags, min_rating=min_rating)[: int(limit)]
     return {
-        "items": items,
+        "items": hydrate_page_counts(items),
         "next_cursor": "",
         "has_more": False,
         "meta": {

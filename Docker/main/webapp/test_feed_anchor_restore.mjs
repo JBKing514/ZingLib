@@ -84,6 +84,14 @@ function autoRefreshConstants(source) {
   return source.slice(start, end);
 }
 
+/** The anchor user-input event list, straight out of the component scope. */
+function anchorUserInputEvents(source) {
+  const start = source.indexOf("const FEED_ANCHOR_USER_INPUT_EVENTS");
+  const end = source.indexOf("\n", start);
+  if (start < 0 || end <= start) throw new Error("anchor user-input constant missing");
+  return source.slice(start, end);
+}
+
 const METHOD_NAMES = [
   // feed scroll memory (existing + anchor-aware)
   "_feedScrollKeyFor", "_feedRowId", "_feedSavedRowIds", "_feedLiveRowIds",
@@ -92,8 +100,8 @@ const METHOD_NAMES = [
   // the anchor itself
   "_feedAnchorForCurrentFeed", "_resolveFeedAnchorEl", "_rememberFeedAnchorEl",
   "_captureFeedAnchor", "_captureFeedAnchorForPreview", "_landFeedAnchor",
-  "_applyFeedAnchorScroll", "_scheduleFeedAnchorRetry", "_correctFeedAnchorSettle",
-  "_restoreFeedAnchor", "_forgetFeedAnchor",
+  "_applyFeedAnchorScroll", "_scheduleFeedAnchorRetry", "_clearFeedAnchorRetry",
+  "_correctFeedAnchorSettle", "_restoreFeedAnchor", "_forgetFeedAnchor",
   // ZING-16: the virtual grid's anchor fallback (the row-height estimate is
   // a ctx stub -- the tests only need sane geometry, not the page's constants)
   "_feedItemIndexOf", "_feedVirtualGridAt", "_feedVirtualAnchorY",
@@ -133,12 +141,13 @@ function makePage(options = {}) {
   };
   const globals = { Number, Math, JSON, String, Object, Array, Map, Set, Promise, Date };
   const constants = autoRefreshConstants(SRC);
+  const anchorEvents = anchorUserInputEvents(SRC);
   const methods = runInNewContext(
-    `(() => { ${constants}\n return ({ ${METHOD_NAMES.map((n) => extractCallable(SRC, n)).join(",\n")} }); })()`,
+    `(() => { ${constants}\n${anchorEvents}\n return ({ ${METHOD_NAMES.map((n) => extractCallable(SRC, n)).join(",\n")} }); })()`,
     globals,
   );
   const watchers = runInNewContext(
-    `(() => { ${constants}\n return ({ ${[
+    `(() => { ${constants}\n${anchorEvents}\n return ({ ${[
       extractWatcher(SRC, "showMobilePreview(next) {"),
       extractWatcher(SRC, "homeTab(next, prev) {"),
       extractWatcher(SRC, "feedPaged() {"),
@@ -263,9 +272,20 @@ function makePage(options = {}) {
     },
     requestAnimationFrame: (cb) => { cb(); return 0; },
     setTimeout: (cb) => { state.timers.push(cb); return state.timers.length; },
-    addEventListener: (evt, fn) => { state.listeners.push([evt, fn]); },
-    removeEventListener: (evt, fn) => {
-      const at = state.listeners.findIndex(([e, f]) => e === evt && f === fn);
+    // DOM-spec fidelity (Lessons Learned #11): listeners are matched on the
+    // (type, callback, capture) triple -- a removeEventListener that drops
+    // the capture flag would silently keep the listener alive, exactly the
+    // bug the VM stubs used to hide.
+    clearTimeout: (id) => {
+      if (id && state.timers[id - 1] !== undefined) state.timers[id - 1] = null;
+    },
+    addEventListener: (evt, fn, opt) => {
+      const capture = typeof opt === "boolean" ? opt : Boolean(opt && opt.capture);
+      state.listeners.push([evt, fn, capture]);
+    },
+    removeEventListener: (evt, fn, opt) => {
+      const capture = typeof opt === "boolean" ? opt : Boolean(opt && opt.capture);
+      const at = state.listeners.findIndex(([e, f, c]) => e === evt && f === fn && c === capture);
       if (at >= 0) state.listeners.splice(at, 1);
     },
     sessionStorage: {
@@ -916,7 +936,7 @@ test("a clamped first landing gets one bounded retry", () => {
   // The rows paint: the document grows and the clamp signature disappears.
   state.maxY = 100000;
   ctx._scrollPinnedToDocumentEnd = () => true;
-  state.timers.forEach((cb) => cb());
+  state.timers.forEach((cb) => cb && cb());
   assert.deepEqual(state.scrolls, [3200, 3200], "one retry re-lands at the anchor");
   assert.equal(state.y, 3200);
 
@@ -931,7 +951,7 @@ test("a clamped first landing gets one bounded retry", () => {
   p2.ctx._captureFeedAnchor(items[0]);
   p2.ctx._restoreFeedAnchor("local_gallery", { consume: true });
   p2.ctx._feedRestoreUntil = 0;
-  p2.state.timers.forEach((cb) => cb());
+  p2.state.timers.forEach((cb) => cb && cb());
   assert.deepEqual(p2.state.scrolls, [3200], "an expired window is not retried");
 
   const p3 = makePage({ maxY: 620 });
@@ -944,7 +964,7 @@ test("a clamped first landing gets one bounded retry", () => {
   p3.ctx._captureFeedAnchor(items[0]);
   p3.ctx._restoreFeedAnchor("local_gallery", { consume: true });
   p3.ctx._scrollPinnedToDocumentEnd = () => false;
-  p3.state.timers.forEach((cb) => cb());
+  p3.state.timers.forEach((cb) => cb && cb());
   assert.deepEqual(p3.state.scrolls, [3200], "a user move is not retried");
 });
 
@@ -966,7 +986,7 @@ test("ZING-16: a settle-sized drift gets one correction, a user move does not", 
   // landing: the card sits 71px below its captured point -- a settle drift.
   // The retry timers the landing scheduled (clamp + settle) both run here.
   doc.top = 3491;
-  state.timers.forEach((cb) => cb());
+  state.timers.forEach((cb) => cb && cb());
   assert.deepEqual(state.scrolls, [3200, 3271], "3200 + (3491 - 3200) - 220 = 3271: one correction re-lands the card");
 
   // A genuine user move (a drift beyond the settle band) is left alone.
@@ -986,7 +1006,7 @@ test("ZING-16: a settle-sized drift gets one correction, a user move does not", 
     { feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 3200, viewportTop: 220, rowIds: ["works:a", "works:b"], itemIndex: 0, inRowOffset: 0, capturedAt: 1 },
     "local_gallery", 3200, true,
   );
-  p2.state.timers.forEach((cb) => cb());
+  p2.state.timers.forEach((cb) => cb && cb());
   assert.deepEqual(p2.state.scrolls, [], "a large drift is not corrected");
 
   // An unmeasurable card is not corrected either.
@@ -997,7 +1017,7 @@ test("ZING-16: a settle-sized drift gets one correction, a user move does not", 
     { feedKey: "local_gallery", rowKey: "works:gone", arcid: "gone", scrollY: 900, viewportTop: 220, rowIds: [], itemIndex: -1, inRowOffset: null, capturedAt: 1 },
     "local_gallery", 900, true,
   );
-  p3.state.timers.forEach((cb) => cb());
+  p3.state.timers.forEach((cb) => cb && cb());
   assert.deepEqual(p3.state.scrolls, []);
 });
 
@@ -1028,7 +1048,7 @@ test("ZING-16: the settle correction yields to user input inside the window", ()
   const touchListeners = state.listeners.filter(([evt]) => evt === "touchstart").map(([, fn]) => fn);
   assert.ok(touchListeners.length >= 1, "the retry scheduled its user-input cancel");
   for (const fn of touchListeners) fn({ type: "touchstart" });
-  state.timers.forEach((cb) => cb());
+  state.timers.forEach((cb) => cb && cb());
   assert.equal(state.y, 3250, "the user position stays put");
   assert.deepEqual(state.scrolls, [3200], "no rollback scroll");
   assert.equal(readFeedScroll("local_gallery"), 3200, "and the memory is not rewritten");
@@ -1036,7 +1056,7 @@ test("ZING-16: the settle correction yields to user input inside the window", ()
   // Without user input, the same drift is still corrected.
   const p2 = setup();
   p2.doc.top = 3491;
-  p2.state.timers.forEach((cb) => cb());
+  p2.state.timers.forEach((cb) => cb && cb());
   assert.deepEqual(p2.state.scrolls, [3200, 3271], "3200 + (3491 - 3200) - 220 = 3271");
 
   // Wheel / pointer / key input cancels too.
@@ -1045,8 +1065,82 @@ test("ZING-16: the settle correction yields to user input inside the window", ()
   for (const evt of ["wheel", "pointerdown", "keydown"]) {
     for (const [, fn] of p3.state.listeners.filter(([e]) => e === evt)) fn({ type: evt });
   }
-  p3.state.timers.forEach((cb) => cb());
+  p3.state.timers.forEach((cb) => cb && cb());
   assert.deepEqual(p3.state.scrolls, [3200], "any user input cancels the correction");
+});
+
+test("ZING-16: the settle window leaves no listeners and no stale timers", () => {
+  // The AB arbitration's residual blocker: the cancel listeners registered
+  // with `capture: true` must be removed with the MATCHING flag -- a bare
+  // removeEventListener never matches them, and every anchor restore would
+  // leak four closures holding the component. The fake window above now
+  // matches on the (type, callback, capture) triple, so these assertions
+  // hold exactly what real Blink does.
+  const landing = () => {
+    const page = makePage();
+    const items = rows("a", "b");
+    page.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+    page.ctx.filteredHomeItems = items;
+    page.state.y = 3200;
+    page.env.window.scrollY = 3200;
+    page.ctx._feedAnchorEls = new Map();
+    const doc = { top: 3420 };
+    page.ctx._rememberFeedAnchorEl(items[0], fakeCard(page.state, () => doc.top));
+    page.ctx._captureFeedAnchor(items[0]);
+    assert.equal(page.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+    return { ...page, doc };
+  };
+
+  // (1) The 300ms settle expiry removes all four capture listeners; a wheel
+  // dispatched afterwards finds nobody to call, so the flag stays false.
+  const p1 = landing();
+  assert.equal(p1.state.listeners.length, 4, "the retry registered its four listeners");
+  assert.ok(p1.state.listeners.every(([, , capture]) => capture === true),
+    "all four are capture listeners -- the removal must match the flag");
+  p1.state.timers.forEach((cb) => cb && cb());
+  assert.equal(p1.state.listeners.length, 0, "no listener survives the settle window");
+  p1.ctx._feedAnchorSettleCancelled = false;
+  for (const [, fn] of p1.state.listeners) fn({ type: "wheel" });
+  assert.equal(p1.ctx._feedAnchorSettleCancelled, false, "a later wheel has nobody to flip it");
+
+  // (2) A user input inside the window removes the four listeners at once
+  // and cancels the settle timer -- a pending drift is never corrected.
+  const p2 = landing();
+  p2.doc.top = 3491; // a settle drift that WOULD be corrected without input
+  for (const [, fn] of [...p2.state.listeners]) fn({ type: "touchstart" });
+  assert.equal(p2.state.listeners.length, 0, "the cancel unbinds all four immediately");
+  assert.equal(p2.ctx._feedAnchorSettleCancelled, true);
+  p2.state.scrolls.length = 0;
+  p2.state.timers.forEach((cb) => cb && cb());
+  assert.deepEqual(p2.state.scrolls, [], "the cancelled settle timer never runs");
+
+  // (3) Two schedules in a row keep exactly four active listeners: the new
+  // window replaces the old one, and the old timers are dead.
+  const p3 = landing();
+  const anchor2 = {
+    feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 3200,
+    viewportTop: 220, rowIds: ["works:a", "works:b"], itemIndex: 0,
+    inRowOffset: 0, layoutKey: null, capturedAt: 1,
+  };
+  p3.ctx._scheduleFeedAnchorRetry(anchor2, "local_gallery", 3200, true);
+  assert.equal(p3.state.listeners.length, 4, "a re-schedule replaces, it does not stack");
+  assert.equal(p3.state.timers.filter(Boolean).length, 2, "only the new window's timers survive");
+  p3.state.timers.forEach((cb) => cb && cb());
+  assert.equal(p3.state.listeners.length, 0, "the new window tears down too");
+
+  // (4) deactivated()/beforeUnmount() inside the window: timers cleared and
+  // all four listeners removed -- KeepAlive exits and unmounts leak nothing.
+  const p4 = landing();
+  p4.ctx.deactivated.call(p4.ctx);
+  assert.equal(p4.state.listeners.length, 0, "deactivated clears the listeners");
+  assert.equal(p4.state.timers.filter(Boolean).length, 0, "deactivated clears the timers");
+  const p5 = landing();
+  p5.ctx._clearFeedAnchorRetry.call(p5.ctx);
+  assert.equal(p5.state.listeners.length, 0);
+  assert.equal(p5.state.timers.filter(Boolean).length, 0);
+  p5.state.scrolls.length = 0;
+  p5.state.timers.forEach((cb) => cb && cb());
+  assert.deepEqual(p5.state.scrolls, [], "a cleared window never fires");
 });
 
 // --- 3. the close paths: watcher, early exit, deep link -----------------------

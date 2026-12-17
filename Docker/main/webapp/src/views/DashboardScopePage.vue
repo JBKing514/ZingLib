@@ -926,6 +926,12 @@ const SHELL_CLICK_KEEPS_PREVIEW = [
 // touchend commits the selection and the picker is gone the moment it appears.
 const LONG_PRESS_OPEN_GRACE_MS = 260;
 
+// The user-input events that cancel the anchor settle correction (ZING-16):
+// once the user owns the window, the 300ms correction must never roll the
+// position back. They register with `capture: true` and MUST be removed with
+// the matching flag -- a bare removeEventListener would not match them.
+const FEED_ANCHOR_USER_INPUT_EVENTS = ["touchstart", "wheel", "pointerdown", "keydown"];
+
 // A long press is meant to stay put. The browser owns vertical panning from the
 // first movement, so any real vertical travel before the 430ms timer fires means
 // the hand is scrolling, not holding: cancel the hold instead of opening a picker
@@ -1045,6 +1051,12 @@ export default {
       // Set by any user input inside a restore window: the settle correction
       // must never roll back a position the user has taken over.
       _feedAnchorSettleCancelled: false,
+      // Handles of the anchor retry window (clamp timer, settle timer, the
+      // user-input cancel handler): `_clearFeedAnchorRetry` owns their
+      // teardown, so overlapping schedules and KeepAlive exits leak nothing.
+      _feedAnchorClampTimer: 0,
+      _feedAnchorSettleTimer: 0,
+      _feedAnchorSettleHandler: null,
       // Set when the presentation is switched from another route: the feed that is
       // waiting for us was rebuilt, so it wants the top rather than an old offset.
       _feedPendingTop: false,
@@ -1328,6 +1340,9 @@ export default {
     // page mounts before the browser reflows, so by the time a route guard could
     // read scrollY it is already the new page's.
     this._saveFeedScroll();
+    // ZING-16: a pending anchor retry window belongs to the feed's place --
+    // clear it so the off-screen page keeps no timers or capture listeners.
+    this._clearFeedAnchorRetry();
     // <KeepAlive> keeps this view mounted, so a route change would leave the
     // picker's flag raised in the store -- and the shell's sidebar gesture
     // suppressed on the page we moved to. The picker cannot survive the trip
@@ -1338,6 +1353,8 @@ export default {
     this.closeLongPressPicker(true);
     this._feedCoverWindow?.dispose();
     this._feedCoverWindow = null;
+    // ZING-16: zero-leak teardown of any pending anchor retry window.
+    this._clearFeedAnchorRetry();
     if (typeof window !== "undefined" && window.__zingDashboardPage === this) {
       delete window.__zingDashboardPage;
     }
@@ -2419,14 +2436,43 @@ export default {
         });
       });
     },
+    // Zero-leak teardown of the anchor retry window: both pending timers and
+    // the four user-input listeners. `removeEventListener` matches on
+    // (type, callback, capture) -- the listeners registered with
+    // `capture: true` MUST be removed with the matching flag, or every
+    // restore would leak four closures holding the component (the AB
+    // arbitration's residual blocker).
+    _clearFeedAnchorRetry() {
+      if (typeof window === "undefined") return;
+      if (this._feedAnchorClampTimer) {
+        window.clearTimeout(this._feedAnchorClampTimer);
+        this._feedAnchorClampTimer = 0;
+      }
+      if (this._feedAnchorSettleTimer) {
+        window.clearTimeout(this._feedAnchorSettleTimer);
+        this._feedAnchorSettleTimer = 0;
+      }
+      const handler = this._feedAnchorSettleHandler;
+      if (handler) {
+        for (const evt of FEED_ANCHOR_USER_INPUT_EVENTS) {
+          window.removeEventListener(evt, handler, { capture: true });
+        }
+        this._feedAnchorSettleHandler = null;
+      }
+    },
     // A relaid-out document can clamp the first scrollTo: the rows have not
     // painted yet and the document is still short. One bounded retry, inside
     // the restore window, only while the clamp -- not the user -- is what
     // left us somewhere else. Plus (ZING-16) a settle correction for a
     // landing that measured a mid-relayout position -- cancelled by any user
     // input inside the window, so a 9-128px user scroll is never rolled back.
+    // A new schedule replaces any previous window: stale timers and
+    // listeners must not stack or fire into the new one.
     _scheduleFeedAnchorRetry(anchor, key, desiredY, consume) {
-      window.setTimeout(() => {
+      this._clearFeedAnchorRetry();
+      this._feedAnchorSettleCancelled = false;
+      this._feedAnchorClampTimer = window.setTimeout(() => {
+        this._feedAnchorClampTimer = 0;
         if (Date.now() > Number(this._feedRestoreUntil || 0)) return;
         const y = this._currentScrollY();
         if (Math.abs(y - desiredY) <= 8) return;
@@ -2439,17 +2485,33 @@ export default {
         }
         this._landFeedAnchor(key, anchor, retryY, consume);
       }, 150);
-      this._feedAnchorSettleCancelled = false;
       const cancelOnUserInput = () => {
         this._feedAnchorSettleCancelled = true;
+        // The user owns the place now: the settle machinery is done -- drop
+        // the listeners and the settle timer at once.
+        if (this._feedAnchorSettleHandler) {
+          for (const evt of FEED_ANCHOR_USER_INPUT_EVENTS) {
+            window.removeEventListener(evt, this._feedAnchorSettleHandler, { capture: true });
+          }
+          this._feedAnchorSettleHandler = null;
+        }
+        if (this._feedAnchorSettleTimer) {
+          window.clearTimeout(this._feedAnchorSettleTimer);
+          this._feedAnchorSettleTimer = 0;
+        }
       };
-      const USER_INPUT_EVENTS = ["touchstart", "wheel", "pointerdown", "keydown"];
-      for (const evt of USER_INPUT_EVENTS) {
+      this._feedAnchorSettleHandler = cancelOnUserInput;
+      for (const evt of FEED_ANCHOR_USER_INPUT_EVENTS) {
         window.addEventListener(evt, cancelOnUserInput, { passive: true, capture: true });
       }
-      window.setTimeout(() => {
-        for (const evt of USER_INPUT_EVENTS) {
-          window.removeEventListener(evt, cancelOnUserInput);
+      this._feedAnchorSettleTimer = window.setTimeout(() => {
+        this._feedAnchorSettleTimer = 0;
+        // The window is over, whatever its outcome: unbind before correcting.
+        if (this._feedAnchorSettleHandler) {
+          for (const evt of FEED_ANCHOR_USER_INPUT_EVENTS) {
+            window.removeEventListener(evt, this._feedAnchorSettleHandler, { capture: true });
+          }
+          this._feedAnchorSettleHandler = null;
         }
         if (Date.now() > Number(this._feedRestoreUntil || 0)) return;
         if (this._feedAnchorSettleCancelled) return;

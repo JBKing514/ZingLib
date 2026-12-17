@@ -287,7 +287,11 @@
           <div
             ref="feedVirtualWindow"
             class="feed-virtual-window"
-            :style="{ paddingTop: feedVirtualPaddingTopPx, paddingBottom: feedVirtualPaddingBottomPx }"
+            :style="{
+              paddingTop: feedVirtualPaddingTopPx,
+              paddingBottom: feedVirtualPaddingBottomPx,
+              '--feed-virtual-row-intrinsic': feedVirtualRowIntrinsicPx,
+            }"
           >
             <v-list
               v-if="homeViewMode === 'list'"
@@ -822,7 +826,7 @@
 </template>
 
 <script>
-import { markRaw } from "vue";
+import { markRaw, reactive } from "vue";
 import { useDashboardStore } from "../stores/dashboardStore";
 import { useLayoutStore } from "../stores/layoutStore";
 import { useReaderQueueStore } from "../stores/readerQueueStore";
@@ -877,7 +881,10 @@ import FeedCoverImage from "../components/FeedCoverImage.vue";
 // survive <KeepAlive> deactivation and a remount, so a deep-scroll restore
 // lands on real row heights immediately instead of re-measuring first.
 // Key = feedVirtualLayoutKey; value = { rowHeight, rowGap }.
-const FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
+// REACTIVE: the engine reads the cache inside `feedVirtualGridSnapshot`, so
+// a write must invalidate that computed -- a plain Map would leave the
+// padding/total-height geometry stale until an unrelated dependency changed.
+const FEED_VIRTUAL_ROW_HEIGHT_CACHE = reactive(new Map());
 
 // First-frame estimates until the first real measurement lands (the cache
 // above overrides them per layout key). Grid rows are cover aspect plus the
@@ -993,11 +1000,6 @@ export default {
       feedVirtualScrollY: 0,
       feedVirtualViewportHeight: 0,
       feedVirtualListOffsetTop: 0,
-      // Bumped when a measurement writes the row-height cache, so the window
-      // computeds re-evaluate with the fresh geometry.
-      feedVirtualRowHeightVersion: 0,
-      // Bumped when the layout signature changes, to force a re-measure.
-      feedVirtualLayoutEpoch: 0,
       // Stamp of the last row-window the geometry measurement ran for, so
       // `updated()` does not re-measure on every unrelated re-render.
       feedVirtualMeasuredStamp: "",
@@ -1042,6 +1044,9 @@ export default {
       // outlive a remount); these two only guard the restore in flight.
       _feedRestoreUntil: 0,
       _feedRestoreTarget: 0,
+      // Set by any user input inside a restore window: the settle correction
+      // must never roll back a position the user has taken over.
+      _feedAnchorSettleCancelled: false,
       // Set when the presentation is switched from another route: the feed that is
       // waiting for us was rebuilt, so it wants the top rather than an old offset.
       _feedPendingTop: false,
@@ -1207,6 +1212,15 @@ export default {
     },
     feedVirtualPaddingBottomPx() {
       return `${this.feedVirtualGridSnapshot.bottomSpacerPx}px`;
+    },
+    // Never-painted rows inside the virtual window must answer the SAME
+    // height the engine's stride assumes -- otherwise `content-visibility`'s
+    // 301px default inflates the document by the overscan rows' delta (a
+    // compact row is 222px: a 33% phantom tail). Painted rows keep their
+    // remembered real size (`auto`); this only seeds the unpainted ones.
+    feedVirtualRowIntrinsicPx() {
+      const h = Number(this.feedVirtualGridSnapshot.rowHeight || 0);
+      return h > 0 ? `${Math.round(h)}px` : "301px";
     },
     feedVirtualTotalHeightPx() {
       return this.feedVirtualGridSnapshot.totalHeightPx;
@@ -1437,6 +1451,11 @@ export default {
       // other one must not overwrite the new list.
       const anchor = this._feedAnchor;
       if (anchor && anchor.feedKey !== this._feedScrollKeyFor(this.homeTab)) this._feedAnchor = null;
+      // The folder breadcrumb band moves the list's content origin -- the
+      // virtual geometry re-measures once the new band has laid out.
+      this.$nextTick(() => {
+        this._measureFeedVirtualLayout();
+      });
       this.resetHomeFeed().catch(() => null);
     },
     "$route.query": {
@@ -1482,9 +1501,14 @@ export default {
     feedVirtualLayoutKey() {
       // ZING-16: a new layout signature (view-mode switch, column change,
       // duo toggle, preview toggle, resize bucket) may not share the row
-      // height cache -- bump the epoch and re-measure once the freshly
-      // laid-out window has painted.
-      this.feedVirtualLayoutEpoch += 1;
+      // height cache -- re-measure once the freshly laid-out window painted.
+      this.$nextTick(() => {
+        this._measureFeedVirtualLayout();
+      });
+    },
+    // The header band above the feed (error alert, folder mode) moves the
+    // list's content origin -- re-measure when it changes.
+    "activeHomeState.error"() {
       this.$nextTick(() => {
         this._measureFeedVirtualLayout();
       });
@@ -1633,20 +1657,37 @@ export default {
       this.feedVirtualListOffsetTop = offsetTop;
       this._measureFeedVirtualRowHeight();
     },
-    // Read the REAL geometry of the mounted window (one row + its gap) and
-    // let the cache refine itself: at most one write per layout key, and
-    // only when the measurement differs from what is cached by > 0.5px.
+    // Read the REAL geometry of the mounted window and let the cache refine
+    // itself. The window's first rows are overscan rows above the viewport,
+    // and `content-visibility: auto` answers a never-painted card with
+    // `contain-intrinsic-size` (301px + border) instead of its real height
+    // -- so the measurement picks a row that actually intersects the
+    // viewport, where the browser lays the card out for real. At most one
+    // write per layout key: a measurement within 0.5px of the cache changes
+    // nothing, and the reactive cache invalidates the window computeds
+    // immediately (no version counter, no waiting for an unrelated scroll).
     _measureFeedVirtualRowHeight() {
       if (typeof window === "undefined" || this.feedPaged) return;
       const win = this.$refs?.feedVirtualWindow;
-      if (!win || typeof win.querySelector !== "function") return;
-      const rowEl = win.querySelector(".v-col") || win.querySelector(".v-list-item");
+      if (!win || typeof win.querySelectorAll !== "function") return;
+      const rowHost = win.querySelector(".v-row");
+      const rows = win.querySelectorAll(rowHost ? ".v-col" : ".v-list-item");
+      const vh = Number(window.innerHeight || 0);
+      let rowEl = null;
+      for (const el of rows) {
+        const r = el.getBoundingClientRect();
+        if (r && Number.isFinite(Number(r.height)) && r.bottom > 0 && r.top < vh) {
+          rowEl = el;
+          break;
+        }
+      }
+      // Nothing painted in view yet (a first-frame window above the list):
+      // keep the cache instead of writing an intrinsic placeholder.
       if (!rowEl || typeof rowEl.getBoundingClientRect !== "function") return;
       const rowRect = rowEl.getBoundingClientRect();
       const rowHeight = Number(rowRect?.height || 0);
       if (!(rowHeight > 0)) return;
       let rowGap = 0;
-      const rowHost = win.querySelector(".v-row");
       if (rowHost && typeof window.getComputedStyle === "function") {
         const gapNum = Number.parseFloat(window.getComputedStyle(rowHost).rowGap || "");
         if (Number.isFinite(gapNum) && gapNum >= 0) rowGap = gapNum;
@@ -1659,7 +1700,6 @@ export default {
         return;
       }
       FEED_VIRTUAL_ROW_HEIGHT_CACHE.set(key, { rowHeight, rowGap });
-      this.feedVirtualRowHeightVersion += 1;
     },
     _maybeMeasureFeedVirtualRows() {
       if (!this._pageActive || this.feedPaged) return;
@@ -2354,9 +2394,9 @@ export default {
     // A relaid-out document can clamp the first scrollTo: the rows have not
     // painted yet and the document is still short. One bounded retry, inside
     // the restore window, only while the clamp -- not the user -- is what
-    // left us somewhere else. Plus (ZING-16) a settle correction: the
-    // virtual window's fresh rows answer `contain-intrinsic-size` until they
-    // paint once, so a viewport landing can measure mid-relayout.
+    // left us somewhere else. Plus (ZING-16) a settle correction for a
+    // landing that measured a mid-relayout position -- cancelled by any user
+    // input inside the window, so a 9-128px user scroll is never rolled back.
     _scheduleFeedAnchorRetry(anchor, key, desiredY, consume) {
       window.setTimeout(() => {
         if (Date.now() > Number(this._feedRestoreUntil || 0)) return;
@@ -2371,8 +2411,20 @@ export default {
         }
         this._landFeedAnchor(key, anchor, retryY, consume);
       }, 150);
+      this._feedAnchorSettleCancelled = false;
+      const cancelOnUserInput = () => {
+        this._feedAnchorSettleCancelled = true;
+      };
+      const USER_INPUT_EVENTS = ["touchstart", "wheel", "pointerdown", "keydown"];
+      for (const evt of USER_INPUT_EVENTS) {
+        window.addEventListener(evt, cancelOnUserInput, { passive: true, capture: true });
+      }
       window.setTimeout(() => {
+        for (const evt of USER_INPUT_EVENTS) {
+          window.removeEventListener(evt, cancelOnUserInput);
+        }
         if (Date.now() > Number(this._feedRestoreUntil || 0)) return;
+        if (this._feedAnchorSettleCancelled) return;
         this._correctFeedAnchorSettle(anchor, key, this._currentScrollY(), consume);
       }, 300);
     },
@@ -3450,6 +3502,16 @@ export default {
 .home-items-zone {
   min-height: 42vh;
   touch-action: pan-y pinch-zoom;
+}
+
+/* ZING-16 review: inside the virtual window a never-painted card must
+   answer with the engine-measured row height, not `content-visibility`'s
+   301px default -- an overscan row at the wrong height inflates the whole
+   document by its delta (a compact row is 222px: a 33% phantom tail).
+   `auto` still remembers a painted card's real size. The paged branch and
+   every other `.home-card` keep FeedCard's own 301px rule. */
+.feed-virtual-window :deep(.home-card) {
+  contain-intrinsic-size: auto var(--feed-virtual-row-intrinsic, 301px);
 }
 
 /* ZING-15: the `.home-card` selection/callout/press guards and the

@@ -158,6 +158,9 @@ function makePage(options = {}) {
     routerCalls: [],
     queueCalls: [],
     stale: true,
+    // Window listeners, so a test can fire them (the settle correction's
+    // user-input cancellation listens on touchstart/wheel/pointerdown/key).
+    listeners: [],
   };
   const ctx = {
     homeTab: "local_gallery",
@@ -260,8 +263,11 @@ function makePage(options = {}) {
     },
     requestAnimationFrame: (cb) => { cb(); return 0; },
     setTimeout: (cb) => { state.timers.push(cb); return state.timers.length; },
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (evt, fn) => { state.listeners.push([evt, fn]); },
+    removeEventListener: (evt, fn) => {
+      const at = state.listeners.findIndex(([e, f]) => e === evt && f === fn);
+      if (at >= 0) state.listeners.splice(at, 1);
+    },
     sessionStorage: {
       getItem: (k) => (state.storage.has(k) ? state.storage.get(k) : null),
       setItem: (k, v) => { state.storage.set(k, String(v)); },
@@ -993,6 +999,54 @@ test("ZING-16: a settle-sized drift gets one correction, a user move does not", 
   );
   p3.state.timers.forEach((cb) => cb());
   assert.deepEqual(p3.state.scrolls, []);
+});
+
+test("ZING-16: the settle correction yields to user input inside the window", () => {
+  const setup = () => {
+    const page = makePage();
+    const items = rows("a", "b");
+    page.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+    page.ctx.filteredHomeItems = items;
+    page.state.y = 3200;
+    page.env.window.scrollY = 3200;
+    page.ctx._feedAnchorEls = new Map();
+    const doc = { top: 3420 };
+    page.ctx._rememberFeedAnchorEl(items[0], fakeCard(page.state, () => doc.top));
+    page.ctx._captureFeedAnchor(items[0]);
+    assert.equal(page.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+    assert.deepEqual(page.state.scrolls, [3200], "the viewport landing happened");
+    return { ...page, doc };
+  };
+
+  // The layout settles (the card drifts 71px low) -- but the user's finger
+  // takes over first: a touchstart inside the restore window cancels the
+  // correction, so the user's position is never rolled back.
+  const { ctx, state, env, doc } = setup();
+  doc.top = 3491;
+  state.y = 3250; // the user scrolled 50px off the landing
+  env.window.scrollY = 3250;
+  const touchListeners = state.listeners.filter(([evt]) => evt === "touchstart").map(([, fn]) => fn);
+  assert.ok(touchListeners.length >= 1, "the retry scheduled its user-input cancel");
+  for (const fn of touchListeners) fn({ type: "touchstart" });
+  state.timers.forEach((cb) => cb());
+  assert.equal(state.y, 3250, "the user position stays put");
+  assert.deepEqual(state.scrolls, [3200], "no rollback scroll");
+  assert.equal(readFeedScroll("local_gallery"), 3200, "and the memory is not rewritten");
+
+  // Without user input, the same drift is still corrected.
+  const p2 = setup();
+  p2.doc.top = 3491;
+  p2.state.timers.forEach((cb) => cb());
+  assert.deepEqual(p2.state.scrolls, [3200, 3271], "3200 + (3491 - 3200) - 220 = 3271");
+
+  // Wheel / pointer / key input cancels too.
+  const p3 = setup();
+  p3.doc.top = 3491;
+  for (const evt of ["wheel", "pointerdown", "keydown"]) {
+    for (const [, fn] of p3.state.listeners.filter(([e]) => e === evt)) fn({ type: evt });
+  }
+  p3.state.timers.forEach((cb) => cb());
+  assert.deepEqual(p3.state.scrolls, [3200], "any user input cancels the correction");
 });
 
 // --- 3. the close paths: watcher, early exit, deep link -----------------------

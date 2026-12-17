@@ -8,10 +8,17 @@
 // re-derives everything instantly. These tests pin the boundaries, the
 // column-switch math, the spacer identity, the rowTopForIndex inverse, the
 // long-press global-index mapping, the measured-cache priority and the duo
-// five-track contract. No Vue runtime needed.
+// five-track contract. The review regressions pin the measured-cache chain:
+// a cache write must invalidate the snapshot on its own (reactive cache),
+// and the measurement must read a PAINTED viewport row, never the
+// content-visibility intrinsic placeholder of an overscan row.
+// No Vue runtime needed beyond the reactivity contract test.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { test } from "node:test";
+
+import { computed, reactive } from "vue";
 
 import {
   FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
@@ -25,6 +32,22 @@ import { galleryPickerLayout } from "./src/utils/galleryPickerLayout.js";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const dash = read("./src/views/DashboardScopePage.vue");
 const engineSrc = read("./src/utils/feedVirtualGrid.js");
+
+/** Slice a brace-balanced method body out of the page source. */
+function sliceMethod(source, name) {
+  const at = new RegExp(`^\\s*${name}\\(`, "m").exec(source);
+  if (!at) throw new Error(`method not found: ${name}`);
+  let depth = 0;
+  for (let i = at.index; i < source.length; i += 1) {
+    const c = source[i];
+    if (c === "{") depth += 1;
+    else if (c === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(at.index, i + 1);
+    }
+  }
+  throw new Error(`unbalanced: ${name}`);
+}
 
 /** A sane 1,000-item wide-grid configuration; tests override what they need. */
 const base = (over = {}) => ({
@@ -373,4 +396,119 @@ test("duo cells keep their column mapping and relative rows inside the window", 
   assert.match(dash, /:style="feedCellStyle\(itemIndex, localIndex\)"/);
   assert.match(dash, /feedCellStyle\(index, localIndex = index\)/,
     "the paged branch's single-argument call keeps the old global behaviour");
+});
+
+// ---------------------------------------------------------------------------
+// 8. The review regressions: the measured-cache chain and the painted row
+// ---------------------------------------------------------------------------
+
+test("a measured-cache write invalidates the snapshot on its own (component pattern)", () => {
+  // `feedVirtualGridSnapshot` runs the engine against the REACTIVE cache, so
+  // a measurement write must re-evaluate it immediately -- a plain Map left
+  // the padding/total-height stale until an unrelated dependency changed
+  // (the review regression: 300 compact rows held a 24,501px total height
+  // against the real 18,426px until a stray scroll recomputed it).
+  const cache = reactive(new Map());
+  let runs = 0;
+  const snapshot = computed(() => {
+    runs += 1;
+    return feedVirtualGrid(base({ totalItems: 300, rowHeightCache: cache, cacheKey: "compact-4" }));
+  });
+  const first = snapshot.value;
+  assert.equal(first.rowHeight, 280, "the estimate seeds the first frame");
+  assert.equal(first.totalHeightPx, 75 * 280 + 74 * 24);
+  const runsBefore = runs;
+  cache.set("compact-4", { rowHeight: 222, rowGap: 24 });
+  const next = snapshot.value;
+  assert.ok(runs > runsBefore, "the write re-ran the computed on its own");
+  assert.equal(next.rowHeight, 222);
+  assert.equal(next.rowStride, 246);
+  assert.equal(next.totalHeightPx, 75 * 222 + 74 * 24, "the compact identity: no 33% inflation");
+
+  // The control: the same write against a PLAIN Map stays invisible.
+  const plain = new Map([["k", { rowHeight: 222, rowGap: 24 }]]);
+  const plainSnapshot = computed(() =>
+    feedVirtualGrid(base({ totalItems: 300, rowHeightCache: plain, cacheKey: "k" })));
+  assert.equal(plainSnapshot.value.rowHeight, 222);
+  plain.set("k", { rowHeight: 100, rowGap: 0 });
+  assert.equal(plainSnapshot.value.rowHeight, 222, "a plain Map write does not invalidate");
+});
+
+test("the page wires the cache reactively and measures painted rows only", () => {
+  assert.match(dash, /FEED_VIRTUAL_ROW_HEIGHT_CACHE = reactive\(new Map\(\)\)/,
+    "the cache is reactive: a write invalidates the snapshot");
+  assert.doesNotMatch(dash, /feedVirtualRowHeightVersion|feedVirtualLayoutEpoch/,
+    "no dead counters replace the reactive dependency");
+  const measure = dash.slice(
+    dash.indexOf("_measureFeedVirtualRowHeight() {"),
+    dash.indexOf("_maybeMeasureFeedVirtualRows() {"),
+  );
+  assert.match(measure, /r\.bottom > 0 && r\.top < vh/, "a viewport-intersecting row is measured");
+  assert.match(measure, /if \(!rowEl/, "no viewport row: the cache is kept, not polluted");
+  assert.doesNotMatch(measure, /querySelector\("\.v-col"\) \|\|/, "the first (overscan) row is not the default pick");
+  // The virtual window seeds its never-painted rows with the measured
+  // height instead of content-visibility's 301px default.
+  assert.match(dash, /'--feed-virtual-row-intrinsic': feedVirtualRowIntrinsicPx/,
+    "the intrinsic variable is bound on the window");
+  assert.match(
+    dash,
+    /\.feed-virtual-window :deep\(\.home-card\) \{\s*contain-intrinsic-size: auto var\(--feed-virtual-row-intrinsic, 301px\);\s*\}/,
+    "the virtual window overrides the intrinsic size for its cards",
+  );
+});
+
+test("the measurement takes the painted viewport row, not the intrinsic overscan row", () => {
+  const body = sliceMethod(dash, "_measureFeedVirtualRowHeight");
+  const env = {
+    FEED_VIRTUAL_ROW_HEIGHT_CACHE: new Map(),
+    window: { innerHeight: 900, getComputedStyle: () => ({ rowGap: "24px" }) },
+  };
+  const globals = { Number, Math, JSON, String, Object, Array };
+  for (const key of Object.keys(env)) {
+    Object.defineProperty(globals, key, { get: () => env[key], configurable: true });
+  }
+  const methods = runInNewContext(`(() => ({ ${body} }))()`, globals);
+  const row = (height, top) => ({
+    getBoundingClientRect() { return { height, top, bottom: top + height }; },
+  });
+  const makeCtx = (rows, rowHost, over = {}) => ({
+    feedPaged: false,
+    feedVirtualLayoutKey: "compact|4|single",
+    $refs: {
+      feedVirtualWindow: {
+        querySelector: (sel) => (sel === ".v-row" ? rowHost : null),
+        querySelectorAll: () => rows,
+      },
+    },
+    ...over,
+  });
+
+  // The window's first rows are overscan rows ABOVE the viewport: a
+  // never-painted card answers contain-intrinsic-size (303px), the viewport
+  // row answers its real painted height (222px). The cache must take the
+  // painted one.
+  const overscan = row(303, -400);
+  const viewportRow = row(222, 120);
+  methods._measureFeedVirtualRowHeight.call(makeCtx([overscan, viewportRow, row(222, 400)], {}));
+  const cached = env.FEED_VIRTUAL_ROW_HEIGHT_CACHE.get("compact|4|single");
+  assert.equal(cached.rowHeight, 222, "the painted viewport row wins over the 303px overscan row");
+  assert.equal(cached.rowGap, 24);
+
+  // Nothing intersects the viewport: keep the cache, write nothing.
+  env.FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
+  methods._measureFeedVirtualRowHeight.call(makeCtx([row(303, -900), row(303, -500)], {}));
+  assert.equal(env.FEED_VIRTUAL_ROW_HEIGHT_CACHE.size, 0, "no viewport row: no intrinsic write");
+
+  // List view: no `.v-row` host -- `.v-list-item` rows, gap 0.
+  env.FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
+  const listCtx = makeCtx([row(56, 100)], null, { feedVirtualLayoutKey: "list|1|single" });
+  methods._measureFeedVirtualRowHeight.call(listCtx);
+  const listCached = env.FEED_VIRTUAL_ROW_HEIGHT_CACHE.get("list|1|single");
+  assert.equal(listCached.rowHeight, 56);
+  assert.equal(listCached.rowGap, 0, "list rows have no gap");
+
+  // Paged mode never measures.
+  env.FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
+  methods._measureFeedVirtualRowHeight.call(makeCtx([row(222, 100)], {}, { feedPaged: true }));
+  assert.equal(env.FEED_VIRTUAL_ROW_HEIGHT_CACHE.size, 0, "paged mode never measures");
 });

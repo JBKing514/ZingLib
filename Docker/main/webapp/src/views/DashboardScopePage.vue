@@ -203,7 +203,7 @@
             </v-list-item>
           </v-list>
 
-          <v-row v-else :class="{ 'duo-feed-left': dualScreenActive && showMobilePreview }">
+          <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
               <v-col
                v-for="(item, itemIndex) in filteredHomeItems"
                 :key="item.id"
@@ -278,6 +278,7 @@
           </div>
           <FeedPager
             v-else
+            :class="{ 'duo-left-band': dualScreenActive }"
             :visible="!isPlaceholderHomeTab()"
             :page="feedPage"
             :page-size="feedPageSize"
@@ -294,6 +295,7 @@
                top of it, and it is only offered while there is a next page. -->
           <FeedPullToPage
             v-if="feedPaged && feedPullToPage && feedCanNext"
+            :class="{ 'duo-left-band': dualScreenActive }"
             :next-page="feedPage + 1"
             :busy="activeHomeState.loading"
             :t="t"
@@ -705,6 +707,7 @@
 </template>
 
 <script>
+import { markRaw } from "vue";
 import { useDashboardStore } from "../stores/dashboardStore";
 import { useLayoutStore } from "../stores/layoutStore";
 import { useReaderQueueStore } from "../stores/readerQueueStore";
@@ -717,6 +720,7 @@ import FeedPager from "../components/dashboard/FeedPager.vue";
 import FeedPullToPage from "../components/dashboard/FeedPullToPage.vue";
 import CardProgressBadge from "../components/dashboard/CardProgressBadge.vue";
 import {
+  FEED_SCROLL_SAME,
   FEED_SCROLL_STALE,
   classifyFeedScrollRestore,
   clearFeedScroll,
@@ -740,6 +744,7 @@ import {
 import { getCategoryLabel } from "../utils/categoryPresets";
 import { mergeMetaEditIntoItem } from "../utils/metaEditMerge";
 import { galleryPickerLayout } from "../utils/galleryPickerLayout";
+import { duoFeedCellStyle, duoFeedGridStyle as buildDuoFeedGridStyle } from "../utils/duoFeedGrid";
 
 import { createFeedCoverWindow, FEED_THUMB_PLACEHOLDER } from "../utils/feedCoverWindow";
 import FeedCoverImage from "../components/FeedCoverImage.vue";
@@ -786,6 +791,16 @@ const LONG_PRESS_OPEN_GRACE_MS = 260;
 // little more slack, because untouched jitter on a held finger is usually lateral.
 const LONG_PRESS_MOVE_SLOP = 12;
 const LONG_PRESS_VERTICAL_SLOP = 8;
+
+// Background feed refresh cadence. The 30s tick only ever *checks* staleness;
+// the refresh itself is gated by `_canAutoRefreshFeedNow()`, because a stale
+// feed behind a deep scroll position, an open preview pane or an in-flight
+// anchor restore must not be yanked back to page one.
+const AUTO_REFRESH_INTERVAL_MS = 30000;
+const AUTO_REFRESH_TTL_MS = 5 * 60 * 1000;
+// How far from the top still counts as "at the top" for the whole-table
+// refresh: browsers round scroll offsets, so exact zero is too strict.
+const AUTO_REFRESH_TOP_SLOP = 16;
 
 // Shared singleton: the shell already owns the probe, this page only reads the
 // result and offers the switch. Calling the composable again is free.
@@ -877,6 +892,17 @@ export default {
       // "the same list" from "a different list that happens to be the same length".
       // Deliberately non-reactive-prefixed: it is bookkeeping, never rendered.
       _feedRowIdsByKey: null,
+      // The pre-detour place: the scroll offset AND the target card, captured
+      // before a Preview Card / reader opens and consumed when the feed is
+      // looked at again. Bookkeeping only -- never rendered.
+      _feedAnchor: null,
+      // rowKey -> card element, so a restore can measure the target card's
+      // live viewport position after the layout settles. The Map is markRaw'd
+      // when created: DOM nodes stay raw, out of the render graph.
+      _feedAnchorEls: null,
+      // False while <KeepAlive> has the page deactivated: watchers must not
+      // consume anchors or scroll a page nobody is looking at.
+      _pageActive: true,
       // Guards a close against a slower earlier close's `.finally()` re-arming the
       // rail or resurrecting the pane.
       _previewCloseSeq: 0,
@@ -988,25 +1014,32 @@ export default {
   mounted() {
     this.config.REC_SHOW_PAGE_COUNT = true;
     this.refreshTouchInteraction();
+    // Real-browser probe handle: the production build strips Vue's element
+    // metadata (`__vueParentComponent` is dev-only), so a CDP probe has no
+    // DOM route onto the feed bookkeeping. One assignment, no behaviour.
+    if (typeof window !== "undefined") {
+      window.__zingDashboardPage = this;
+    }
     if (typeof this.updateViewportFlags === "function") {
       this.updateViewportFlags();
     }
     this.applyRouteScopedTab();
     this.ensureScopeTab();
-    this.applyReaderOriginRestore();
+    const originReopenedPreview = this.applyReaderOriginRestore();
     this.syncMobilePreviewFromRoute();
     this.ensureLeftTabletPreviewRailMode();
     this.$nextTick(() => {
       if (typeof this.bindHomeInfiniteScroll === "function") {
         this.bindHomeInfiniteScroll();
       }
-      this._restoreFeedScroll(this.homeTab);
+      // An anchor (a fresh mount carrying a reader origin) takes the page back
+      // to the exact card; the pixel memory is the fallback. A preview the
+      // origin is re-opening keeps its anchor for the pane-close watcher.
+      if (!this._restoreFeedAnchor(this.homeTab, { consume: !originReopenedPreview && !this.showMobilePreview })) {
+        this._restoreFeedScroll(this.homeTab);
+      }
     });
-    this._autoRefreshTimer = setInterval(() => {
-      if (!this.isRealtimeRefreshTab(this.homeTab)) return;
-      if (!this.isFeedStale(this.homeTab, 5 * 60 * 1000)) return;
-      this.refreshCurrentHomeFeed({ force: false }).catch(() => null);
-    }, 30000);
+    this._startAutoRefreshTimer();
     window.addEventListener("scroll", this.onFeedScroll, { passive: true });
     window.addEventListener("scroll", this.closeDesktopHoverPreview, { passive: true });
     window.addEventListener("resize", this.closeDesktopHoverPreview, { passive: true });
@@ -1015,16 +1048,31 @@ export default {
     window.addEventListener("pointerdown", this.onPointerDownCapture, { passive: true });
   },
   activated() {
+    this._pageActive = true;
     this._feedCoverWindow?.resume();
+    // The feed was off screen while the reader or another route held the page:
+    // restart the background refresh -- the tick itself decides what is safe
+    // to refresh (never while an overlay, an anchor or a deep scroll owns the
+    // feed's place), so this is not a whole-table reload on every return.
+    this._startAutoRefreshTimer();
     // Coming back from the toolbox or the settings page. `<KeepAlive>` kept the
     // feed rows, but the app shares one window scroller, so the detour to a
-    // shorter page clamped the offset to zero -- put the user back.
+    // shorter page clamped the offset to zero -- put the user back. A trip
+    // through the reader lands here too: fold its origin payload (tab, view
+    // mode and the pre-detour anchor) in before any restore runs, but never
+    // re-open the preview -- the reader's Home button lands on a clean
+    // dashboard, and a browser Back onto a `?pv=` route keeps it by itself.
+    this.applyReaderOriginRestore({ reopenPreview: false });
     if (this._feedPendingTop) {
       // The presentation was switched while we were away, so the store rebuilt the
       // row set: an offset from the old rows points into content that is gone.
       this._feedPendingTop = false;
       this._scrollFeedToTop();
-    } else {
+    } else if (!this._restoreFeedAnchor(this.homeTab, { consume: !this.showMobilePreview })) {
+      // The anchor puts the captured card back at its original viewport
+      // position; the pixel memory is the fallback for feeds without one.
+      // A preview still open keeps the anchor: the close watcher restores
+      // behind it and consumes it then.
       this._restoreFeedScroll(this.homeTab);
     }
     // The mode switch also disconnects the scroll observer. Without rebinding here
@@ -1035,7 +1083,12 @@ export default {
     });
   },
   deactivated() {
+    this._pageActive = false;
     this._feedCoverWindow?.pause();
+    // The feed is off screen (the reader owns the page): a background refresh
+    // here would reset the appended pages behind someone not looking at them.
+    // activate() restarts the timer.
+    this._stopAutoRefreshTimer();
     // Leaving. This is the only reliable "last chance" write: the destination
     // page mounts before the browser reflows, so by the time a route guard could
     // read scrollY it is already the new page's.
@@ -1050,11 +1103,11 @@ export default {
     this.closeLongPressPicker(true);
     this._feedCoverWindow?.dispose();
     this._feedCoverWindow = null;
-    this._saveFeedScroll();
-    if (this._autoRefreshTimer) {
-      clearInterval(this._autoRefreshTimer);
-      this._autoRefreshTimer = null;
+    if (typeof window !== "undefined" && window.__zingDashboardPage === this) {
+      delete window.__zingDashboardPage;
     }
+    this._saveFeedScroll();
+    this._stopAutoRefreshTimer();
     window.removeEventListener("scroll", this.onFeedScroll);
     window.removeEventListener("scroll", this.closeDesktopHoverPreview);
     window.removeEventListener("resize", this.closeDesktopHoverPreview);
@@ -1083,7 +1136,10 @@ export default {
         if (typeof this.resetHomeFeed === "function") {
           this.resetHomeFeed().catch(() => null);
         }
-      } else if (this.isRealtimeRefreshTab(next) && this.isFeedStale(next, 5 * 60 * 1000)) {
+      } else if (this.isRealtimeRefreshTab(next) && this.isFeedStale(next, AUTO_REFRESH_TTL_MS)
+        && this._feedTabSwitchCanRefresh(next)) {
+        // Stale, but the target feed must also be free to be reset: a deep
+        // saved offset, an open overlay or an in-flight anchor outrank it.
         this.refreshCurrentHomeFeed({ force: false }).catch(() => null);
       }
       this.$nextTick(() => {
@@ -1091,8 +1147,11 @@ export default {
           this.bindHomeInfiniteScroll();
         }
         // Each feed carries its own offset, so switching back lands where the
-        // user left -- the same guarantee as returning from another route.
-        this._restoreFeedScroll(next);
+        // user left -- the same guarantee as returning from another route. An
+        // anchor for the target feed wins over the pixel memory.
+        if (!this._restoreFeedAnchor(next, { consume: !this.showMobilePreview })) {
+          this._restoreFeedScroll(next);
+        }
       });
     },
     feedPaged() {
@@ -1104,6 +1163,8 @@ export default {
       this._feedRowIdsByKey = null;
       this._feedRestoreUntil = 0;
       this._feedRestoreTarget = 0;
+      // The anchor points into rows the mode switch just replaced, too.
+      this._feedAnchor = null;
       if (String(this.$route?.name || "") === "dashboard") {
         this._scrollFeedToTop();
       } else {
@@ -1122,6 +1183,10 @@ export default {
       if (String(next || "flat") === "flat") {
         this.localFolderPath = "";
       }
+      // Entering or leaving a folder is a different feed: an anchor from the
+      // other one must not overwrite the new list.
+      const anchor = this._feedAnchor;
+      if (anchor && anchor.feedKey !== this._feedScrollKeyFor(this.homeTab)) this._feedAnchor = null;
       this.resetHomeFeed().catch(() => null);
     },
     "$route.query": {
@@ -1144,6 +1209,14 @@ export default {
         this.ensureLeftTabletPreviewRailMode();
       } else {
         this.restoreLeftTabletPreviewRailMode(true);
+        // The pane is gone and the feed re-lays-out (drawer padding and the
+        // duo's columns come back). Re-anchor the captured card at its
+        // original viewport position -- that is the whole point of the anchor.
+        // A route change that merely leaves the dashboard (to the reader, the
+        // settings) must NOT consume it: the page is still coming back.
+        if (this._pageActive && String(this.$route?.name || "") === "dashboard") {
+          this._restoreFeedAnchor(this.homeTab, { consume: true });
+        }
       }
     },
     previewDrawerSide() {
@@ -1172,6 +1245,9 @@ export default {
         });
       }
       this._feedCoverWindow?.register(this.previewItemKey(item), node, item);
+      // The anchor restore measures the target card's live position: keep the
+      // latest element per row key so a relayout can be anchored back to it.
+      this._rememberFeedAnchorEl(item, node);
     },
     onFeedImageLoaded(item, event) {
       if (item?._thumbDeferred || event?.target?.getAttribute("src") === FEED_THUMB_PLACEHOLDER) return;
@@ -1181,42 +1257,35 @@ export default {
       if (item?._thumbDeferred || event?.target?.getAttribute("src") === FEED_THUMB_PLACEHOLDER) return;
       this.onImageError(item);
     },
-    /* Four cards per row across a dual screen: two on each panel, with the
-       physical hinge held open between the second and the third.
+    /* Dual-screen feed geometry lives in utils/duoFeedGrid.js, not here: an
+       explicit CSS Grid with fixed tracks, a hinge slot and one explicit gap.
 
-       An even split, because the hinge sits at the middle of the viewport and
-       the feed occupies the whole viewport -- the sidebar is an overlay and
-       takes no space away from the row. Four columns of (100% - hinge) / 4 plus
-       one hinge of margin add up to exactly 100%, so the row still wraps after
-       the fourth card, and `index % 4 === 2` puts the gap at the start of every
-       row rather than only the first.
-
-       Inline styles, because the class-based versions lost: `v-col` carries
-       `flex: 0 0 25%` / `max-width: 25%`, and a scoped `:deep(.v-col)` rule
-       failed to beat them both as a grid and as flex. */
-    feedCellStyle(index) {
+       Vuetify 4 gave `.v-row` a 24px column-gap and dropped the old
+       negative-margin gutter, so the previous "4 x (100% - hinge) / 4 plus one
+       hinge margin" flex arithmetic overflowed every row by three gaps -- the
+       fourth card wrapped and every later row staggered left, with cards 1/4
+       straddling the physical hinge. The inline grid styles below beat
+       `.v-row`'s flex/gap regardless of Vuetify's defaults; the per-cell
+       styles pin each card to its column and row so nothing can auto-place
+       into the hinge track. Non-dual rows return null and keep Vuetify's
+       responsive columns untouched. */
+    duoFeedGridStyle() {
       if (!this.dualScreenActive) return null;
-      const gap = Number(dualScreen.state.gap) || 27;
-      // Detail open: the right panel belongs to the card, so the feed is two
-      // across inside the left one (the row narrows via `.duo-feed-left`).
-      if (this.showMobilePreview) {
-        return {
-          flex: "0 0 calc((100% - 12px) / 2 - 0.02px)",
-          maxWidth: "none",
-          minWidth: "0px",
-        };
-      }
-      return {
-        flex: `0 0 calc((100% - ${gap}px) / 4 - 0.02px)`,
-        maxWidth: "none",
-        // `min-width: 0` is what makes the four-up arithmetic hold. Without it a
-        // flex item refuses to shrink below its content, and the history feed
-        // proves it: its subtitle ("Local - 2026/11/03 14:18 - action - 8P") is
-        // long enough to force one cell 9px wider, which pushed the fourth card
-        // onto the next row and staggered everything after it.
-        minWidth: "0px",
-        marginLeft: index % 4 === 2 ? `${gap}px` : null,
-      };
+      const st = dualScreen.state;
+      return buildDuoFeedGridStyle({
+        leftWidth: st.leftWidth,
+        rightWidth: st.rightWidth,
+        hinge: st.gap,
+        // Detail open: the right panel belongs to the card, so the feed is two
+        // across inside the left one (the row narrows via `.duo-feed-left`).
+        preview: this.showMobilePreview,
+      });
+    },
+    feedCellStyle(index) {
+      return duoFeedCellStyle(index, {
+        dualScreen: this.dualScreenActive,
+        preview: this.showMobilePreview,
+      });
     },
     // Uploading galleries lives in the toolbox file manager, not on the feed, so
     // the empty-library state has to hand the user the path to it -- otherwise
@@ -1561,6 +1630,9 @@ export default {
       if (key) {
         forgetFeedScroll(key);
         if (this._feedRowIdsByKey) delete this._feedRowIdsByKey[key];
+        // A new result set also retires any anchor measured on the old one.
+        const anchor = this._feedAnchor;
+        if (anchor && anchor.feedKey === key) this._feedAnchor = null;
       }
       return this.runHomeSearchPlaceholder();
     },
@@ -1636,6 +1708,17 @@ export default {
     _saveFeedScroll(tabKey) {
       const key = this._feedScrollKeyFor(tabKey);
       if (!key) return;
+      // An active anchor owns this feed's place: the preview's drawer padding
+      // or the duo's two-column relayout moved the window, but the user's
+      // position is the one captured before the detour. Freeze the memory at
+      // the anchor instead of writing the relaid-out offset.
+      const anchor = this._feedAnchor;
+      if (anchor && anchor.feedKey === key) {
+        writeFeedScroll(key, anchor.scrollY);
+        if (!this._feedRowIdsByKey) this._feedRowIdsByKey = {};
+        this._feedRowIdsByKey[key] = anchor.rowIds;
+        return;
+      }
       writeFeedScroll(key, this._currentScrollY());
       this._rememberFeedRowIds(key);
     },
@@ -1690,6 +1773,11 @@ export default {
       if (String(this.$route?.name || "") !== "dashboard") return;
       const key = this._feedScrollKeyFor(this.homeTab);
       if (!key) return;
+      // While an anchor owns this feed the place is frozen: opening the preview
+      // pane re-lays the feed (drawer padding, duo columns), and those relayout
+      // scrolls must not rewrite the captured position.
+      const anchor = this._feedAnchor;
+      if (anchor && anchor.feedKey === key) return;
       writeFeedScroll(key, y);
     },
     _scrollFeedToTop() {
@@ -1698,6 +1786,236 @@ export default {
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
       // The new page gets a fresh place, so nothing re-anchors to the old one.
       this._saveFeedScroll(this.homeTab);
+    },
+    // --- feed anchor: offset + target card ----------------------------------
+    // The pixel offset alone is not enough across a Preview Card / reader
+    // detour: the pane re-lays the feed (tablet drawer padding, the duo's
+    // two-column grid, content-visibility heights), so the same row ends up at
+    // a different document position and the old offset jumps. The anchor
+    // records what the user was looking at -- the offset AND the target card's
+    // viewport position -- and the restore puts the card back at that viewport
+    // position, whatever the layout did in between. When the card is gone, the
+    // exact offset is the fallback; when the list is a different one, the
+    // anchor is dropped instead of pointing into nowhere.
+    _feedAnchorForCurrentFeed() {
+      const anchor = this._feedAnchor;
+      if (!anchor) return null;
+      return anchor.feedKey === this._feedScrollKeyFor(this.homeTab) ? anchor : null;
+    },
+    _resolveFeedAnchorEl(rowKey) {
+      if (!this._feedAnchorEls) return null;
+      const node = this._feedAnchorEls.get(String(rowKey || ""));
+      if (!node) return null;
+      // A replaced row leaves its old node behind; only a connected,
+      // measurable card may be measured against.
+      if (node.isConnected === false) return null;
+      if (typeof node.getBoundingClientRect !== "function") return null;
+      return node;
+    },
+    _rememberFeedAnchorEl(item, node) {
+      const key = this.previewItemKey(item);
+      if (!key) return;
+      if (!node || typeof node.getBoundingClientRect !== "function") {
+        // The row's ref was torn down (unmounted or replaced): drop the stale
+        // registration so an old node cannot linger in the Map.
+        if (this._feedAnchorEls) this._feedAnchorEls.delete(key);
+        return;
+      }
+      if (!this._feedAnchorEls) this._feedAnchorEls = markRaw(new Map());
+      // Registered even while NOT yet connected: Vue fires the ref callback
+      // before a freshly mounted node is inserted into the document, and a
+      // first-paint card gets no later ref callback to register with -- the
+      // real browser probe found every first-screen card missing. The resolve
+      // side re-checks connectivity, so an entry is only ever measured once
+      // it is really in the document.
+      this._feedAnchorEls.set(key, node);
+    },
+    // Lock the feed's place BEFORE the detour, before any layout change can
+    // rewrite it: the current offset, the target card's viewport position and
+    // the list identity. The feed memory is frozen at the same instant, so
+    // every scroll and save from here on keeps reporting the pre-detour place.
+    _captureFeedAnchor(item) {
+      const feedKey = this._feedScrollKeyFor(this.homeTab);
+      const rowKey = this.previewItemKey(item);
+      if (!feedKey || !rowKey) return null;
+      const node = this._resolveFeedAnchorEl(rowKey);
+      const rect = node ? node.getBoundingClientRect() : null;
+      const viewportTop = rect && Number.isFinite(Number(rect.top)) ? Number(rect.top) : null;
+      const scrollY = this._currentScrollY();
+      const rowIds = this._feedLiveRowIds();
+      this._feedAnchor = {
+        feedKey,
+        rowKey,
+        arcid: String(item?.arcid || "").trim(),
+        scrollY,
+        viewportTop,
+        rowIds,
+        capturedAt: Date.now(),
+      };
+      writeFeedScroll(feedKey, scrollY);
+      if (!this._feedRowIdsByKey) this._feedRowIdsByKey = {};
+      this._feedRowIdsByKey[feedKey] = rowIds;
+      return this._feedAnchor;
+    },
+    _captureFeedAnchorForPreview(item) {
+      const rowKey = this.previewItemKey(item);
+      if (!rowKey) return;
+      const feedKey = this._feedScrollKeyFor(this.homeTab);
+      const anchor = this._feedAnchor;
+      // Re-opening the same target keeps the original capture -- and the
+      // pre-preview offset it carries. A different target re-captures.
+      if (anchor && anchor.feedKey === feedKey && anchor.rowKey === rowKey) return;
+      this._captureFeedAnchor(item);
+    },
+    // Land the feed at `y` and freeze the memory there: the scroll events
+    // landing are our own (the restore window says so), and the row-id claim
+    // is refreshed so a later pixel restore classifies against the list that
+    // is actually on screen. `consume` retires the anchor that asked for this
+    // -- but only if nobody captured a newer one in the meantime.
+    _landFeedAnchor(key, anchor, y, consume) {
+      window.scrollTo({ top: y, left: 0, behavior: "auto" });
+      this._feedRestoreUntil = Date.now() + 350;
+      writeFeedScroll(key, y);
+      if (!this._feedRowIdsByKey) this._feedRowIdsByKey = {};
+      this._feedRowIdsByKey[key] = this._feedLiveRowIds();
+      if (consume && this._feedAnchor === anchor) this._feedAnchor = null;
+      return y;
+    },
+    // The exact-offset landing: same rows, no card left to measure -- the
+    // captured offset itself is the answer.
+    _applyFeedAnchorScroll(key, anchor, y, consume) {
+      this.$nextTick(() => {
+        window.requestAnimationFrame(() => {
+          this._landFeedAnchor(key, anchor, y, consume);
+        });
+      });
+    },
+    // A relaid-out document can clamp the first scrollTo: the rows have not
+    // painted yet and the document is still short. One bounded retry, inside
+    // the restore window, only while the clamp -- not the user -- is what
+    // left us somewhere else.
+    _scheduleFeedAnchorRetry(anchor, key, desiredY, consume) {
+      window.setTimeout(() => {
+        if (Date.now() > Number(this._feedRestoreUntil || 0)) return;
+        const y = this._currentScrollY();
+        if (Math.abs(y - desiredY) <= 8) return;
+        if (!this._scrollPinnedToDocumentEnd()) return;
+        const live = this._resolveFeedAnchorEl(anchor.rowKey);
+        const rect = live ? live.getBoundingClientRect() : null;
+        let retryY = desiredY;
+        if (rect && Number.isFinite(Number(rect.top)) && anchor.viewportTop != null) {
+          retryY = Math.max(0, Math.round(y + Number(rect.top) - Number(anchor.viewportTop)));
+        }
+        this._landFeedAnchor(key, anchor, retryY, consume);
+      }, 150);
+    },
+    // Put the feed back at the anchor. Returns true when the anchor took the
+    // restore over (the caller must not run the pixel restore on top); false
+    // means "no anchor for this feed" or "pending -- let the pixel path
+    // carry it".
+    _restoreFeedAnchor(tabKey, opts = {}) {
+      if (typeof window === "undefined") return false;
+      const consume = opts?.consume === true;
+      const key = this._feedScrollKeyFor(tabKey);
+      const anchor = this._feedAnchor;
+      if (!key || !anchor || anchor.feedKey !== key) return false;
+      const cls = classifyFeedScrollRestore(anchor.rowIds, this._feedLiveRowIds());
+      const node = this._resolveFeedAnchorEl(anchor.rowKey);
+      const rect = node ? node.getBoundingClientRect() : null;
+      const measurable = !!(rect && Number.isFinite(Number(rect.top)));
+      // The scroll events landing from the restore are our own; open the
+      // window now so nothing writes the in-between positions back.
+      this._feedRestoreUntil = Date.now() + 350;
+      if (!measurable) {
+        if (cls === FEED_SCROLL_SAME) {
+          this._applyFeedAnchorScroll(key, anchor, anchor.scrollY, consume);
+          return true;
+        }
+        if (cls === FEED_SCROLL_STALE) {
+          // A different list and the target card is gone: nothing left to
+          // anchor to -- drop the claim instead of scrolling into nowhere.
+          this._forgetFeedAnchor(key);
+          return false;
+        }
+        // Pending: the rows have not landed. Keep the anchor; the pixel
+        // memory's pending/retry path carries the offset until they do.
+        writeFeedScroll(key, anchor.scrollY);
+        return false;
+      }
+      // Viewport anchoring -- the card is on screen (even when pages were
+      // appended around it), so put it back exactly where the user left it.
+      // Measure after the layout classes settle, not in this pre-flush tick.
+      const viewportTop = anchor.viewportTop == null ? null : Number(anchor.viewportTop);
+      this.$nextTick(() => {
+        window.requestAnimationFrame(() => {
+          const live = this._resolveFeedAnchorEl(anchor.rowKey);
+          const liveRect = live ? live.getBoundingClientRect() : null;
+          let y = anchor.scrollY;
+          if (liveRect && Number.isFinite(Number(liveRect.top)) && viewportTop != null) {
+            y = Math.max(0, Math.round(this._currentScrollY() + Number(liveRect.top) - viewportTop));
+          }
+          this._landFeedAnchor(key, anchor, y, consume);
+          this._scheduleFeedAnchorRetry(anchor, key, y, consume);
+        });
+      });
+      return true;
+    },
+    _forgetFeedAnchor(key) {
+      forgetFeedScroll(key);
+      if (this._feedRowIdsByKey) delete this._feedRowIdsByKey[key];
+      const anchor = this._feedAnchor;
+      if (anchor && anchor.feedKey === key) this._feedAnchor = null;
+    },
+    // --- background refresh gating -------------------------------------------
+    // The 30s tick is the feed's freshness heartbeat, but a whole-table
+    // refresh is a reset: appended pages collapse back to page one and the
+    // document height drops under the user. So the tick only refreshes while
+    // nothing owns the feed's place -- no overlay, no anchor, no deep scroll,
+    // no paged stack -- and never while the page is deactivated at all.
+    _startAutoRefreshTimer() {
+      // Idempotent: activated() runs on every KeepAlive re-entry, and a second
+      // interval would double the tick rate.
+      if (this._autoRefreshTimer) return;
+      this._autoRefreshTimer = setInterval(() => this._onAutoRefreshTick(), AUTO_REFRESH_INTERVAL_MS);
+    },
+    _stopAutoRefreshTimer() {
+      if (!this._autoRefreshTimer) return;
+      clearInterval(this._autoRefreshTimer);
+      this._autoRefreshTimer = null;
+    },
+    _canAutoRefreshFeedNow() {
+      // Overlays own the screen: a refresh behind an open pane would reset the
+      // rows the pane points at.
+      if (this.showMobilePreview || this.showDesktopHoverPreview || this.tagExploreOpen
+        || this.quickTagDialogOpen || this.longPressPickerOpen) return false;
+      // An anchor mid-flight owns the feed's place: refreshing now would reset
+      // the very rows the anchor will restore against.
+      if (this._feedAnchorForCurrentFeed()) return false;
+      // Paged mode deep in the stack: a whole-table refresh jumps back to
+      // page one, which is a different place.
+      if (this.feedPaged && Number(this.feedPage || 1) > 1) return false;
+      // Deep scroll position outranks freshness: the user is reading, not
+      // refreshing. Only the top of the feed is fair game for a whole-table
+      // reload.
+      return this._currentScrollY() <= AUTO_REFRESH_TOP_SLOP;
+    },
+    _onAutoRefreshTick() {
+      if (!this.isRealtimeRefreshTab(this.homeTab)) return;
+      if (!this.isFeedStale(this.homeTab, AUTO_REFRESH_TTL_MS)) return;
+      // Stale but not safe: skip this tick -- the next one re-checks, and the
+      // user returning to the top (or closing an overlay) unblocks it.
+      if (!this._canAutoRefreshFeedNow()) return;
+      this.refreshCurrentHomeFeed({ force: false }).catch(() => null);
+    },
+    _feedTabSwitchCanRefresh(nextTab) {
+      // The tab watcher's refresh gate, same contract as the tick's: a tab
+      // holding a deep saved offset, an open overlay or an in-flight anchor
+      // must not be reset to page one by the switch itself.
+      if (this.showMobilePreview || this.showDesktopHoverPreview || this.tagExploreOpen
+        || this.quickTagDialogOpen || this.longPressPickerOpen) return false;
+      const anchor = this._feedAnchor;
+      if (anchor && anchor.feedKey === this._feedScrollKeyFor(nextTab)) return false;
+      return Number(readFeedScroll(this._feedScrollKeyFor(nextTab))) <= AUTO_REFRESH_TOP_SLOP;
     },
     // --- paging ---------------------------------------------------------------
     // Every pager entry point funnels through here so the "a new page means a
@@ -2210,8 +2528,8 @@ export default {
         this.tempMobileItem = this._mergeHydratedItem(this.tempMobileItem, item);
       }
     },
-    applyReaderOriginRestore() {
-      if (typeof window === "undefined") return;
+    applyReaderOriginRestore(options = {}) {
+      if (typeof window === "undefined") return false;
       let payload = null;
       try {
         const raw = window.sessionStorage.getItem("zgl_reader_origin");
@@ -2219,7 +2537,7 @@ export default {
       } catch {
         payload = null;
       }
-      if (!payload || typeof payload !== "object") return;
+      if (!payload || typeof payload !== "object") return false;
       try {
         window.sessionStorage.removeItem("zgl_reader_origin");
       } catch {
@@ -2246,19 +2564,47 @@ export default {
         this.tagExploreSeedTag = String(payload.tagExploreSeedTag || "").trim();
         this.tagExploreOpen = true;
       }
+      // The mount path re-opens the preview the reader left (mobile Back and
+      // refresh reproduce it); a KeepAlive `activated()` must NOT -- the
+      // reader's Home button lands on a clean dashboard, and a browser Back
+      // onto a `?pv=` route keeps the preview by itself.
+      const reopenPreview = options?.reopenPreview !== false;
       const pv = String(payload.pv || "").trim();
-      if (this.useRoutePreview && pv && String(this.$route?.query?.pv || "").trim() !== pv) {
+      let reopenedPreview = false;
+      if (reopenPreview && this.useRoutePreview && pv && String(this.$route?.query?.pv || "").trim() !== pv) {
         const q = { ...(this.$route?.query || {}), pv };
         this.$router.replace({ query: q }).catch(() => null);
+        reopenedPreview = true;
       }
+      // The origin carries the pre-detour anchor. The component field survives
+      // KeepAlive, so a live anchor wins -- the payload only matters on a full
+      // reload or remount, where nothing else remembers the place.
+      const payloadAnchor = payload.anchor && typeof payload.anchor === "object" ? payload.anchor : null;
+      const feedKey = this._feedScrollKeyFor(this.homeTab);
+      if (payloadAnchor && payloadAnchor.feedKey === feedKey && !this._feedAnchor) {
+        this._feedAnchor = {
+          feedKey: String(payloadAnchor.feedKey || ""),
+          rowKey: String(payloadAnchor.rowKey || ""),
+          arcid: String(payloadAnchor.arcid || ""),
+          scrollY: Number(payloadAnchor.scrollY || 0),
+          viewportTop: payloadAnchor.viewportTop == null
+            ? null
+            : (Number.isFinite(Number(payloadAnchor.viewportTop)) ? Number(payloadAnchor.viewportTop) : null),
+          rowIds: Array.isArray(payloadAnchor.rowIds) ? payloadAnchor.rowIds : [],
+          capturedAt: Number(payloadAnchor.at || payloadAnchor.capturedAt || Date.now()),
+        };
+      }
+      // A legacy payload (scrollY only, no anchor): hand the offset to the
+      // feed memory and let the existing restore path land it. With an anchor
+      // in play the anchor owns the scroll -- a second scrollTo would fight it.
       const y = Number(payload.scrollY || 0);
-      this.$nextTick(() => {
-        if (Number.isFinite(y) && y > 0) {
-          window.requestAnimationFrame(() => {
-            window.scrollTo({ top: y, left: 0, behavior: "auto" });
-          });
-        }
-      });
+      if (!this._feedAnchor && Number.isFinite(y) && y > 0 && feedKey) {
+        writeFeedScroll(feedKey, y);
+        // The payload claims no row identity; drop any older claim so the
+        // restore classifies it as pending (still restorable), not stale.
+        if (this._feedRowIdsByKey) delete this._feedRowIdsByKey[feedKey];
+      }
+      return reopenedPreview;
     },
     startReader(item, page = 1) {
       const src = String(item?.source || "").trim();
@@ -2283,10 +2629,28 @@ export default {
       // Keep the preview route and selection in history for mobile Back.
       if (typeof window !== "undefined") {
         const currentPv = String(this.$route?.query?.pv || "").trim();
+        // The origin describes where the user was BEFORE the detour: the
+        // preview pane may already have re-laid the feed out, so the numbers
+        // come from the locked anchor, not the live window.scrollY. Reusing an
+        // existing anchor keeps the original browsing place even when the
+        // reader is entered through another card.
+        const anchor = (this._feedAnchor && this._feedAnchor.feedKey === this._feedScrollKeyFor(this.homeTab))
+          ? this._feedAnchor
+          : this._captureFeedAnchor(item);
         const payload = {
           tab: String(this.homeTab || "local_gallery"),
           viewMode: String(this.homeViewMode || "wide"),
-          scrollY: Number(window.scrollY || 0),
+          scrollY: anchor?.scrollY ?? this._currentScrollY(),
+          anchor: anchor
+            ? {
+              feedKey: anchor.feedKey,
+              rowKey: anchor.rowKey,
+              arcid: anchor.arcid,
+              scrollY: anchor.scrollY,
+              viewportTop: anchor.viewportTop,
+              rowIds: anchor.rowIds,
+            }
+            : null,
           tagExploreOpen: this.tagExploreOpen === true,
           tagExploreSeedTag: String(this.tagExploreSeedTag || ""),
           pv: currentPv,
@@ -2414,6 +2778,16 @@ export default {
         this.mobilePreviewItem = hit;
         this.tempMobileItem = hit;
         this.ensureLeftTabletPreviewRailMode();
+        // A deep-linked `?pv=` on a fresh mount: nobody captured an anchor for
+        // this target. Capture one now -- the card's current viewport position
+        // is at least a place to come back to.
+        if (this._pageActive && String(this.$route?.name || "") === "dashboard") {
+          const feedKey = this._feedScrollKeyFor(this.homeTab);
+          const anchor = this._feedAnchor;
+          if (!anchor || anchor.feedKey !== feedKey) {
+            this._captureFeedAnchor(hit);
+          }
+        }
         return;
       }
       this.mobilePreviewItem = null;
@@ -2425,6 +2799,11 @@ export default {
         return;
       }
       const key = this.previewItemKey(item);
+      // Lock the feed's place BEFORE the pane opens: the preview re-lays the
+      // feed (tablet drawer padding, the duo's two-column grid), and the
+      // anchor must carry the pre-relayout offset and the card's viewport
+      // position. Re-opening the same target keeps the original capture.
+      this._captureFeedAnchorForPreview(item);
       this.tempMobileItem = item || null;
       this.mobilePreviewItem = item || null;
       if (!this.useRoutePreview || !key) return;
@@ -2445,6 +2824,12 @@ export default {
       const seq = this._previewCloseSeq;
       if (!hasPv) {
         this.restoreLeftTabletPreviewRailMode(true);
+        // No URL change means no `showMobilePreview` flip either -- the feed
+        // was never re-laid-out, so an anchor still standing can be consumed
+        // right here instead of waiting for a watcher that will not fire.
+        if (this._feedAnchorForCurrentFeed()) {
+          this._restoreFeedAnchor(this.homeTab, { consume: true });
+        }
         return;
       }
       const q = { ...(this.$route?.query || {}) };
@@ -2899,10 +3284,11 @@ export default {
 /* Dual-screen header: the controls form one band across the hinge instead of
    crowding into the left panel and leaving the right one empty.
 
-   Six tracks -- two per panel plus the hinge -- so the four groups land in a
-   2 x 2 arrangement: the search field above two equal-width action buttons on
-   the left, the view toggle above the switch row on the right. The hinge track
-   is what keeps the two halves visually separate without any spacer element.
+   Five tracks -- two per panel plus the hinge between -- so the four groups
+   land in a 2 x 2 arrangement: the search field above two equal-width action
+   buttons on the left, the view toggle above the switch row on the right. The
+   hinge track is what keeps the two halves visually separate without any
+   spacer element.
 
    `.home-search-row` uses `display: contents`, which is the whole trick: sort
    and filter live inside that row for the single-panel layout, and dissolving
@@ -2985,9 +3371,35 @@ export default {
   --tablet-preview-pane-width: var(--duo-right-width, 50%);
 }
 
-/* With the detail open the feed narrows to the left panel and reads two across,
-   which is what the layout promises: galleries on one screen, the card on the
-   other. */
+/* Dual-screen feed grid: tracks, hinge slot and gaps come from
+   `duoFeedGridStyle()` as inline styles, which take the row over from
+   `.v-row` entirely -- no dependence on Vuetify 4's `--v-col-gap-x/y`, so a
+   density or gap change cannot break the four-across arithmetic again. These
+   class rules are the structural fallback (display/gap); they carry no
+   geometry of their own. Unlayered scoped CSS beats Vuetify's
+   `@layer vuetify-components` `.v-row { display: flex }`. */
+.duo-feed-grid {
+  display: grid;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: stretch;
+  justify-items: stretch;
+  column-gap: 12px;
+  row-gap: 12px;
+}
+
+/* Vuetify 4 keeps `max-width: 100%` and size-class flex remnants on `.v-col`;
+   under `display: grid` the flex parts are inert, but the inline per-cell
+   `min-width: 0` / `max-width: none` (and this rule as backup) keep a long
+   title or history subtitle from forcing a cell past its track. */
+.duo-feed-grid > :deep(.v-col) {
+  min-width: 0;
+  max-width: none;
+}
+
+/* With the detail open the feed narrows to the left panel and reads two
+   across -- two explicit columns from `duoFeedGridStyle({ preview: true })`,
+   not the old flex basis that overflowed by one gap and collapsed to one. */
 .duo-feed-left {
   max-width: calc(var(--duo-left-width, 100%) - 48px);
 }

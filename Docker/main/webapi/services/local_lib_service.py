@@ -1192,6 +1192,12 @@ def scan_local_lib(path_hint: str = "") -> dict[str, Any]:
     upserts = 0
     recovered = 0
     enriched = 0
+    # Galleries this scan actually ingested (new or recovered from "missing"),
+    # deduplicated and order-preserving. The scan route feeds these to the
+    # background cover warmer so a bulk import does not make the first grid
+    # scroll pay for every cold cover encode at once.
+    new_arcids: list[str] = []
+    seen_new_arcids: set[str] = set()
 
     for current, _dirs, files in os.walk(scan_root):
         cur = Path(current)
@@ -1249,6 +1255,9 @@ def scan_local_lib(path_hint: str = "") -> dict[str, Any]:
             if prev_source == "missing":
                 recovered += 1
             upserts += 1
+            if arcid not in seen_new_arcids:
+                seen_new_arcids.add(arcid)
+                new_arcids.append(arcid)
             try:
                 res = enrich_local_work_metadata(arcid, force=False)
                 if bool(res.get("ok")) and not bool(res.get("skipped")):
@@ -1282,6 +1291,9 @@ def scan_local_lib(path_hint: str = "") -> dict[str, Any]:
         if prev_source == "missing":
             recovered += 1
         upserts += 1
+        if arcid not in seen_new_arcids:
+            seen_new_arcids.add(arcid)
+            new_arcids.append(arcid)
         try:
             res = enrich_local_work_metadata(arcid, force=False)
             if bool(res.get("ok")) and not bool(res.get("skipped")):
@@ -1321,4 +1333,5 @@ def scan_local_lib(path_hint: str = "") -> dict[str, Any]:
         "recovered": int(recovered),
         "enriched": int(enriched),
         "seen_local_dirs": len(seen_local_dirs),
+        "new_arcids": list(new_arcids),
     }

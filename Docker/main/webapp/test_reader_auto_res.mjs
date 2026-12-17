@@ -42,9 +42,12 @@ test("the reader URL carries the res hint in auto mode and nothing otherwise", (
   assert.match(page, /const mode = encodeURIComponent\(String\(readerImageQualityMode\.value \|\| "auto"\)/);
   assert.match(page, /const res = readerResParam\(readerImageQualityMode\.value\);/);
   assert.match(page, /const resQuery = res \? `&res=\$\{encodeURIComponent\(res\)\}` : "";/);
-  // Both URL shapes (session and direct) append the hint after the mode.
-  assert.match(page, /page\/\$\{Number\(page \|\| 1\)\}\?mode=\$\{mode\}\$\{resQuery\}/);
-  assert.match(page, /page\/\$\{page\}\?mode=\$\{mode\}\$\{resQuery\}/);
+  // One stable gallery URL shape: mode, then the auto hint, then the manifest
+  // revision. The session id is gone from image URLs, so the same gallery and
+  // page produce a byte-identical URL across reader sessions (strong cache),
+  // and an invalidated gallery changes the revision -- and every URL with it.
+  assert.match(page, /page\/\$\{Number\(page \|\| 1\)\}\?mode=\$\{mode\}\$\{resQuery\}\$\{revQuery\}/);
+  assert.match(page, /const revQuery = manifestRevision\.value \? `&v=\$\{encodeURIComponent\(manifestRevision\.value\)\}` : "";/);
 });
 
 test("auto is the default tier and validates against the known set", () => {
@@ -82,14 +85,25 @@ test("the server-side contract: auto is a mode, downsampling only above the hint
   // Contain-fit: the smaller scale wins, so a portrait page fits by height.
   assert.match(router, /scale = min\(res\[0\] \/ img\.width, res\[1\] \/ img\.height\)/);
   assert.match(router, /resample=resampling\.LANCZOS/);
-  // Both page endpoints accept the hint.
-  assert.match(router, /async def reader_session_page\(session_id: str, index: int, mode: str = Query\(default=""\), res: str = Query\(default=""\)\)/);
-  assert.match(router, /async def reader_page\(arcid: str, index: int, mode: str = Query\(default=""\), res: str = Query\(default=""\)\)/);
+  // Both page endpoints accept the hint; the direct route additionally takes
+  // the manifest revision (`v`), which selects the strong-cache header, and
+  // both take the Request so conditional requests can answer 304.
+  assert.match(router, /async def reader_session_page\(\s*session_id: str,\s*index: int,\s*mode: str = Query\(default=""\),\s*res: str = Query\(default=""\),\s*request: Request = None,\s*\)/);
+  assert.match(router, /async def reader_page\(\s*arcid: str,\s*index: int,\s*mode: str = Query\(default=""\),\s*res: str = Query\(default=""\),\s*v: str = Query\(default=""\),\s*request: Request = None,\s*\)/);
   // The low tier is back to its 360px HEAD value.
   assert.match(router, /"low": \(360, 60\),/);
   // Producing parameters are part of the cache key: the dev container once
   // kept serving 480px `low` derivatives after the tier was reverted to 360,
-  // because the old files still matched the bare source hash.
+  // because the old files still matched the bare source hash. The legacy
+  // content-hash entry points keep that guarantee ...
   assert.match(router, /cache_path = cache_dir \/ f"\{cache_key\}_\{max_edge\}_\{quality\}\.webp"/);
   assert.match(router, /cache_path = cache_dir \/ f"\{cache_key\}_\{res\[0\]\}x\{res\[1\]\}_q\{_AUTO_RES_WEBP_QUALITY\}\.webp"/);
+  // ... and the route hot path keys derivatives on SOURCE METADATA instead of
+  // a whole-page SHA-256, so a cache hit never reads or decodes the source.
+  assert.match(router, /READER_CACHE_SCHEMA = "rdv2"/);
+  assert.match(router, /def _reader_derivative_cache_path\(source: ReaderPageSource, safe_mode: str, res_key: str, quality: int, max_edge: int\) -> Path \| None:/);
+  assert.match(router, /source\.arcid,\s*\n\s*source\.page_path,\s*\n\s*source\.mtime_ns,\s*\n\s*source\.size,/);
+  // The revision-gated URLs get the immutable header; unversioned ones
+  // revalidate. Both still answer conditional requests.
+  assert.match(router, /READER_VERSIONED_CACHE_CONTROL if str\(v or ""\)\.strip\(\) else READER_REVALIDATE_CACHE_CONTROL/);
 });

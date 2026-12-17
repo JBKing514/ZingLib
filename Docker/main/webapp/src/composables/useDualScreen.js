@@ -70,10 +70,44 @@ const state = reactive({
   gap: DEFAULT_HINGE_CSS,
   leftWidth: 0,
   rightWidth: 0,
+  /** Layout content viewport width (`documentElement.clientWidth`), the basis
+   *  of the split -- NOT `window.innerWidth`, which carries a classic desktop
+   *  scrollbar the content does not. */
   viewport: 0,
   /** False when the numbers came from the constant instead of an API. */
   measured: false,
 });
+
+/**
+ * The panel split as a pure function, so the contract tests can exercise the
+ * exact arithmetic the browser runs instead of asserting source strings.
+ *
+ * Measured segments (a future Chrome that restores `getWindowSegments`) win
+ * outright -- the hinge is then the real gap between them. Otherwise the
+ * viewport splits in half with the hinge taken out of the middle; the hinge
+ * width is the calibrated constant. `viewport` is the LAYOUT width
+ * (`documentElement.clientWidth`): with a classic scrollbar `innerWidth` is
+ * ~15px wider than the area the content actually lays out in, and splitting
+ * that instead puts the content midline -- and every card grid built on it --
+ * ~7.5px off the physical hinge.
+ */
+export function dualPanelWidths({ viewport, gap = DEFAULT_HINGE_CSS, segments = [] } = {}) {
+  let hinge = Math.max(0, Number(gap) || 0);
+  let leftWidth = 0;
+  let rightWidth = 0;
+  let measured = false;
+  if (Array.isArray(segments) && segments.length >= 2) {
+    hinge = Math.max(0, Math.round(segments[1].left - segments[0].right));
+    leftWidth = Math.round(segments[0].width);
+    rightWidth = Math.round(segments[1].width);
+    measured = true;
+  } else if (Number(viewport) > 0) {
+    const content = Math.max(0, Number(viewport) - hinge);
+    leftWidth = Math.floor(content / 2);
+    rightWidth = Number(viewport) - leftWidth - hinge;
+  }
+  return { gap: hinge, leftWidth, rightWidth, measured };
+}
 
 let started = false;
 let modelLookup = null;
@@ -190,7 +224,13 @@ function apply() {
   if (typeof window === "undefined") return;
 
   const segments = readSegments();
-  const viewport = window.innerWidth || 0;
+  const innerWidth = window.innerWidth || 0;
+  // Layout viewport, not window viewport: a classic desktop scrollbar sits
+  // inside `innerWidth` but outside the content area, so measuring the split
+  // against it drifts the panels (and the card grid built on them) off the
+  // physical hinge by half the scrollbar. Overlay scrollbars (Android /
+  // Surface Duo) make the two equal, so the Duo numbers do not move.
+  const viewport = document.documentElement?.clientWidth || innerWidth;
   const posture = navigator.devicePosture ? String(navigator.devicePosture.type || "") : "";
   const secure = window.isSecureContext !== false;
   const touch = Number(navigator.maxTouchPoints || 0) > 0;
@@ -239,17 +279,15 @@ function apply() {
   let rightWidth = 0;
   let measured = false;
 
-  if (segments.length >= 2) {
-    // If a future Chrome restores segment enumeration, that wins outright and
-    // the constant stops being used without touching the layout.
-    gap = Math.max(0, Math.round(segments[1].left - segments[0].right));
-    leftWidth = Math.round(segments[0].width);
-    rightWidth = Math.round(segments[1].width);
-    measured = true;
-  } else if (active) {
-    const content = Math.max(0, viewport - gap);
-    leftWidth = Math.floor(content / 2);
-    rightWidth = viewport - leftWidth - gap;
+  // Measured segments win even while the layout is off (the numbers are the
+  // device's own); otherwise only an active layout splits the viewport. The
+  // arithmetic itself lives in `dualPanelWidths` so the tests run it.
+  if (segments.length >= 2 || active) {
+    const widths = dualPanelWidths({ viewport, gap, segments });
+    gap = widths.gap;
+    leftWidth = widths.leftWidth;
+    rightWidth = widths.rightWidth;
+    measured = widths.measured;
   }
 
   Object.assign(state, {
@@ -300,6 +338,20 @@ export function useDualScreen() {
     window.addEventListener("orientationchange", apply);
     if (navigator.devicePosture && typeof navigator.devicePosture.addEventListener === "function") {
       navigator.devicePosture.addEventListener("change", apply);
+    }
+
+    // A classic scrollbar appearing or disappearing does NOT fire window
+    // resize: a page that grows a vertical scrollbar (history -> library, a
+    // filter applied, a slow first fetch) would otherwise leave the split on
+    // the old clientWidth and push the feed ~15px past the hinge. Observe the
+    // element the split is measured against, and only re-run when it moved.
+    // Guarded for Node/SSR: no window, no ResizeObserver, nothing observed.
+    if (typeof ResizeObserver === "function" && document.documentElement) {
+      const ro = new ResizeObserver(() => {
+        const next = document.documentElement?.clientWidth || window.innerWidth || 0;
+        if (next !== state.viewport) apply();
+      });
+      ro.observe(document.documentElement);
     }
 
     // The model arrives asynchronously; re-run once it does so a device that is

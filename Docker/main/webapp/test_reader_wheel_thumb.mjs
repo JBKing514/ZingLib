@@ -24,9 +24,11 @@ test("the wheel asks for its own cheap mode, not the reader's quality", () => {
   assert.doesNotMatch(page, /function pageThumbUrl\(page\) \{\s*return pageImageUrl\(page\);/);
   assert.match(page, /const WHEEL_THUMB_MODE = "thumb";/);
   assert.match(page, /function wheelThumbUrl\(page\) \{[\s\S]*?mode=\$\{WHEEL_THUMB_MODE\}/);
-  // Both the session route and the no-session fallback have to carry it, or the
-  // wheel silently goes back to full-size images on one of the two paths.
-  assert.equal((page.match(/\?mode=\$\{WHEEL_THUMB_MODE\}/g) || []).length, 2);
+  // There is exactly ONE wheel url shape now: the stable gallery route. The
+  // session-id branch is gone from image URLs, so wheel thumbs cache across
+  // reader sessions exactly like the page images do.
+  assert.equal((page.match(/\?mode=\$\{WHEEL_THUMB_MODE\}/g) || []).length, 1);
+  assert.match(page, /function wheelThumbUrl\(page\) \{[\s\S]*?\/api\/reader\/\$\{encodeURIComponent\(arcid\.value\)\}\/page\/\$\{Number\(page \|\| 1\)\}/);
   assert.match(page, /function pageThumbUrl\(page\) \{\s*return wheelThumbUrl\(page\);/);
   // `thumb` must not be one of the reading modes -- the reader's own ladder is
   // unchanged, so switching quality still affects the page and nothing else.
@@ -82,7 +84,9 @@ test("thumb preloading is bounded to the strip on screen", () => {
 test("a thumb request is read-only on the server", () => {
   const reader = read("../webapi/routers/reader.py");
   // Its own cache, so building thumbnails cannot evict the reader's pages.
-  assert.match(reader, /_reader_wheel_thumb_cache: dict\[tuple\[str, int, str\], tuple\[bytes, str\]\] = \{\}/);
+  // The value carries the source mtime alongside the bytes so the thumb
+  // routes can still emit Last-Modified / answer 304.
+  assert.match(reader, /_reader_wheel_thumb_cache: dict\[tuple\[str, int, str\], tuple\[bytes, str, int\]\] = \{\}/);
   assert.match(reader, /_reader_wheel_thumb_max = 256/);
   assert.match(reader, /async def _reader_wheel_thumb_bytes\(arcid: str, page_path: str, page_no: int\)/);
   // The mode itself has to exist, and stay out of the reading ladder. `auto`
@@ -93,7 +97,7 @@ test("a thumb request is read-only on the server", () => {
   // A thumb moves neither the cursor nor the session cache.
   assert.match(reader, /is_thumb = safe_mode == "thumb"/);
   assert.match(reader, /if not is_thumb:\s*session\["cursor"\] = _reader_page\(idx, total\)/);
-  assert.match(reader, /if is_thumb:\s*#[^\n]*\n\s*#[^\n]*\n\s*thumb, thumb_type = await _reader_wheel_thumb_bytes/);
+  assert.match(reader, /if is_thumb:\s*#[^\n]*\n\s*#[^\n]*\n\s*thumb, thumb_type, thumb_mtime = await _reader_wheel_thumb_bytes/);
   // A re-uploaded gallery reuses its path-derived arcid, so the wheel cache has
   // to be dropped with the session caches.
   assert.match(reader, /_reader_wheel_thumb_cache\.clear\(\)/);

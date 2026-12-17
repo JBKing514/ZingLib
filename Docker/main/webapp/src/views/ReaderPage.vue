@@ -285,6 +285,12 @@ const pageRetryNonce = ref({});
 const continuousImageState = ref({});
 const continuousRetryNonce = ref({});
 const manifestReady = ref(false);
+// The manifest's opaque revision token. Image URLs carry it as `v=<revision>`
+// so the SAME gallery -> page URL is byte-identical across reader sessions
+// (the browser's strong cache then survives a reader close/reopen), while a
+// gallery update or invalidation mints a new revision and every URL changes
+// with it -- no stale page can linger under a cached URL.
+const manifestRevision = ref("");
 const localSessionStatus = ref(null);
 // End-of-gallery screen. It is a *virtual* page one past the last one: the tap
 // or swipe that crosses the last page lands here, and only the next forward
@@ -634,32 +640,37 @@ const { setContinuousPageRef, resetContinuousPageRefs, scrollToContinuousPage, o
 
 useViewportFit(computed(() => settingsStore.config?.READER_VIEWPORT_FIT_COVER !== false));
 
+// One stable gallery URL per page, independent of the reader session: the
+// session id used to ride in the image URL, so every reader reopen minted new
+// URLs and the browser's strong cache missed every time. The manifest
+// revision (`v`) is the only version component -- it changes exactly when the
+// gallery's files or caches are invalidated -- so a repeat visit to the same
+// gallery and page is a cache hit, and an updated gallery is a cache miss by
+// URL, not by luck.
 function pageImageUrl(page) {
   if (!manifestReady.value) return '';
-  const sid = String(localReaderSessionId.value || "").trim();
   const mode = encodeURIComponent(String(readerImageQualityMode.value || "auto").trim().toLowerCase() || "auto");
   // feat-16 auto resolution: the auto tier pairs the mode with a `res=WxH`
   // screen hint so the server can Lanczos-downsample pages larger than the
   // screen; manual tiers keep byte-stable URLs and never send it.
   const res = readerResParam(readerImageQualityMode.value);
   const resQuery = res ? `&res=${encodeURIComponent(res)}` : "";
-  if (sid) return `/api/reader/session/${encodeURIComponent(sid)}/page/${Number(page || 1)}?mode=${mode}${resQuery}`;
-  return `/api/reader/${encodeURIComponent(arcid.value)}/page/${page}?mode=${mode}${resQuery}`;
+  const revQuery = manifestRevision.value ? `&v=${encodeURIComponent(manifestRevision.value)}` : "";
+  return `/api/reader/${encodeURIComponent(arcid.value)}/page/${Number(page || 1)}?mode=${mode}${resQuery}${revQuery}`;
 }
 
 // The nav wheel used to reuse `pageImageUrl`, i.e. a full-size read-quality
 // transform per thumbnail. A drag crosses dozens of pages, so those requests
 // queued ahead of the page the reader was waiting for on the browser's 6-per-
 // origin connection limit -- the正文 arrived last, behind images nobody stopped
-// to look at. `thumb` is the wheel's own cheap mode (200px/q55), and a browser
-// cache hit is guaranteed because the URL no longer changes with the reader's
-// quality setting.
+// to look at. `thumb` is the wheel's own cheap mode (200px/q55), and the URL
+// is the same stable gallery shape as the page images (own mode, same
+// revision), so wheel thumbs cache across reader sessions too.
 const WHEEL_THUMB_MODE = "thumb";
 function wheelThumbUrl(page) {
   if (!manifestReady.value) return '';
-  const sid = String(localReaderSessionId.value || "").trim();
-  if (sid) return `/api/reader/session/${encodeURIComponent(sid)}/page/${Number(page || 1)}?mode=${WHEEL_THUMB_MODE}`;
-  return `/api/reader/${encodeURIComponent(arcid.value)}/page/${page}?mode=${WHEEL_THUMB_MODE}`;
+  const revQuery = manifestRevision.value ? `&v=${encodeURIComponent(manifestRevision.value)}` : "";
+  return `/api/reader/${encodeURIComponent(arcid.value)}/page/${Number(page || 1)}?mode=${WHEEL_THUMB_MODE}${revQuery}`;
 }
 
 function withNonce(url, nonce) {
@@ -1239,7 +1250,15 @@ function syncLocalReaderCursor(page = currentPage.value) {
   const sid = String(localReaderSessionId.value || "").trim();
   if (!sid) return;
   const p = Math.max(1, Math.min(totalPages.value, Number(page || 1)));
-  updateReaderSessionCursor(sid, { page: p, ahead: localPreloadCount.value }).catch(() => null);
+  // mode/res ride along so the session worker rebuilds its prefetch window in
+  // the quality context the page URLs actually request -- a quality switch is
+  // otherwise invisible to the session and its cache rows go stale.
+  updateReaderSessionCursor(sid, {
+    page: p,
+    ahead: localPreloadCount.value,
+    mode: readerImageQualityMode.value,
+    res: readerResParam(readerImageQualityMode.value),
+  }).catch(() => null);
   pollLocalReaderStatusOnce().catch(() => null);
 }
 
@@ -1379,6 +1398,10 @@ function resetImageStates() {
 async function loadManifest() {
   manifestReady.value = false;
   manifestError.value = '';
+  // The revision belongs to the manifest being (re)loaded: clear it first so
+  // no URL built mid-load can carry the previous gallery's version, and so a
+  // failed load falls back to the revalidating (no `v`) URL shape.
+  manifestRevision.value = "";
   localPrefetchSeen.clear();
   resetEndRecs();
   let res = null;
@@ -1394,11 +1417,21 @@ async function loadManifest() {
     manifestError.value = settingsStore.t('reader.gallery_unavailable');
     return;
   }
+  manifestRevision.value = String(res?.revision || "");
   resetWheelThumbPreload();
   resetWheelLookAhead();
   const startPage = Math.max(1, Number(pageFromRoute() || 1));
   try {
-    const sess = await openReaderSession(arcid.value, { page: startPage, ahead: localPreloadCount.value });
+    // The session carries the CURRENT quality context so its prefetch worker
+    // pre-encodes neighbours in exactly the form the page URLs request; the
+    // session only drives prefetch/progress, the images themselves ride the
+    // stable gallery URLs above.
+    const sess = await openReaderSession(arcid.value, {
+      page: startPage,
+      ahead: localPreloadCount.value,
+      mode: readerImageQualityMode.value,
+      res: readerResParam(readerImageQualityMode.value),
+    });
     localReaderSessionId.value = String(sess?.session_id || "").trim();
     localSessionStatus.value = sess || null;
     startLocalReaderStatusPolling();
@@ -1489,6 +1522,9 @@ watch(() => localPreloadCount.value, () => {
 watch(() => readerImageQualityMode.value, () => {
   if (!manifestReady.value) return;
   resetImageStates();
+  // Tell the session worker about the new quality context so it drops the
+  // old-context cache rows and pre-encodes the window in the new one.
+  syncLocalReaderCursor(currentPage.value);
 });
 
 watch(() => readerMode.value, async (next) => {

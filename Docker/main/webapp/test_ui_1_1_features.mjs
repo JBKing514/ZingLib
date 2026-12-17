@@ -8,7 +8,10 @@ test("dashboard keeps automatic refresh but removes the manual refresh control",
   const page = read("./src/views/DashboardScopePage.vue");
   assert.doesNotMatch(page, /@click="onRefreshClick"/);
   assert.doesNotMatch(page, /function onRefreshClick|onRefreshClick\(\)/);
-  assert.match(page, /isFeedStale\(this\.homeTab, 5 \* 60 \* 1000\)/);
+  // The 5-minute staleness check still drives the refresh -- the TTL just moved
+  // into the named constant the gating helpers share.
+  assert.match(page, /const AUTO_REFRESH_TTL_MS = 5 \* 60 \* 1000;/);
+  assert.match(page, /isFeedStale\(this\.homeTab, AUTO_REFRESH_TTL_MS\)/);
 });
 
 test("mobile shares the compact icon-only sort and filter controls", () => {

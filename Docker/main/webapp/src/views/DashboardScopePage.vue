@@ -164,10 +164,14 @@
                 <span v-else class="cover-link-title">{{ getGalleryTitle(item) }}</span>
               </template>
               <template #subtitle>
-                <div v-if="itemRatingValue(item) !== null" class="d-flex align-center ga-1 list-rating-row">
-                  <v-rating :model-value="itemRatingValue(item)" readonly half-increments density="compact" size="x-small" color="amber" empty-icon="mdi-star-outline" full-icon="mdi-star" half-icon="mdi-star-half-full" />
-                  <span class="text-caption text-medium-emphasis">{{ Number(itemRatingValue(item)).toFixed(1) }}</span>
-                </div>
+                <!-- ZING-15: the read-only rating is a pure display badge now;
+                     the row keeps its historic layout classes so the scoped
+                     `.list-rating-row` rules keep applying to the badge root. -->
+                <CardRatingBadge
+                  v-if="itemRatingValue(item) !== null"
+                  class="d-flex align-center ga-1 list-rating-row"
+                  :value="itemRatingValue(item)"
+                />
                 <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2">
                   <!-- List rows have no cover to overlay, so the capsule joins
                        the metadata line -- at its leftmost, before "Local". -->
@@ -205,83 +209,62 @@
 
           <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
               <!-- ZING-14 constrained render isolation: appending a feed page
-                   re-runs this render function for the whole list, and without
-                   a memo every existing card's subtree is patched again -- the
-                   O(N^2) tail of the ZING-12 scroll storm that ZING-15's
-                   FeedCard extraction finishes. The memo carries exactly the
-                   `<v-col>`'s own props and loop locals: the row itself (a
-                   favourited / rated / hydrated patch replaces it), its index
-                   and the view/duo/preview layout state feeding
-                   `feedCellStyle`. Everything a card DISPLAYS beyond that --
-                   `lang`, `config.*` (timezone, JPN titles, page-count
-                   toggle), `categoryMap`, the per-key `pageCountCache` entry
-                   and the preview store's `pages`/`totals` keys -- lives in
-                   the VCol/VCard default slot, which runs inside the child
-                   components' OWN render effects and tracks those reads per
-                   key/field; a stable `config` proxy container or a global
-                   progress counter as deps would freeze or over-invalidate it
-                   (the ZING-14 review regressions). ZING-15: if the memo ever
-                   moves onto plain DOM nodes, pass the actually-changing
-                   scalars and the per-card values explicitly. -->
+                    re-runs this render function for the whole list, and without
+                    a memo every existing card's subtree is patched again -- the
+                    O(N^2) tail of the ZING-12 scroll storm. The memo carries
+                    exactly the `<v-col>`'s own props and loop locals: the row
+                    itself (a favourited / rated / hydrated patch replaces it),
+                    its index and the view/duo/preview layout state feeding
+                    `feedCellStyle`. ZING-15 narrowed the preview dependency:
+                    `showMobilePreview` only feeds the cell style under duo
+                    (`dualScreenActive && showMobilePreview`), so toggling the
+                    preview pane on a plain phone/desktop no longer invalidates
+                    every column. Everything a card DISPLAYS beyond that --
+                    `lang`, `config.*` (timezone, JPN titles, page-count
+                    toggle), `categoryMap`, the per-key `pageCountCache` entry
+                    and the preview store's `pages`/`totals` keys -- lives in
+                    the FeedCard's OWN template, which runs inside its own
+                    render effect and tracks those reads per key/field; a
+                    stable `config` proxy container or a global progress
+                    counter as deps would freeze or over-invalidate it (the
+                    ZING-14 review regressions). -->
               <v-col
-               v-for="(item, itemIndex) in filteredHomeItems"
+                v-for="(item, itemIndex) in filteredHomeItems"
                 :key="item.id"
                 cols="12"
                 :sm="homeViewMode === 'wide' ? 6 : 4"
                 :md="homeViewMode === 'wide' ? 4 : 3"
                 :lg="homeViewMode === 'wide' ? 3 : 2"
                 :style="feedCellStyle(itemIndex)"
-                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, showMobilePreview]"
+                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview]"
               >
-              <v-card
-                :ref="(el) => registerFeedCard(el, item)"
-                class="home-card"
-                :class="{ compact: homeViewMode === 'compact' }"
-                variant="flat"
-                @touchstart.passive="onCardTouchStart(item, itemIndex, $event)"
-                @touchmove.passive="onCardTouchMove($event)"
-                @touchend.passive="onCardTouchEnd($event)"
-                @touchcancel.passive="onCardTouchCancel"
-                @contextmenu.prevent
-                @mouseenter="onCardMouseEnter(item, $event)"
-                @mousemove="onCardMouseMove(item, $event)"
-                @mouseleave="onCardMouseLeave"
-                @click="onCardClick(item)"
-              >
-                <div class="cover-anchor">
-                  <div class="cover-ph">
-                    <template v-if="item.source === 'folder'">
-                      <v-icon size="40" color="amber">mdi-folder-multiple-image</v-icon>
-                    </template>
-                    <template v-else>
-                      <FeedCoverImage v-if="item.thumb_url" :item="item" :cover-key="previewItemKey(item)" :deferred-keys="feedDeferredKeys" alt="cover" class="cover-img" loading="lazy" draggable="false" @dragstart.prevent @load="onFeedImageLoaded(item, $event)" @error="onFeedImageError(item, $event)" />
-                      <v-icon v-else size="30">mdi-image-outline</v-icon>
-                    </template>
-                    <div class="cover-guard" @contextmenu.prevent />
-                      <!-- The progress capsule mirrors the category capsule
-                           across the cover: category is bottom-right, so
-                           progress takes bottom-left. -->
-                      <CardProgressBadge
-                        v-if="itemProgressPercent(item) !== null"
-                        class="progress-badge-anchor"
-                        :percent="itemProgressPercent(item)"
-                        :title="t('home.progress.title', { percent: itemProgressPercent(item) })"
-                      />
-                      <div v-if="categoryLabel(item)" class="cat-badge" :style="categoryBadgeStyle(item)">{{ categoryLabel(item) }}</div>
-                    </div>
-                  <div v-if="homeViewMode === 'compact'" class="cover-title-overlay">{{ getGalleryTitle(item) }}</div>
-                </div>
-                <div v-if="homeViewMode !== 'compact'" class="pa-2">
-                  <div v-if="item.source !== 'folder'" class="text-body-2 font-weight-medium text-truncate cover-link-title d-block">{{ getGalleryTitle(item) }}</div>
-                  <div v-else class="text-body-2 font-weight-medium text-truncate cover-link-title d-block">{{ getGalleryTitle(item) }}</div>
-                  <div class="text-caption text-medium-emphasis text-truncate">{{ itemSubtitle(item) }}</div>
-                  <div v-if="itemRatingValue(item) !== null" class="d-flex align-center ga-1 mt-1">
-                    <v-rating :model-value="itemRatingValue(item)" readonly half-increments density="compact" size="x-small" color="amber" empty-icon="mdi-star-outline" full-icon="mdi-star" half-icon="mdi-star-half-full" />
-                    <span class="text-caption text-medium-emphasis">{{ Number(itemRatingValue(item)).toFixed(1) }}</span>
-                  </div>
-                </div>
-              </v-card>
-            </v-col>
+                <!-- ZING-15: the card itself is a child component with its own
+                    minimal memo -- only its own props and loop locals. When a
+                    column re-renders for geometry (duo preview toggle), an
+                    unchanged FeedCard is not patched; when its row is patched,
+                    it re-renders. Its display reads stay in the card's own
+                    render effect, so per-key progress / lang / config updates
+                    still reach exactly the cards that read them. -->
+                <FeedCard
+                  v-memo="[item, itemIndex, homeViewMode, previewItemKey(item)]"
+                  :item="item"
+                  :item-index="itemIndex"
+                  :view-mode="homeViewMode"
+                  :preview-key="previewItemKey(item)"
+                  :deferred-keys="feedDeferredKeys"
+                  @register-card="registerFeedCard"
+                  @card-click="onCardClick"
+                  @card-touch-start="onCardTouchStart"
+                  @card-touch-move="onCardTouchMove"
+                  @card-touch-end="onCardTouchEnd"
+                  @card-touch-cancel="onCardTouchCancel"
+                  @card-mouse-enter="onCardMouseEnter"
+                  @card-mouse-move="onCardMouseMove"
+                  @card-mouse-leave="onCardMouseLeave"
+                  @cover-loaded="onFeedImageLoaded"
+                  @cover-error="onFeedImageError"
+                />
+              </v-col>
           </v-row>
 
           <div ref="homeSentinel" class="home-sentinel" />
@@ -739,6 +722,8 @@ import TagExploreOverlay from "../components/dashboard/TagExploreOverlay.vue";
 import FeedPager from "../components/dashboard/FeedPager.vue";
 import FeedPullToPage from "../components/dashboard/FeedPullToPage.vue";
 import CardProgressBadge from "../components/dashboard/CardProgressBadge.vue";
+import CardRatingBadge from "../components/dashboard/CardRatingBadge.vue";
+import FeedCard from "../components/dashboard/FeedCard.vue";
 import {
   FEED_SCROLL_SAME,
   FEED_SCROLL_STALE,
@@ -831,7 +816,7 @@ export default {
   props: {
     scope: { type: String, default: "local" },
   },
-  components: { PreviewCard, TagExploreOverlay, FeedPager, FeedPullToPage, CardProgressBadge, FeedCoverImage },
+  components: { PreviewCard, TagExploreOverlay, FeedPager, FeedPullToPage, CardProgressBadge, CardRatingBadge, FeedCard, FeedCoverImage },
   data() {
     return {
       feedDeferredKeys: new Set(),
@@ -2975,49 +2960,10 @@ export default {
   touch-action: pan-y pinch-zoom;
 }
 
-.home-card,
-.home-card * {
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-
-/* The long-press picker competes with the browser's own long-press gesture.
-   `user-select: none` stops the *selection* highlight, but on Android/iOS a
-   sustained press over text or an image still raises the callout / drag-to-
-   select machinery, and the browser answers it with `touchcancel` -- which the
-   card read as "the user let go", so the picker closed the instant the timer
-   fired. `touch-action: pan-y` (inherited from .v-main) additionally reserves
-   the horizontal axis for the browser, which is exactly the axis the picker
-   scrubs on. Declaring the card as a self-managed surface removes both: the
-   browser keeps vertical scrolling, gives up everything else. */
-.home-card {
-  touch-action: pan-y pinch-zoom;
-  -webkit-touch-callout: none;
-  -webkit-user-drag: none;
-  user-select: none;
-  /* feat-5: a 1000-item feed put ~115k nodes in the DOM and every one of them in
-     the layout/paint path, which is where the scroll stutter came from. Skipping
-     layout and paint for cards outside the viewport is the cheapest way to take
-     that back. `auto` in `contain-intrinsic-size` makes the browser remember a
-     card's real height after it has been rendered once, so the scrollbar and the
-     saved scroll position do not drift as cards re-enter. 301px is the measured
-     four-up card pitch, used only for cards that have never been painted. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 301px;
-}
-
-/* While the finger is down waiting for the 430ms timer, nothing in the card may
-   be selected or dragged. Do not change touch-action here: browsers decide who
-   owns a gesture at touchstart, so switching pan-y to none creates a dead zone
-   before a normal vertical scroll can begin. The open picker has its own host
-   below and takes full control only after the long press is confirmed. */
-.home-card.card-pressing,
-.home-card.card-pressing * {
-  user-select: none !important;
-  -webkit-user-select: none !important;
-  -webkit-touch-callout: none !important;
-}
+/* ZING-15: the `.home-card` selection/callout/press guards and the
+   content-visibility rule moved to FeedCard.vue together with the card
+   markup -- a scoped rule only reaches elements carrying the component's own
+   scope id, so they must live in the component that owns the card subtree. */
 
 .longpress-picker-backdrop {
   position: fixed;

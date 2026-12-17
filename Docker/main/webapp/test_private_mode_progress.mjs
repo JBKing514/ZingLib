@@ -10,6 +10,7 @@ import { usePreviewProgressStore } from "./src/stores/previewProgressStore.js";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const dash = read("./src/views/DashboardScopePage.vue");
+const feedCard = read("./src/components/dashboard/FeedCard.vue");
 const reader = read("./src/views/ReaderPage.vue");
 const store = read("./src/stores/dashboardStore.js");
 const app = read("./src/App.vue");
@@ -177,9 +178,12 @@ test("folders never get a progress capsule", () => {
 });
 
 test("the capsule is rendered in all three card shapes", () => {
-  const badges = dash.match(/<CardProgressBadge/g) || [];
-  assert.ok(badges.length >= 2, `expected the grid card and the list row to carry it, saw ${badges.length}`);
-  assert.match(dash, /class="progress-badge-anchor"/, "the cover overlay placement");
+  // ZING-15: the grid card's capsule moved into FeedCard.vue; the list row's
+  // stays on the dashboard page. Both shapes must still carry it.
+  const badges = (dash.match(/<CardProgressBadge/g) || []).length
+    + (feedCard.match(/<CardProgressBadge/g) || []).length;
+  assert.ok(badges >= 2, `expected the grid card and the list row to carry it, saw ${badges}`);
+  assert.match(feedCard, /class="progress-badge-anchor"/, "the cover overlay placement");
   assert.match(dash, /class="progress-badge-inline"/, "the list metadata placement");
 });
 

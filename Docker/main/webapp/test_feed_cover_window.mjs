@@ -7,9 +7,14 @@ import { markRaw, reactive, effect } from "vue";
 
 test("cover visibility belongs to image children, not the full dashboard render", () => {
   const page = readFileSync(new URL("./src/views/DashboardScopePage.vue", import.meta.url), "utf8");
+  const card = readFileSync(new URL("./src/components/dashboard/FeedCard.vue", import.meta.url), "utf8");
   const image = readFileSync(new URL("./src/components/FeedCoverImage.vue", import.meta.url), "utf8");
-  assert.equal((page.match(/<FeedCoverImage\b/g) || []).length, 2);
+  // ZING-15: the grid card moved into FeedCard.vue -- the list cover stays on
+  // the dashboard page, the grid cover moves with the card. Two usage sites.
+  assert.equal((page.match(/<FeedCoverImage\b/g) || []).length, 1);
+  assert.equal((card.match(/<FeedCoverImage\b/g) || []).length, 1);
   assert.doesNotMatch(page, /feedDeferredKeys\.has\(/);
+  assert.doesNotMatch(card, /deferredKeys\.has\(/);
   assert.match(image, /deferredKeys\.has\(coverKey\)/);
   const keys = reactive(new Set());
   let first = 0;

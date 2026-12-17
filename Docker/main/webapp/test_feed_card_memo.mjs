@@ -33,9 +33,22 @@ test("the grid cards carry a strictly constrained v-memo", () => {
   const deps = m[1].split(",").map((x) => x.trim());
   assert.deepEqual(
     deps,
-    ["item", "itemIndex", "homeViewMode", "dualScreenActive", "showMobilePreview"],
-    "exactly the v-col's own props and loop locals -- the slot content tracks lang/config.*/categoryMap/progress keys inside the child components' own render effects",
+    ["item", "itemIndex", "homeViewMode", "dualScreenActive", "dualScreenActive && showMobilePreview"],
+    "exactly the v-col's own props and loop locals -- ZING-15 narrowed the preview dep to the duo-only path that feeds `feedCellStyle`, so toggling the pane off-duo no longer invalidates every column; the card's own display reads track lang/config.*/categoryMap/progress keys inside FeedCard's render effect",
   );
+});
+
+test("the extracted FeedCard carries its own minimal memo", () => {
+  const m = /<FeedCard\s+v-memo="\[([^\]]+)\]"/.exec(dash);
+  assert.ok(m, "the FeedCard vnode declares a v-memo");
+  const deps = m[1].split(",").map((x) => x.trim());
+  assert.deepEqual(
+    deps,
+    ["item", "itemIndex", "homeViewMode", "previewItemKey(item)"],
+    "only the card's own props and loop locals -- geometry toggles that re-render a column must not patch an unchanged card",
+  );
+  assert.ok(!/\bconfig\b|\bcategoryMap\b|ProgressVersion/.test(m[1]),
+    "no stable container or global counter in the card memo either");
 });
 
 test("no global counter and no stable container dep survives", () => {

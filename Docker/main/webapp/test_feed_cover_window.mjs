@@ -251,3 +251,29 @@ test("ordinary cover loads do not write reactive retry state, while retry succes
   load.call(receiver, retrying, { target: { getAttribute: () => "/thumb/a" } });
   assert.deepEqual(reset, [retrying]);
 });
+
+test("markNear releases only the target keys, cancels queued releases, no layout reads", () => {
+  const h = harness();
+  const a = h.add("a");
+  const b = h.add("b");
+  // Fresh records are deferred; markNear releases the target key only.
+  h.window.markNear("a");
+  assert.equal(Boolean(a.item._thumbDeferred), false);
+  assert.equal(Boolean(b.item._thumbDeferred), true, "untouched keys stay deferred");
+  // A queued release of the same record is cancelled: the cover cannot bounce
+  // back to the placeholder behind a landing.
+  h.emit(a.node, true);
+  h.emit(a.node, false);
+  h.window.markNear("a");
+  h.advance(1000);
+  assert.equal(Boolean(a.item._thumbDeferred), false);
+  assert.equal(h.timers.size, 0, "no timer survives the cancellation");
+  // Idempotent and safe for unknown keys; the batch form skips them too.
+  h.window.markNear("a");
+  h.window.markNearKeys(["a", "nope"]);
+  h.window.markNearKeys(null);
+  // Disposal retires it.
+  h.window.dispose();
+  h.window.markNear("b");
+  h.window.markNearKeys(["b"]);
+});

@@ -11,11 +11,16 @@
     @pointerdown.stop
   >
     <div class="preview-cover-wrap mb-2" @contextmenu.prevent>
+      <!-- ZING-17: the cover is the first-frame priority -- eager (no lazy),
+           high fetch priority, async decode so the re-decode stays off the
+           main thread. The wrap's own background paints while it decodes. -->
       <img
         v-if="item?.thumb_url"
         :src="item.thumb_url"
         alt="cover"
         class="preview-cover"
+        decoding="async"
+        fetchpriority="high"
         draggable="false"
         @dragstart.prevent
         @error="emit('image-error', item)"
@@ -462,16 +467,23 @@ async function loadThumbs(generation) {
       if (generation !== loadGeneration) return;
       n = Math.max(0, Number(m?.page_count || 0));
     }
-    thumbItems.value = Array.from({ length: n }).map((_, i) => ({
-      page: i + 1,
-      mode: "image",
-      src: `/api/reader/${encodeURIComponent(arcid)}/page/${i + 1}?mode=${THUMB_PAGE_QUALITY}`,
-    }));
+    buildThumbItems(n);
   } catch {
     if (generation === loadGeneration) thumbItems.value = [];
   } finally {
     if (generation === loadGeneration) initialThumbLoading.value = false;
   }
+}
+
+// The strip's rows, built from a page count: lazy, low-priority <img> targets
+// (the grid mounts them behind `renderedCount`, a bounded first batch).
+function buildThumbItems(n) {
+  const arcid = String(props.item?.arcid || "").trim();
+  thumbItems.value = Array.from({ length: n }).map((_, i) => ({
+    page: i + 1,
+    mode: "image",
+    src: `/api/reader/${encodeURIComponent(arcid)}/page/${i + 1}?mode=${THUMB_PAGE_QUALITY}`,
+  }));
 }
 
 /**
@@ -495,9 +507,22 @@ function cancelThumbLoad() {
 
 function armThumbLoad() {
   thumbCancelled = false;
-  renderedCount.value = placeholderCount;
+  const delay = Math.max(0, Number(props.deferThumbLoadMs || 0));
+  if (delay > 0) {
+    // ZING-17: the transition's first frame keeps ONLY the cover, the title,
+    // the action buttons and the tags -- the thumbnail strip (skeletons
+    // included) waits for the timer. The old path armed 20 placeholder nodes
+    // and a loading flag on the very first frame; that burst is exactly what
+    // the zero-black-screen open must not pay for.
+    deferLoadingActive.value = true;
+    scheduleWarmLoadTimer(delay);
+    return;
+  }
+  // Immediate path (no delay passed -- the desktop hover ghost keeps it):
+  // the historic behaviour, skeletons first.
   initialThumbLoading.value = true;
-  scheduleWarmLoadInBackground();
+  renderedCount.value = placeholderCount;
+  scheduleWarmLoadTimer(0);
 }
 
 function onStartReaderClick() {
@@ -533,6 +558,19 @@ function onCardScroll(event) {
 
 async function warmLoadInBackground() {
   const generation = loadGeneration;
+  const inlineCount = Math.max(0, Number(props.item?.page_count || 0));
+  if (inlineCount > 0) {
+    // ZING-17: the feed row already carries `page_count` -- no manifest round
+    // trip and no skeleton frame: build the strip and mount a bounded first
+    // batch directly (the rest follows on the card's own scroll).
+    buildThumbItems(inlineCount);
+    await Promise.resolve();
+    if (generation !== loadGeneration) return;
+    renderedCount.value = Math.min(18, thumbItems.value.length);
+    return;
+  }
+  // Manifest fallback (rows without a count): the minimal loading state is
+  // the only honest first frame there is.
   initialThumbLoading.value = true;
   renderedCount.value = Math.max(Number(renderedCount.value || 0), placeholderCount);
   await loadThumbs(generation);
@@ -546,10 +584,8 @@ function clearWarmLoadTimer() {
   warmLoadTimer = null;
 }
 
-function scheduleWarmLoadInBackground() {
+function scheduleWarmLoadTimer(delay) {
   clearWarmLoadTimer();
-  const delay = Math.max(0, Number(props.deferThumbLoadMs || 0));
-  deferLoadingActive.value = delay > 0;
   if (delay <= 0) {
     warmLoadInBackground().catch(() => null);
     return;

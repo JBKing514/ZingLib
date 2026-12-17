@@ -521,7 +521,7 @@
                 <PreviewCard
                   :item="resolvedMobilePreviewItem"
                   :is-mobile="true"
-                  :defer-thumb-load-ms="isTabletDrawerPreview ? 240 : 0"
+                  :defer-thumb-load-ms="previewThumbDeferMs"
                   :hide-start-button="false"
                   :t="t"
                   :get-gallery-title="getGalleryTitle"
@@ -865,7 +865,10 @@ import { duoFeedCellStyle, duoFeedGridStyle as buildDuoFeedGridStyle } from "../
 import {
   FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
   FEED_VIRTUAL_MAX_RENDERED_ITEMS,
+  feedVirtualAnchorTarget,
+  feedVirtualBrowseAnchor,
   feedVirtualGrid,
+  feedVirtualViewportRowRange,
   sliceFeedVirtualItems,
 } from "../utils/feedVirtualGrid";
 
@@ -931,6 +934,12 @@ const LONG_PRESS_OPEN_GRACE_MS = 260;
 // position back. They register with `capture: true` and MUST be removed with
 // the matching flag -- a bare removeEventListener would not match them.
 const FEED_ANCHOR_USER_INPUT_EVENTS = ["touchstart", "wheel", "pointerdown", "keydown"];
+
+// ZING-17: how far the live scroll may sit from a preview anchor's landing
+// offset and still count as "opened and closed right away". Beyond it the
+// user browsed with the pane open, and the close must return to the CURRENT
+// card -- browser scroll rounding must not misread that as a browse.
+const FEED_PREVIEW_BROWSE_TOLERANCE_PX = 8;
 
 // A long press is meant to stay put. The browser owns vertical panning from the
 // first movement, so any real vertical travel before the 430ms timer fires means
@@ -1078,6 +1087,13 @@ export default {
       // Guards a close against a slower earlier close's `.finally()` re-arming the
       // rail or resurrecting the pane.
       _previewCloseSeq: 0,
+      // ZING-17: preview landing bookkeeping. Every open/close landing takes a
+      // token; a stale rAF/nextTick checks it before writing, so a close, a
+      // card switch or a deactivated page retires the previous landing. While
+      // a landing owns the window, the scroll-sync rAF must not re-point the
+      // virtual window at the relayout's rows. Bookkeeping only.
+      _feedPreviewLandToken: 0,
+      _feedPreviewLandingActive: false,
       _longPressBodyPrevOverflow: "",
       _longPressBodyLocked: false,
     };
@@ -1135,6 +1151,14 @@ export default {
     mobilePreviewTransitionName() {
       return this.isTabletDrawerPreview ? "preview-slide-side" : "preview-slide-up";
     },
+    // ZING-17: every real preview pane (phone sheet, tablet drawer, duo right
+    // panel) defers the thumbnail strip past the transition's first frame --
+    // cover, title, action buttons and tags paint first, the strip follows a
+    // frame later. The desktop hover ghost keeps the immediate path (it never
+    // passes the prop, so the component default of 0 stands).
+    previewThumbDeferMs() {
+      return this.isTabletDrawerPreview || this.dualScreenActive ? 240 : 200;
+    },
     dashboardPageShellClass() {
       return {
         "tablet-preview-open-right": this.isTabletDrawerPreview && this.showMobilePreview && this.previewDrawerSide !== "left",
@@ -1189,15 +1213,23 @@ export default {
       return this.homeViewMode === "list" ? 1 : this.homeGridColumns();
     },
     // The row-height cache key: anything that changes the row geometry must
-    // produce a new key -- view mode, column count, duo/preview state and a
-    // coarse width bucket (card heights follow the container width).
+    // produce a new key -- view mode, column count, duo/preview state, the
+    // tablet drawer's side and a coarse CONTENT-width bucket (card heights
+    // follow the container width, and the drawer / duo preview squeeze that
+    // width -- ZING-17).
     feedVirtualLayoutKey() {
       const mode = String(this.homeViewMode || "wide");
       const cols = Number(this.feedVirtualColumns || 1);
       const duo = this.dualScreenActive ? "duo" : "single";
-      const preview = this.dualScreenActive && this.showMobilePreview ? "-pv" : "";
-      const widthBucket = Math.round(Number(this.viewportWidth || 0) / 64);
-      return `${mode}|${cols}|${duo}${preview}|w${widthBucket}`;
+      // ZING-17: the tablet drawer re-lays the feed out too (the shell gives
+      // up the pane width, cards narrow), so its rows must not share the base
+      // key's height cache. The phone's fixed overlay does NOT reflow: it
+      // keeps the base key and the open/close landings nothing.
+      const drawerPreview = this.isTabletDrawerPreview && this.showMobilePreview;
+      const preview = (this.dualScreenActive || drawerPreview) && this.showMobilePreview ? "-pv" : "";
+      const side = drawerPreview ? (this.previewDrawerSide === "left" ? "L" : "R") : "";
+      const widthBucket = Math.round(Math.max(0, this._feedVirtualContentWidth()) / 64);
+      return `${mode}|${cols}|${duo}${preview}${side}|w${widthBucket}`;
     },
     // One engine call per dependency change. The scalar accessors below are
     // what the template binds: when a scroll lands inside the same row
@@ -1343,6 +1375,10 @@ export default {
     // ZING-16: a pending anchor retry window belongs to the feed's place --
     // clear it so the off-screen page keeps no timers or capture listeners.
     this._clearFeedAnchorRetry();
+    // ZING-17: retire any in-flight preview landing too -- its rAF/nextTick
+    // callbacks check the token and stand down on the way back in.
+    this._feedPreviewLandToken += 1;
+    this._feedPreviewLandingActive = false;
     // <KeepAlive> keeps this view mounted, so a route change would leave the
     // picker's flag raised in the store -- and the shell's sidebar gesture
     // suppressed on the page we moved to. The picker cannot survive the trip
@@ -1355,6 +1391,9 @@ export default {
     this._feedCoverWindow = null;
     // ZING-16: zero-leak teardown of any pending anchor retry window.
     this._clearFeedAnchorRetry();
+    // ZING-17: same for an in-flight preview landing.
+    this._feedPreviewLandToken += 1;
+    this._feedPreviewLandingActive = false;
     if (typeof window !== "undefined" && window.__zingDashboardPage === this) {
       delete window.__zingDashboardPage;
     }
@@ -1486,6 +1525,12 @@ export default {
     showMobilePreview(next) {
       if (next) {
         this.ensureLeftTabletPreviewRailMode();
+        // ZING-17: land the clicked card at its viewport place inside the NEW
+        // preview layout -- synchronous row math before the DOM patch, one
+        // post-paint rAF correction, bounded cover release. No retry window,
+        // no capture listeners. The phone overlay's no-reflow path lands
+        // nothing (the helper marks the capture and returns).
+        this._landPreviewOpenAnchor();
       } else {
         this.restoreLeftTabletPreviewRailMode(true);
         // The pane is gone and the feed re-lays-out (drawer padding and the
@@ -1597,21 +1642,46 @@ export default {
         : (this.dualScreenActive ? FEED_VIRTUAL_DUO_ROW_GAP : FEED_VIRTUAL_GRID_ROW_GAP);
       return { rowHeight, rowGap };
     },
+    // ZING-17: the feed's CONTENT width -- the width bucket in the layout
+    // signature must follow it, not the viewport: the tablet drawer eats the
+    // pane width (`--tablet-preview-pane-width` is 440px at >=768px) and the
+    // duo preview narrows the feed to the left panel minus the grid insets.
+    // Either way the cards get narrower and their heights change, so the
+    // bucket has to move with them or the row-height caches cross-contaminate.
+    _feedVirtualContentWidth() {
+      const vw = Number(this.viewportWidth || 0);
+      if (this.dualScreenActive && this.showMobilePreview) {
+        return Math.max(0, Number(dualScreen.state.leftWidth || vw) - 48);
+      }
+      if (this.isTabletDrawerPreview && this.showMobilePreview) {
+        return Math.max(0, vw - 440);
+      }
+      return vw;
+    },
     // The single engine call the page makes: O(1) arithmetic, no per-row
     // loops, and the measured cache overrides the estimate per signature.
-    _feedVirtualGridAt(scrollY) {
+    // `layoutOverride` (ZING-17) lets an open/close landing compute the grid
+    // of ANOTHER layout signature -- the preview layout while the base DOM is
+    // still on screen, or the saved preview geometry while synthesizing a
+    // browse anchor. A single-argument call keeps the exact old behaviour.
+    _feedVirtualGridAt(scrollY, layoutOverride = null) {
       const est = this._feedVirtualRowEstimate();
+      const ov = layoutOverride && typeof layoutOverride === "object" ? layoutOverride : {};
+      const ovCols = Number(ov.columns);
+      const ovGap = Number(ov.rowGap);
+      const ovOffsetTop = Number(ov.listOffsetTop);
+      const ovViewport = Number(ov.viewportHeight);
       return feedVirtualGrid({
         totalItems: (this.filteredHomeItems || []).length,
-        columns: this.feedVirtualColumns,
+        columns: Number.isFinite(ovCols) && ovCols > 0 ? ovCols : this.feedVirtualColumns,
         scrollY,
-        listOffsetTop: this.feedVirtualListOffsetTop,
-        viewportHeight: this.feedVirtualViewportHeight,
+        listOffsetTop: Number.isFinite(ovOffsetTop) ? ovOffsetTop : this.feedVirtualListOffsetTop,
+        viewportHeight: Number.isFinite(ovViewport) ? ovViewport : this.feedVirtualViewportHeight,
         overscanRows: FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
         estimatedRowHeight: est.rowHeight,
-        rowGap: est.rowGap,
+        rowGap: Number.isFinite(ovGap) && ovGap >= 0 ? ovGap : est.rowGap,
         rowHeightCache: FEED_VIRTUAL_ROW_HEIGHT_CACHE,
-        cacheKey: this.feedVirtualLayoutKey,
+        cacheKey: ov.cacheKey != null && ov.cacheKey !== "" ? String(ov.cacheKey) : this.feedVirtualLayoutKey,
         maxRenderedItems: FEED_VIRTUAL_MAX_RENDERED_ITEMS,
       });
     },
@@ -1626,6 +1696,10 @@ export default {
         if (!this._pageActive) return;
         if (String(this.$route?.name || "") !== "dashboard") return;
         if (this.feedPaged) return;
+        // ZING-17: a preview landing owns the window until its scrollTo has
+        // landed -- a stray relayout scroll must not re-point the virtual
+        // window at the old rows underneath it.
+        if (this._feedPreviewLandingActive) return;
         this.feedVirtualScrollY = this._currentScrollY();
       });
     },
@@ -1752,6 +1826,29 @@ export default {
       if (stamp === this.feedVirtualMeasuredStamp) return;
       this.feedVirtualMeasuredStamp = stamp;
       this._scheduleFeedVirtualRowMeasure();
+    },
+    // ZING-17: release the covers of the rows INSIDE the viewport (not the
+    // overscan buffer) of the currently mounted virtual window -- a preview
+    // landing's first frame must show real covers, not the placeholder.
+    // Bounded by the mounted window (<= 64 cards, ~6 visible); the observer's
+    // 1200px margin keeps gating the buffer rows on its own, and the call is
+    // idempotent (markNear on an already-released record is a no-op).
+    _releaseVirtualViewportCovers() {
+      const win = this._feedCoverWindow;
+      if (!win || typeof win.markNearKeys !== "function") return;
+      if (this.feedPaged) return;
+      const grid = this._feedVirtualGridAt(this.feedVirtualScrollY);
+      const range = feedVirtualViewportRowRange(grid, this.feedVirtualScrollY, this.feedVirtualListOffsetTop);
+      const cols = Math.max(1, Number(grid.columns || 1));
+      const keys = [];
+      for (const entry of (this.feedVirtualCards || [])) {
+        const rowIdx = Math.floor(Number(entry?.itemIndex || 0) / cols);
+        if (rowIdx >= range.startRow && rowIdx < range.endRow) {
+          const key = this.previewItemKey(entry.item);
+          if (key) keys.push(key);
+        }
+      }
+      win.markNearKeys(keys);
     },
     // Uploading galleries lives in the toolbox file manager, not on the feed, so
     // the empty-library state has to hand the user the path to it -- otherwise
@@ -2319,7 +2416,10 @@ export default {
     // rewrite it: the current offset, the target card's viewport position and
     // the list identity. The feed memory is frozen at the same instant, so
     // every scroll and save from here on keeps reporting the pre-detour place.
-    _captureFeedAnchor(item) {
+    // `opts.preview` (ZING-17) flags an anchor captured through the preview
+    // open/close flow: the close then lands through the virtual row math
+    // (`_restorePreviewVirtualAnchor`) instead of the DOM measurement path.
+    _captureFeedAnchor(item, opts = {}) {
       const feedKey = this._feedScrollKeyFor(this.homeTab);
       const rowKey = this.previewItemKey(item);
       if (!feedKey || !rowKey) return null;
@@ -2356,6 +2456,17 @@ export default {
         // The layout signature the offset was measured on: when it is still
         // current at restore time, the exact offset carries zero error.
         layoutKey: this.feedVirtualLayoutKey,
+        // ZING-17: the preview-flow fields. `previewLayoutKey` / `previewColumns`
+        // / `previewListOffsetTop` record the geometry the pane re-laid the
+        // feed into; `previewLandingY` the offset the clicked card was landed
+        // at inside it. A close re-derives the CURRENT browse place from them
+        // (pure row math), so "browsed with the pane open, then closed"
+        // returns to the card the user is looking at -- not the old one.
+        previewFlow: opts?.preview === true,
+        previewLayoutKey: null,
+        previewColumns: null,
+        previewListOffsetTop: null,
+        previewLandingY: null,
         capturedAt: Date.now(),
       };
       writeFeedScroll(feedKey, scrollY);
@@ -2394,15 +2505,157 @@ export default {
       const vpTop = Number.isFinite(Number(anchor.viewportTop)) ? Number(anchor.viewportTop) : 0;
       return Math.max(0, Math.round(rowTop + inRow - vpTop));
     },
+    // --- ZING-17: preview open/close virtual landings -------------------------
+    // The clicked card's target offset inside the NEW (preview) layout: pure
+    // row math against the preview signature's cache/estimate -- O(1), no
+    // DOM, no list walk. The pane's computed state (columns, layout key) has
+    // ALREADY flipped when the watcher runs; only the DOM and the content
+    // origin are still the old ones, and the single post-paint rAF below
+    // corrects for them.
+    _feedPreviewOpenTargetY(anchor) {
+      const grid = this._feedVirtualGridAt(this._currentScrollY());
+      return feedVirtualAnchorTarget(grid, anchor);
+    },
+    // Land the pane open: the clicked card stays at its viewport place inside
+    // the re-laid-out feed. Sequence (all bounded -- no retry window, no
+    // capture listeners, no list walk):
+    //   1. sync the virtual window to the target BEFORE the DOM patch, so the
+    //      padding already describes the full list at the target row;
+    //   2. scrollTo on nextTick -- the new layout's DOM is committed then;
+    //   3. release the viewport rows' covers, so the first frame shows real
+    //      covers instead of FEED_THUMB_PLACEHOLDER;
+    //   4. ONE post-paint rAF: measure the new signature's real row height,
+    //      refresh the content origin (the duo header band / the drawer
+    //      padding moved it) and correct ONCE.
+    // A stale rAF/nextTick checks the landing token: a close, a card switch or
+    // a deactivated page retires it.
+    _landPreviewOpenAnchor() {
+      if (typeof window === "undefined") return;
+      if (!this._pageActive) return;
+      if (String(this.$route?.name || "") !== "dashboard") return;
+      if (this.feedPaged) return;
+      const anchor = this._feedAnchorForCurrentFeed();
+      if (!anchor || !(Number(anchor.itemIndex) >= 0)) return;
+      if (anchor.layoutKey === this.feedVirtualLayoutKey) {
+        // No reflow at all (the phone's fixed overlay keeps the feed layout):
+        // mark the capture with the live geometry -- nothing to land.
+        this._markPreviewLanding(anchor);
+        return;
+      }
+      const targetY = this._feedPreviewOpenTargetY(anchor);
+      if (!Number.isFinite(targetY)) return;
+      const token = ++this._feedPreviewLandToken;
+      this._feedPreviewLandingActive = true;
+      // The close path and the reader origin read these -- stamp them FIRST.
+      anchor.previewFlow = true;
+      anchor.previewColumns = Number(this.feedVirtualColumns || 0) > 0 ? Number(this.feedVirtualColumns) : null;
+      anchor.previewLayoutKey = this.feedVirtualLayoutKey;
+      anchor.previewListOffsetTop = Number(this.feedVirtualListOffsetTop || 0);
+      anchor.previewLandingY = targetY;
+      this._syncFeedVirtualScroll(targetY);
+      this.$nextTick(() => {
+        if (this._feedPreviewLandToken !== token) return;
+        window.scrollTo({ top: targetY, left: 0, behavior: "auto" });
+        this._releaseVirtualViewportCovers();
+        if (typeof window.requestAnimationFrame !== "function") {
+          this._feedPreviewLandingActive = false;
+          return;
+        }
+        window.requestAnimationFrame(() => {
+          this._refineFeedVirtualPreviewLanding(token, targetY, anchor, (y2) => {
+            anchor.previewLandingY = y2;
+          });
+          // The refine just refreshed the content origin (the duo header band
+          // moved it while the pane opened) and the row cache: re-stamp the
+          // anchor's preview geometry so a browse-close synthesizes its
+          // browse anchor on the REAL preview layout -- the value stamped
+          // above is the pre-refine estimate.
+          if (this._feedPreviewLandToken === token && this._feedAnchor === anchor) {
+            anchor.previewListOffsetTop = Number(this.feedVirtualListOffsetTop || 0);
+          }
+        });
+      });
+    },
+    // ONE post-paint correction for a preview landing (shared by open and
+    // close): the new signature's row-height cache is usually empty, so the
+    // estimate landed provisionally. Refresh the content origin, measure the
+    // painted rows into the cache, recompute the target and correct ONCE --
+    // no loop, no retry window, no capture listeners.
+    _refineFeedVirtualPreviewLanding(token, targetY, eff, onCorrect) {
+      this._feedPreviewLandingActive = false;
+      if (this._feedPreviewLandToken !== token) return;
+      if (!this._pageActive) return;
+      if (String(this.$route?.name || "") !== "dashboard") return;
+      this._updateFeedVirtualListOffsetTopOnce();
+      this._measureFeedVirtualRowHeight();
+      const grid = this._feedVirtualGridAt(this._currentScrollY());
+      const targetY2 = feedVirtualAnchorTarget(grid, eff);
+      if (Math.abs(targetY2 - targetY) <= 0.5) {
+        this._releaseVirtualViewportCovers();
+        return;
+      }
+      if (typeof onCorrect === "function") onCorrect(targetY2);
+      this._feedPreviewLandingActive = true;
+      this._syncFeedVirtualScroll(targetY2);
+      this.$nextTick(() => {
+        if (this._feedPreviewLandToken !== token) return;
+        this._feedPreviewLandingActive = false;
+        window.scrollTo({ top: targetY2, left: 0, behavior: "auto" });
+        this._releaseVirtualViewportCovers();
+      });
+    },
+    // One content-origin refresh for a preview landing: the duo header band
+    // (duo-header <-> duo-left-band) or the tablet drawer's padding moved the
+    // list's top while the pane was opening/closing. A single rect read --
+    // never a loop.
+    _updateFeedVirtualListOffsetTopOnce() {
+      if (typeof window === "undefined") return;
+      const zone = this.$refs?.homeItemsZone;
+      if (!zone || typeof zone.getBoundingClientRect !== "function") return;
+      const rect = zone.getBoundingClientRect();
+      if (!rect) return;
+      const zoneTop = Number(rect.top || 0) + this._currentScrollY();
+      if (Number.isFinite(zoneTop)) this.feedVirtualListOffsetTop = Math.max(0, zoneTop);
+    },
     _captureFeedAnchorForPreview(item) {
       const rowKey = this.previewItemKey(item);
       if (!rowKey) return;
       const feedKey = this._feedScrollKeyFor(this.homeTab);
       const anchor = this._feedAnchor;
+      const paneOpen = this.showMobilePreview === true;
       // Re-opening the same target keeps the original capture -- and the
       // pre-preview offset it carries. A different target re-captures.
-      if (anchor && anchor.feedKey === feedKey && anchor.rowKey === rowKey) return;
-      this._captureFeedAnchor(item);
+      if (anchor && anchor.feedKey === feedKey && anchor.rowKey === rowKey) {
+        // ZING-17: ...unless the user already browsed away inside the open
+        // pane. Then the current place IS the place: re-capture at it instead
+        // of forcing the ten-minutes-old position back.
+        if (paneOpen && anchor.previewFlow && anchor.previewLayoutKey != null) {
+          const landing = Number(anchor.previewLandingY);
+          if (Number.isFinite(landing)
+            && Math.abs(this._currentScrollY() - landing) > FEED_PREVIEW_BROWSE_TOLERANCE_PX) {
+            this._captureFeedAnchor(item, { preview: true });
+            this._markPreviewLanding(this._feedAnchor);
+          }
+        }
+        return;
+      }
+      const captured = this._captureFeedAnchor(item, { preview: true });
+      // Switching cards while the pane is open re-lays nothing (the route
+      // only swaps `pv`): the live geometry and scroll ARE the landing.
+      if (paneOpen) this._markPreviewLanding(captured);
+    },
+    // Stamp an anchor with the CURRENT preview geometry and scroll: the
+    // landing the close (and the reader origin) must fall back to. One
+    // definition of "where the pane left the feed", shared by the card-switch
+    // path and the open landing (ZING-17).
+    _markPreviewLanding(anchor) {
+      if (!anchor) return anchor;
+      anchor.previewLayoutKey = this.feedVirtualLayoutKey;
+      const cols = Number(this.feedVirtualColumns || 0);
+      anchor.previewColumns = cols > 0 ? cols : null;
+      anchor.previewListOffsetTop = Number(this.feedVirtualListOffsetTop || 0);
+      anchor.previewLandingY = this._currentScrollY();
+      return anchor;
     },
     // Land the feed at `y` and freeze the memory there: the scroll events
     // landing are our own (the restore window says so), and the row-id claim
@@ -2542,6 +2795,13 @@ export default {
       const key = this._feedScrollKeyFor(tabKey);
       const anchor = this._feedAnchor;
       if (!key || !anchor || anchor.feedKey !== key) return false;
+      // ZING-17: a preview-flow anchor lands through the virtual row math --
+      // O(1), one bounded correction, no clamp/settle retry window. The
+      // legacy / paged / plain anchors below keep their DOM paths untouched.
+      if (anchor.previewFlow === true && !this.feedPaged && Number(anchor.itemIndex) >= 0
+        && this._restorePreviewVirtualAnchor(key, anchor, consume)) {
+        return true;
+      }
       const cls = classifyFeedScrollRestore(anchor.rowIds, this._feedLiveRowIds());
       const node = this._resolveFeedAnchorEl(anchor.rowKey);
       const rect = node ? node.getBoundingClientRect() : null;
@@ -2593,6 +2853,102 @@ export default {
       if (this._feedRowIdsByKey) delete this._feedRowIdsByKey[key];
       const anchor = this._feedAnchor;
       if (anchor && anchor.feedKey === key) this._feedAnchor = null;
+    },
+    // --- ZING-17: the O(1) preview close landing ------------------------------
+    // The anchor describing WHERE THE USER IS NOW inside an open preview pane:
+    // the clicked card's place when nothing moved, the viewport-top card's
+    // place after the user scrolled around (pure row math on the saved preview
+    // geometry -- no DOM, no list walk). The close landing and the reader
+    // origin share this one definition of "the current place".
+    _previewEffectiveAnchor(anchor) {
+      if (!anchor || anchor.previewFlow !== true) return anchor;
+      const curY = this._currentScrollY();
+      const landing = Number(anchor.previewLandingY);
+      const browsed = Number.isFinite(landing)
+        && Math.abs(curY - landing) > FEED_PREVIEW_BROWSE_TOLERANCE_PX;
+      if (!browsed) return anchor;
+      const previewCols = Number(anchor.previewColumns);
+      if (!Number.isFinite(previewCols) || previewCols <= 0) return anchor;
+      const previewOffsetTop = Number(anchor.previewListOffsetTop);
+      const listOffsetTop = Number.isFinite(previewOffsetTop)
+        ? previewOffsetTop
+        : this.feedVirtualListOffsetTop;
+      const previewGrid = this._feedVirtualGridAt(curY, {
+        columns: previewCols,
+        cacheKey: anchor.previewLayoutKey,
+        listOffsetTop,
+      });
+      const browse = feedVirtualBrowseAnchor(previewGrid, { scrollY: curY, listOffsetTop });
+      return {
+        ...anchor,
+        itemIndex: browse.itemIndex,
+        inRowOffset: browse.inRowOffset,
+        viewportTop: browse.viewportTop,
+      };
+    },
+    // "Just opened and closed" returns the clicked card to its captured place
+    // (the exact offset when the base layout's signature -- and its measured
+    // row-height cache -- survived the trip, zero error). "Browsed with the
+    // pane open, then closed" re-derives the place from the CURRENT preview
+    // scroll -- never the original card. Returns false when this anchor has
+    // no usable row math, so the caller falls through to the legacy paths.
+    _restorePreviewVirtualAnchor(key, anchor, consume) {
+      const curY = this._currentScrollY();
+      const landing = Number(anchor.previewLandingY);
+      const browsed = Number.isFinite(landing)
+        && Math.abs(curY - landing) > FEED_PREVIEW_BROWSE_TOLERANCE_PX;
+      const eff = browsed ? this._previewEffectiveAnchor(anchor) : anchor;
+      if (!browsed && anchor.layoutKey != null && anchor.layoutKey === this.feedVirtualLayoutKey
+        && Number.isFinite(Number(anchor.scrollY))) {
+        // The base layout is exactly where the capture was measured: the
+        // captured offset IS the answer (and the phone's no-reflow overlay
+        // lands here too -- nothing moved, nothing to measure).
+        return this._landPreviewVirtualTarget(
+          key, anchor, eff, consume, Math.max(0, Math.round(Number(anchor.scrollY))), false,
+        );
+      }
+      const grid = this._feedVirtualGridAt(curY);
+      const targetY = feedVirtualAnchorTarget(grid, eff);
+      // A correction is only worth a frame when the open DID reflow: the
+      // phone overlay's preview signature equals the base one.
+      const refined = anchor.previewLayoutKey != null && anchor.previewLayoutKey !== anchor.layoutKey;
+      return this._landPreviewVirtualTarget(key, anchor, eff, consume, targetY, refined);
+    },
+    // The shared landing sequence: sync the window to the target BEFORE the
+    // patch (the padding must describe the full list at the target row, or the
+    // still-relaying document clamps), scrollTo + memory write + consume on
+    // nextTick, then ONE rAF correction when the measured geometry moved it.
+    _landPreviewVirtualTarget(key, anchor, eff, consume, targetY, refine) {
+      const token = ++this._feedPreviewLandToken;
+      this._feedPreviewLandingActive = true;
+      this._syncFeedVirtualScroll(targetY);
+      this.$nextTick(() => {
+        if (this._feedPreviewLandToken !== token) return;
+        window.scrollTo({ top: targetY, left: 0, behavior: "auto" });
+        // The landing's own scroll events are ours: keep the memory window
+        // open, write the landed offset and retire the anchor that asked.
+        this._feedRestoreUntil = Date.now() + 350;
+        writeFeedScroll(key, targetY);
+        if (!this._feedRowIdsByKey) this._feedRowIdsByKey = {};
+        this._feedRowIdsByKey[key] = this._feedLiveRowIds();
+        if (consume && this._feedAnchor === anchor) this._feedAnchor = null;
+        this._releaseVirtualViewportCovers();
+        if (!refine) {
+          this._feedPreviewLandingActive = false;
+          return;
+        }
+        if (typeof window.requestAnimationFrame !== "function") {
+          this._feedPreviewLandingActive = false;
+          return;
+        }
+        window.requestAnimationFrame(() => {
+          this._refineFeedVirtualPreviewLanding(token, targetY, eff, (y2) => {
+            // A corrected landing rewrites the memory at the corrected spot.
+            writeFeedScroll(key, y2);
+          });
+        });
+      });
+      return true;
     },
     // --- background refresh gating -------------------------------------------
     // The 30s tick is the feed's freshness heartbeat, but a whole-table
@@ -3225,6 +3581,18 @@ export default {
             ? null
             : (Number.isFinite(Number(payloadAnchor.inRowOffset)) ? Number(payloadAnchor.inRowOffset) : null),
           layoutKey: payloadAnchor.layoutKey != null ? String(payloadAnchor.layoutKey) : null,
+          // ZING-17: the preview-flow fields round-trip through the origin
+          // payload, so a reload / Back behind an open pane keeps the current
+          // browse place -- the close landing re-derives it from row math.
+          previewFlow: payloadAnchor.previewFlow === true,
+          previewLayoutKey: payloadAnchor.previewLayoutKey != null ? String(payloadAnchor.previewLayoutKey) : null,
+          previewColumns: Number(payloadAnchor.previewColumns) > 0 ? Number(payloadAnchor.previewColumns) : null,
+          previewListOffsetTop: payloadAnchor.previewListOffsetTop == null
+            ? null
+            : (Number.isFinite(Number(payloadAnchor.previewListOffsetTop)) ? Number(payloadAnchor.previewListOffsetTop) : null),
+          previewLandingY: payloadAnchor.previewLandingY == null
+            ? null
+            : (Number.isFinite(Number(payloadAnchor.previewLandingY)) ? Number(payloadAnchor.previewLandingY) : null),
           capturedAt: Number(payloadAnchor.at || payloadAnchor.capturedAt || Date.now()),
         };
       }
@@ -3268,8 +3636,12 @@ export default {
         // come from the locked anchor, not the live window.scrollY. Reusing an
         // existing anchor keeps the original browsing place even when the
         // reader is entered through another card.
+        // ZING-17: with the pane open the user's place is the CURRENT browse
+        // position -- the effective anchor (shared with the close landing)
+        // carries it, preview fields included, so a reload / Back / KeepAlive
+        // return re-derives the same place behind an open pane.
         const anchor = (this._feedAnchor && this._feedAnchor.feedKey === this._feedScrollKeyFor(this.homeTab))
-          ? this._feedAnchor
+          ? this._previewEffectiveAnchor(this._feedAnchor)
           : this._captureFeedAnchor(item);
         const payload = {
           tab: String(this.homeTab || "local_gallery"),
@@ -3288,6 +3660,17 @@ export default {
               itemIndex: anchor.itemIndex,
               inRowOffset: anchor.inRowOffset,
               layoutKey: anchor.layoutKey,
+              // ZING-17: the preview-flow fields ride along, so a return
+              // behind an open pane keeps the current browse place too.
+              previewFlow: anchor.previewFlow === true,
+              previewLayoutKey: anchor.previewLayoutKey == null ? null : String(anchor.previewLayoutKey),
+              previewColumns: Number(anchor.previewColumns) > 0 ? Number(anchor.previewColumns) : null,
+              previewListOffsetTop: anchor.previewListOffsetTop == null
+                ? null
+                : (Number.isFinite(Number(anchor.previewListOffsetTop)) ? Number(anchor.previewListOffsetTop) : null),
+              previewLandingY: anchor.previewLandingY == null
+                ? null
+                : (Number.isFinite(Number(anchor.previewLandingY)) ? Number(anchor.previewLandingY) : null),
             }
             : null,
           tagExploreOpen: this.tagExploreOpen === true,
@@ -3748,9 +4131,17 @@ export default {
   max-width: 100%;
   min-width: 0;
   z-index: 2500;
-  background: rgba(var(--v-theme-background), 0.98);
+  /* ZING-17: fully opaque -- the old 0.98 alpha blended the page underneath
+     into the pane's first frame, which on OLED read as a black flash behind
+     the card. The transform promotes the pane to its own compositing layer so
+     the transition paints without repainting the feed underneath it. */
+  background: rgb(var(--v-theme-background));
   display: flex;
   flex-direction: column;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  will-change: transform;
+  isolation: isolate;
 }
 
 .mobile-preview-fullscreen.tablet-preview-drawer {
@@ -3759,7 +4150,7 @@ export default {
   width: var(--tablet-preview-pane-width);
   border-left: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   box-shadow: -12px 0 32px rgba(0, 0, 0, 0.55);
-  background: rgba(var(--v-theme-surface), 0.98);
+  background: rgb(var(--v-theme-surface));
   transform: translateZ(0);
   backface-visibility: hidden;
   will-change: transform, opacity;
@@ -3775,13 +4166,33 @@ export default {
   z-index: 1004;
 }
 
+/* ZING-17: OLED pure black -- every pane surface is truly opaque #000000, so
+   the first frame shows no 2% seam of the layer underneath. The whole
+   descendant selector lives inside :global(...) (the scoped compiler drops
+   everything outside the parens). */
+:global(html.zgl-theme-oled .mobile-preview-fullscreen) {
+  background: #000000;
+}
+
+:global(html.zgl-theme-oled .mobile-preview-fullscreen.tablet-preview-drawer) {
+  background: #000000;
+}
+
+:global(html.zgl-theme-oled .mobile-preview-fullscreen .mobile-preview-toolbar) {
+  background: #000000;
+}
+
+:global(html.zgl-theme-oled .mobile-preview-fullscreen .mobile-preview-body) {
+  background: #000000;
+}
+
 .mobile-preview-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 10px 12px;
-  background: rgba(var(--v-theme-surface), 0.92);
+  background: rgb(var(--v-theme-surface));
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
 }
 
@@ -3792,7 +4203,7 @@ export default {
   padding: 0;
   display: flex;
   flex-direction: column;
-  background: rgba(var(--v-theme-background), 0.98);
+  background: rgb(var(--v-theme-background));
 }
 
 .mobile-preview-body > .v-card {
@@ -3833,7 +4244,15 @@ export default {
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
 }
 
-.preview-slide-up-enter-from,
+/* ZING-17: the ENTER starts AT the docked position, fully opaque -- an
+   opacity:0 / off-screen first frame was the OLED black flash the zero-black
+   open removes: the first frame already paints cover, title, buttons and
+   tags. The leave keeps the short exit slide. */
+.preview-slide-up-enter-from {
+  transform: translateY(8px);
+  opacity: 1;
+}
+
 .preview-slide-up-leave-to {
   transform: translateY(24px);
   opacity: 0;
@@ -3844,13 +4263,24 @@ export default {
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
 }
 
-.preview-slide-side-enter-from.mobile-preview-fullscreen.tablet-preview-drawer.drawer-right,
+/* Same contract for the drawers: the first frame sits docked (an <=8px
+   settle instead of a full off-screen slide-in) and opaque; the leave keeps
+   the full exit slide. */
+.preview-slide-side-enter-from.mobile-preview-fullscreen.tablet-preview-drawer.drawer-right {
+  transform: translate3d(8px, 0, 0);
+  opacity: 1;
+}
+
 .preview-slide-side-leave-to.mobile-preview-fullscreen.tablet-preview-drawer.drawer-right {
   transform: translate3d(100%, 0, 0);
   opacity: 0.96;
 }
 
-.preview-slide-side-enter-from.mobile-preview-fullscreen.tablet-preview-drawer.drawer-left,
+.preview-slide-side-enter-from.mobile-preview-fullscreen.tablet-preview-drawer.drawer-left {
+  transform: translate3d(-8px, 0, 0);
+  opacity: 1;
+}
+
 .preview-slide-side-leave-to.mobile-preview-fullscreen.tablet-preview-drawer.drawer-left {
   transform: translate3d(-100%, 0, 0);
   opacity: 0.96;

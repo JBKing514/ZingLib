@@ -200,3 +200,26 @@ test("a quick-tag edit re-points the open pane at the new row", () => {
   assert.match(refresh, /this\.tempMobileItem = hit;/, "the shadowing snapshot is replaced, not left stale");
   assert.match(refresh, /return;/, "with no open pane it is a no-op");
 });
+
+// --- ZING-17: the zero-black-screen preview pane ---------------------------
+
+test("the preview pane's first frame is opaque, composited and docked", () => {
+  const dash = read("./src/views/DashboardScopePage.vue");
+  // Opaque surfaces: the old 0.98 alpha blended the page underneath into the
+  // pane's first frame, which on OLED read as a black flash behind the card.
+  assert.match(dash, /\.mobile-preview-fullscreen \{[\s\S]*?background: rgb\(var\(--v-theme-background\)\);/);
+  assert.match(dash, /\.mobile-preview-fullscreen \{[\s\S]*?transform: translateZ\(0\);/);
+  assert.match(dash, /\.mobile-preview-fullscreen \{[\s\S]*?will-change: transform;/);
+  assert.match(dash, /\.mobile-preview-fullscreen \{[\s\S]*?isolation: isolate;/);
+  assert.match(dash, /\.mobile-preview-fullscreen\.tablet-preview-drawer \{[\s\S]*?background: rgb\(var\(--v-theme-surface\)\);/);
+  assert.match(dash, /\.mobile-preview-toolbar \{[\s\S]*?background: rgb\(var\(--v-theme-surface\)\);/);
+  assert.match(dash, /\.mobile-preview-body \{[\s\S]*?background: rgb\(var\(--v-theme-background\)\);/);
+  // The ENTER states sit docked and opaque -- an off-screen / transparent
+  // first frame is the black flash the zero-black open removes.
+  assert.match(dash, /\.preview-slide-up-enter-from \{\s*transform: translateY\(8px\);\s*opacity: 1;\s*\}/);
+  assert.match(dash, /\.preview-slide-side-enter-from\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-right \{\s*transform: translate3d\(8px, 0, 0\);\s*opacity: 1;\s*\}/);
+  assert.match(dash, /\.preview-slide-side-enter-from\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{\s*transform: translate3d\(-8px, 0, 0\);\s*opacity: 1;\s*\}/);
+  // The leave keeps the full exit slide.
+  assert.match(dash, /\.preview-slide-side-leave-to\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-right \{\s*transform: translate3d\(100%, 0, 0\);/);
+  assert.match(dash, /\.preview-slide-up-leave-to \{\s*transform: translateY\(24px\);\s*opacity: 0;\s*\}/);
+});

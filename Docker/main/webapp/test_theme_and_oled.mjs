@@ -533,3 +533,14 @@ test("main.js registers the full palette and the theme manager rebuilds custom t
   assert.match(manager, /theme\.change\(targetName\)/, "Vuetify 4's non-deprecated switch API");
   assert.match(manager, /classList\.toggle\("zgl-theme-oled"/);
 });
+test("the preview pane stays pure black under html.zgl-theme-oled", () => {
+  // ZING-17: the pane's surfaces are truly opaque #000000, so the first
+  // frame shows no 2% seam of the layer underneath. The whole descendant
+  // selector lives inside :global(...) (the scoped compiler drops everything
+  // outside the parens).
+  const dash = read("./src/views/DashboardScopePage.vue");
+  assert.match(dash, /:global\(html\.zgl-theme-oled \.mobile-preview-fullscreen\)\s*\{[^}]*background:\s*#000000/);
+  assert.match(dash, /:global\(html\.zgl-theme-oled \.mobile-preview-fullscreen\.tablet-preview-drawer\)\s*\{[^}]*background:\s*#000000/);
+  assert.match(dash, /:global\(html\.zgl-theme-oled \.mobile-preview-fullscreen \.mobile-preview-toolbar\)\s*\{[^}]*background:\s*#000000/);
+  assert.match(dash, /:global\(html\.zgl-theme-oled \.mobile-preview-fullscreen \.mobile-preview-body\)\s*\{[^}]*background:\s*#000000/);
+});

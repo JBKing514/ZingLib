@@ -148,6 +148,10 @@ export function feedVirtualGrid({
     rowGap: gap,
     rowStride,
     totalHeightPx: totalHeight,
+    // The viewport height this snapshot was built with (ZING-17): the
+    // preview-landing helpers derive the NON-overscan viewport rows from the
+    // snapshot alone, without a second geometry source.
+    viewportHeightPx: viewport,
     visibleStartRow: startRow,
     visibleEndRow: endRow,
     visibleStartIndex,
@@ -165,6 +169,87 @@ export function feedVirtualGrid({
       return offsetTop + Math.floor(i / cols) * rowStride;
     },
   };
+}
+
+/**
+ * The content origin a snapshot was built with -- `rowTopForIndex(0)` IS the
+ * origin by definition (row 0 starts exactly there), so the ZING-17 helpers
+ * can recover it from a bare snapshot without the caller threading it back.
+ */
+const gridOffsetTop = (grid, listOffsetTop) => {
+  if (Number.isFinite(Number(listOffsetTop))) return Math.max(0, Number(listOffsetTop));
+  const derived = Number(grid?.rowTopForIndex?.(0));
+  return Number.isFinite(derived) ? Math.max(0, derived) : 0;
+};
+
+/**
+ * ZING-17: the scroll offset that puts a captured card back at its viewport
+ * place -- `rowTopForIndex(index) + inRowOffset - viewportTop`, pure O(1)
+ * arithmetic against whatever row geometry the snapshot carries (the measured
+ * cache when the signature has one, the estimate otherwise). No list walk,
+ * no DOM: this is the whole "open the pane / close the pane without the
+ * clicked card jumping" math. `viewportTop` may be negative (a card captured
+ * partially above the viewport); the target clamps at 0 like every landing.
+ */
+export function feedVirtualAnchorTarget(grid, { itemIndex = 0, inRowOffset = 0, viewportTop = 0 } = {}) {
+  const rowTop = Number(grid?.rowTopForIndex?.(itemIndex));
+  const inRow = Number.isFinite(Number(inRowOffset)) ? Number(inRowOffset) : 0;
+  const vpTop = Number.isFinite(Number(viewportTop)) ? Number(viewportTop) : 0;
+  if (!Number.isFinite(rowTop)) return 0;
+  return Math.max(0, rowTop + inRow - vpTop);
+}
+
+/**
+ * ZING-17: the anchor describing WHERE THE USER IS RIGHT NOW while scrolling
+ * a preview layout: the card at the viewport top. `itemIndex` is that row's
+ * first item, `viewportTop` the row's viewport offset at `scrollY` -- negative
+ * when the row is partially scrolled past, which is exactly the continuity the
+ * close landing needs ("browsed with the pane open, then closed" must return
+ * to the CURRENT card, not the one that was clicked 10 minutes ago). O(1):
+ * one clamp and one floor, at most one row is located.
+ */
+export function feedVirtualBrowseAnchor(grid, { scrollY = 0, listOffsetTop = null } = {}) {
+  const rowCount = Math.max(0, Math.floor(finite(grid?.rowCount, 0)));
+  const cols = Math.max(1, Math.floor(finite(grid?.columns, 1)));
+  const stride = Number(grid?.rowStride) || 0;
+  const totalHeight = Math.max(0, Number(grid?.totalHeightPx) || 0);
+  const offsetTop = gridOffsetTop(grid, listOffsetTop);
+  const y = Number(scrollY) || 0;
+  if (!rowCount || !(stride > 0)) {
+    return { itemIndex: 0, rowIndex: 0, inRowOffset: 0, viewportTop: offsetTop - y };
+  }
+  const contentTop = clamp(y - offsetTop, 0, totalHeight);
+  const rowIndex = Math.min(rowCount - 1, Math.max(0, Math.floor(contentTop / stride)));
+  const itemIndex = rowIndex * cols;
+  const rowTop = Number(grid?.rowTopForIndex?.(itemIndex));
+  const viewportTop = (Number.isFinite(rowTop) ? rowTop : offsetTop + rowIndex * stride) - y;
+  return { itemIndex, rowIndex, inRowOffset: 0, viewportTop };
+}
+
+/**
+ * ZING-17: the NON-overscan rows the viewport actually covers -- the release
+ * set for a freshly mounted virtual window's covers (the landing's first
+ * frame must show real covers, not the placeholder). Same clamped arithmetic
+ * as the engine's viewport rows, without the buffer: O(1), no loops.
+ * `endIndex` is the row-aligned window end (it may overshoot a partial last
+ * row; callers pair it with the mounted cards, which stop at the list end).
+ */
+export function feedVirtualViewportRowRange(grid, scrollY = 0, listOffsetTop = null) {
+  const rowCount = Math.max(0, Math.floor(finite(grid?.rowCount, 0)));
+  const cols = Math.max(1, Math.floor(finite(grid?.columns, 1)));
+  const stride = Number(grid?.rowStride) || 0;
+  const totalHeight = Math.max(0, Number(grid?.totalHeightPx) || 0);
+  const viewport = Math.max(0, Number(grid?.viewportHeightPx) || 0);
+  const offsetTop = gridOffsetTop(grid, listOffsetTop);
+  if (!rowCount || !(stride > 0)) {
+    return { startRow: 0, endRow: 0, startIndex: 0, endIndex: 0 };
+  }
+  const y = Number(scrollY) || 0;
+  const contentTop = clamp(y - offsetTop, 0, totalHeight);
+  const contentBottom = clamp(contentTop + (viewport > 0 ? viewport : stride), 0, totalHeight);
+  const startRow = Math.min(rowCount - 1, Math.max(0, Math.floor(contentTop / stride)));
+  const endRow = Math.min(rowCount, Math.max(startRow + 1, Math.ceil(contentBottom / stride)));
+  return { startRow, endRow, startIndex: startRow * cols, endIndex: endRow * cols };
 }
 
 /**

@@ -23,7 +23,10 @@ import { computed, reactive } from "vue";
 import {
   FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
   FEED_VIRTUAL_MAX_RENDERED_ITEMS,
+  feedVirtualAnchorTarget,
+  feedVirtualBrowseAnchor,
   feedVirtualGrid,
+  feedVirtualViewportRowRange,
   sliceFeedVirtualItems,
 } from "./src/utils/feedVirtualGrid.js";
 import { duoFeedCellStyle } from "./src/utils/duoFeedGrid.js";
@@ -518,4 +521,127 @@ test("the measurement takes the painted viewport row, not the intrinsic overscan
   env.FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
   methods._measureFeedVirtualRowHeight.call(makeCtx([row(222, 100)], {}, { feedPaged: true }));
   assert.equal(env.FEED_VIRTUAL_ROW_HEIGHT_CACHE.size, 0, "paged mode never measures");
+});
+// ---------------------------------------------------------------------------
+// 9. ZING-17: the preview-landing pure functions (O(1) anchor math)
+// ---------------------------------------------------------------------------
+
+test("feedVirtualAnchorTarget puts the captured card back at its viewport place", () => {
+  // 4-col grid, origin 100: index 5 is row 1 -> rowTop 404.
+  const g4 = feedVirtualGrid(base({ columns: 4, listOffsetTop: 100 }));
+  assert.equal(feedVirtualAnchorTarget(g4, { itemIndex: 5, inRowOffset: 20, viewportTop: 104 }), 404 + 20 - 104);
+  // 2-col grid: index 5 is row 2 -> rowTop 708. Same captured place.
+  const g2 = feedVirtualGrid(base({ columns: 2, listOffsetTop: 100 }));
+  assert.equal(feedVirtualAnchorTarget(g2, { itemIndex: 5, inRowOffset: 20, viewportTop: 104 }), 708 + 20 - 104);
+  // A negative viewportTop (the row captured above the viewport) is kept:
+  // the target grows by exactly that amount -- the browse-anchor continuity.
+  assert.equal(feedVirtualAnchorTarget(g2, { itemIndex: 0, inRowOffset: 0, viewportTop: -36 }), 100 + 36);
+  // Missing in-row offset / viewport top default to 0; the target clamps at 0.
+  assert.equal(feedVirtualAnchorTarget(g2, { itemIndex: 0, inRowOffset: null, viewportTop: null }), 100);
+  assert.equal(feedVirtualAnchorTarget(g2, { itemIndex: 0, inRowOffset: 0, viewportTop: 500 }), 0, "clamped at the top");
+  // Out-of-range indices clamp like rowTopForIndex.
+  assert.equal(feedVirtualAnchorTarget(g4, { itemIndex: 999, viewportTop: 0 }), g4.rowTopForIndex(999));
+  assert.equal(feedVirtualAnchorTarget(g4, { itemIndex: -3, viewportTop: 0 }), g4.rowTopForIndex(0));
+});
+
+test("feedVirtualBrowseAnchor locates the viewport-top card in O(1)", () => {
+  const g2 = feedVirtualGrid(base({ columns: 2, listOffsetTop: 100, viewportHeight: 756, totalItems: 48 }));
+  // scrollY 0: the viewport top sits at the content origin -> row 0.
+  const top = feedVirtualBrowseAnchor(g2, { scrollY: 0, listOffsetTop: 100 });
+  assert.equal(top.itemIndex, 0);
+  assert.equal(top.rowIndex, 0);
+  assert.equal(top.inRowOffset, 0);
+  assert.equal(top.viewportTop, 100, "the row's viewport offset");
+  // scrollY 5000: contentTop 4900 -> row 16 -> itemIndex 32; the row's top is
+  // 4964, i.e. 36px ABOVE the viewport -- a negative viewportTop is the
+  // continuity the close landing needs.
+  const deep = feedVirtualBrowseAnchor(g2, { scrollY: 5000, listOffsetTop: 100 });
+  assert.equal(deep.rowIndex, 16);
+  assert.equal(deep.itemIndex, 32);
+  assert.equal(deep.viewportTop, 4964 - 5000);
+  // The last row clamps, never past: 48 items / 2 cols = 24 rows.
+  const bottom = feedVirtualBrowseAnchor(g2, { scrollY: 1e9, listOffsetTop: 100 });
+  assert.equal(bottom.rowIndex, 23);
+  assert.equal(bottom.itemIndex, 46);
+  // An empty grid answers a safe zero anchor.
+  const empty = feedVirtualGrid(base({ totalItems: 0 }));
+  const zero = feedVirtualBrowseAnchor(empty, { scrollY: 300, listOffsetTop: 100 });
+  assert.equal(zero.itemIndex, 0);
+  assert.equal(zero.rowIndex, 0);
+  // Without an explicit origin the snapshot's own rowTopForIndex(0) stands in.
+  const derived = feedVirtualBrowseAnchor(g2, { scrollY: 5000 });
+  assert.equal(derived.itemIndex, deep.itemIndex, "the derived origin matches the explicit one");
+});
+
+test("feedVirtualViewportRowRange covers the viewport rows without overscan", () => {
+  // The engine's window carries the 2-row buffer on both sides ...
+  const win = feedVirtualGrid(base({ columns: 2, listOffsetTop: 100, viewportHeight: 756, scrollY: 5000 }));
+  const range = feedVirtualViewportRowRange(win, 5000, 100);
+  assert.ok(range.startRow >= win.visibleStartRow, "the range starts inside the mounted window");
+  assert.ok(range.endRow <= win.visibleEndRow, "and ends inside it");
+  // ... while the range itself excludes the buffer: at scrollY 5000 the
+  // viewport top is row 16 (contentTop 4900 / 304), the bottom row 18.
+  assert.equal(range.startRow, 16);
+  assert.equal(range.endRow, 19, "ceil(5656/304) = 19 rows cover the bottom");
+  // The indices are row-aligned.
+  assert.equal(range.startIndex, range.startRow * 2);
+  assert.equal(range.endIndex, range.endRow * 2);
+  // An empty grid answers an empty range; a scroll above the list starts at 0.
+  const empty = feedVirtualGrid(base({ totalItems: 0 }));
+  assert.deepEqual(feedVirtualViewportRowRange(empty, 0, 100), { startRow: 0, endRow: 0, startIndex: 0, endIndex: 0 });
+  const above = feedVirtualViewportRowRange(win, -500, 100);
+  assert.equal(above.startRow, 0);
+  // A measured cache entry moves the range with the real geometry.
+  const measured = feedVirtualGrid(base({
+    columns: 2, listOffsetTop: 100, viewportHeight: 756, scrollY: 5000,
+    rowHeightCache: new Map([["k", { rowHeight: 300, rowGap: 12 }]]),
+    cacheKey: "k",
+  }));
+  const mRange = feedVirtualViewportRowRange(measured, 5000, 100);
+  assert.equal(mRange.startRow, Math.floor(4900 / 312), "the measured stride drives the range");
+});
+
+test("ZING-17: the layout signature separates every reflowing preview", () => {
+  const body = sliceMethod(dash, "feedVirtualLayoutKey");
+  const globals = { Number, Math, String, Object };
+  const methods = runInNewContext(`(() => ({ ${body} }))()`, globals);
+  const key = (over = {}) => methods.feedVirtualLayoutKey.call({
+    homeViewMode: "wide",
+    feedVirtualColumns: 4,
+    dualScreenActive: false,
+    isTabletDrawerPreview: false,
+    showMobilePreview: false,
+    previewDrawerSide: "right",
+    viewportWidth: 1101,
+    // The content-width basis: 1101 base, 489 duo-preview (left panel minus
+    // the grid insets), 661 tablet drawer (viewport minus the 440px pane).
+    _feedVirtualContentWidth: () => 1101,
+    ...over,
+  });
+  const baseKey = key();
+  assert.ok(baseKey.includes("|4|"), "the base signature carries the column count");
+  // Duo preview: 2 columns, the -pv marker, and a NARROWER content bucket.
+  const duoPv = key({
+    feedVirtualColumns: 2, dualScreenActive: true, showMobilePreview: true,
+    _feedVirtualContentWidth: () => 489,
+  });
+  assert.match(duoPv, /\|2\|duo-pv/, "duo preview is its own signature");
+  assert.match(duoPv, /\|w8$/, "the duo-preview bucket follows the narrowed content width");
+  assert.notEqual(duoPv, baseKey);
+  // The tablet drawer: -pv + the side marker + the pane-width bucket, and
+  // left != right -- the two sides must not share a height cache.
+  const drawerR = key({
+    isTabletDrawerPreview: true, showMobilePreview: true,
+    _feedVirtualContentWidth: () => 661,
+  });
+  const drawerL = key({
+    isTabletDrawerPreview: true, showMobilePreview: true, previewDrawerSide: "left",
+    _feedVirtualContentWidth: () => 661,
+  });
+  assert.match(drawerR, /-pvR\|w10$/, `drawer right key: ${drawerR}`);
+  assert.match(drawerL, /-pvL\|w10$/, `drawer left key: ${drawerL}`);
+  assert.notEqual(drawerR, drawerL, "the sides do not share a height cache");
+  assert.notEqual(drawerR, baseKey);
+  // The phone overlay does NOT reflow: the signature is unchanged.
+  assert.equal(key({ showMobilePreview: true }), baseKey, "the phone overlay keeps the base signature");
 });

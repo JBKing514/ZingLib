@@ -112,6 +112,25 @@ export function createFeedCoverWindow({
       if (active) observer.observe(node);
       else defer(record, true);
     },
+    // ZING-17: bounded near-release for a freshly mounted virtual window --
+    // the rows INSIDE the viewport must show their real covers at the
+    // landing's first frame instead of waiting for the observer's async
+    // report. No layout reads, idempotent, and unknown / unregistered /
+    // disposed keys are safe no-ops; a queued release of the same record is
+    // cancelled so the cover cannot bounce back to the placeholder behind
+    // the landing.
+    markNear(key) {
+      if (disposed) return;
+      const record = records.get(key);
+      if (!record) return;
+      record.near = true;
+      cancel(record);
+      defer(record, false);
+    },
+    markNearKeys(keys) {
+      if (disposed || !Array.isArray(keys)) return;
+      for (const key of keys) this.markNear(key);
+    },
     pause() {
       if (disposed) return;
       active = false;

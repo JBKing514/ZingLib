@@ -175,6 +175,14 @@ test("useDualScreen measures the layout viewport, not the window viewport", () =
   const src = read("./src/composables/useDualScreen.js");
   assert.match(src, /documentElement\?\.clientWidth \|\| innerWidth/, "the split basis is clientWidth");
   assert.match(src, /dualPanelWidths\(\{ viewport, gap, segments \}\)/, "apply() delegates to the pure function");
+  // A classic scrollbar appearing or disappearing fires no window resize, so
+  // the element the split is measured against must be observed directly --
+  // polling or a fatter timeout would mask the stale-width bug instead.
+  assert.match(src, /typeof ResizeObserver === "function" && document\.documentElement/, "guarded for Node/SSR");
+  assert.match(src, /new ResizeObserver\(/, "the element is observed");
+  assert.match(src, /if \(next !== state\.viewport\) apply\(\);/, "re-split only when the layout width moved");
+  assert.match(src, /ro\.observe\(document\.documentElement\);/, "documentElement is the observed target");
+  assert.doesNotMatch(src, /setInterval\(/, "no polling band-aid over the observer");
 });
 
 // ---------------------------------------------------------------------------
@@ -229,6 +237,13 @@ test("the duo drawer stays an overlay so the content keeps spanning the viewport
   assert.match(sidebar, /from "\.\.\/composables\/useDualScreen"/, "the sidebar knows the duo state");
   assert.match(sidebar, /:temporary="mobile \|\| duoActive"/, "duo forces the overlay drawer");
   assert.match(sidebar, /:rail="effectiveRail"/, "and the width-taking rail is off under duo");
+  // Cold start: the shared drawer store defaults open (right for a permanent
+  // desktop sidebar), so a forced overlay drawer would paint a full-screen
+  // scrim over the first paint. duoActive must put it away immediately; the
+  // store default itself stays untouched for plain desktops.
+  assert.match(sidebar, /watch\(\s*duoActive,\s*\(active\) => \{\s*if \(active && props\.modelValue\) emit\("update:modelValue", false\);\s*\},\s*\{ immediate: true \},\s*\);/, "duo cold start closes the overlay drawer");
+  const layout = read("./src/stores/layoutStore.js");
+  assert.match(layout, /const drawer = ref\(true\);/, "the shared default stays open for permanent desktops");
 });
 
 test("the duo header, reader spread and filter dialogs keep explicit geometry", () => {

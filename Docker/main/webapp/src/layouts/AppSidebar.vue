@@ -76,7 +76,7 @@
 </template>
 
 <script setup>
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { useDualScreen } from "../composables/useDualScreen";
 
@@ -113,6 +113,21 @@ const duoActive = computed(() => dual.isActive.value);
 // label and the toggle itself -- so a duo desktop can never show a toggle that
 // changes nothing, or hide the brand behind a rail that is not there.
 const effectiveRail = computed(() => !mobile.value && !duoActive.value && Boolean(props.rail));
+
+// The shared `drawer` store defaults to open (right for a permanent desktop
+// sidebar), but a forced OVERLAY drawer opening on first paint drops a full
+// screen scrim over the feed -- Vuetify's own isTemporary watcher is not
+// immediate, and a cold direct load never fires the route watcher either. So
+// the moment the duo layout claims the viewport, put the overlay away; the
+// hamburger still opens it, and nav taps / the scrim close it as before.
+// A plain desktop (duoActive false) keeps its permanent drawer open.
+watch(
+  duoActive,
+  (active) => {
+    if (active && props.modelValue) emit("update:modelValue", false);
+  },
+  { immediate: true },
+);
 
 // One tap has to both navigate and put the drawer away. Emitting the route change
 // on its own left the drawer to close itself through the model round-trip, and on

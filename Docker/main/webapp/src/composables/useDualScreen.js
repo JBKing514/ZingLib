@@ -340,6 +340,20 @@ export function useDualScreen() {
       navigator.devicePosture.addEventListener("change", apply);
     }
 
+    // A classic scrollbar appearing or disappearing does NOT fire window
+    // resize: a page that grows a vertical scrollbar (history -> library, a
+    // filter applied, a slow first fetch) would otherwise leave the split on
+    // the old clientWidth and push the feed ~15px past the hinge. Observe the
+    // element the split is measured against, and only re-run when it moved.
+    // Guarded for Node/SSR: no window, no ResizeObserver, nothing observed.
+    if (typeof ResizeObserver === "function" && document.documentElement) {
+      const ro = new ResizeObserver(() => {
+        const next = document.documentElement?.clientWidth || window.innerWidth || 0;
+        if (next !== state.viewport) apply();
+      });
+      ro.observe(document.documentElement);
+    }
+
     // The model arrives asynchronously; re-run once it does so a device that is
     // genuinely a Duo does not need a reload to be recognised.
     detectModel().then((model) => {

@@ -1,0 +1,249 @@
+// ZING-11: the dual-screen feed grid contract. Vuetify 4 gave `.v-row` a CSS
+// gap and dropped the negative-margin gutter, so the old per-cell flex
+// arithmetic ("4 x (100% - hinge) / 4" + one hinge margin) overflowed every
+// row and the fourth card wrapped. The fix is an explicit CSS Grid whose
+// geometry lives in `src/utils/duoFeedGrid.js` and whose panel widths come
+// from `dualPanelWidths` in `useDualScreen.js`. These tests lock that
+// geometry -- tracks, hinge clearance, row/column mapping, preview two-across
+// and the layout-viewport basis -- so the next Vuetify upgrade cannot silently
+// regress it. No Vue runtime needed beyond the module's own imports.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import {
+  DUO_FEED_GAP,
+  DUO_FEED_INSET,
+  duoFeedCellStyle,
+  duoFeedColumn,
+  duoFeedGridStyle,
+} from "./src/utils/duoFeedGrid.js";
+import { dualPanelWidths, DEFAULT_HINGE_CSS } from "./src/composables/useDualScreen.js";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+/** Parse a `gridTemplateColumns` value back into track widths. */
+const tracksOf = (style) => style.gridTemplateColumns.split(" ").map((v) => parseFloat(v));
+
+/** Lay the tracks out left to right from the container inset; returns rects. */
+function layTracks(tracks, gap = DUO_FEED_GAP, inset = DUO_FEED_INSET) {
+  let x = inset;
+  return tracks.map((w) => {
+    const rect = { left: x, right: x + w, width: w };
+    x += w + gap;
+    return rect;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 1. Four-column geometry, preview closed (wide and compact share one row)
+// ---------------------------------------------------------------------------
+
+test("duo tracks give two cards per panel with zero hinge overlap (Duo 2, 1101px)", () => {
+  const style = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27 });
+  // The explicit gap is the module constant -- not Vuetify's --v-col-gap-x/y.
+  assert.equal(style.columnGap, "12px");
+  assert.equal(style.rowGap, "12px");
+  assert.equal(DUO_FEED_GAP, 12);
+  // (537 - 24 inset - 2*12 gaps) / 2 = 244.5 per card track, hinge slot 27.
+  assert.deepEqual(tracksOf(style), [244.5, 244.5, 27, 244.5, 244.5]);
+
+  const rects = layTracks(tracksOf(style));
+  // Track layout: card, card, HINGE, card, card -- the cards are tracks
+  // 0, 1, 3, 4; track 2 is the hinge slot itself.
+  const cards = [rects[0], rects[1], rects[3], rects[4]];
+  // Card 0..1 fully on the left panel; card 2..3 fully on the right.
+  assert.ok(rects[1].right <= 537 + 0.5, `card1.right=${rects[1].right} must stay left of the hinge`);
+  assert.ok(rects[3].left >= 537 + 27 - 0.5, `card2.left=${rects[3].left} must start right of the hinge`);
+  // No card touches the hinge band at all.
+  for (const r of cards) {
+    assert.ok(!(r.left < 537 + 27 && r.right > 537), `track ${r.left}..${r.right} crosses the hinge band`);
+  }
+  // The row fills the container exactly: content starts at x=24 and ends at
+  // clientWidth - 24 = 1077, so the grid never wraps and never leaves slack.
+  const last = rects[rects.length - 1];
+  assert.ok(Math.abs(last.right - (1101 - DUO_FEED_INSET)) < 0.5, `row ends at ${last.right}, expected 1077`);
+});
+
+test("the same geometry holds under a classic scrollbar (clientWidth 1009)", () => {
+  // innerWidth 1024 with a ~15px classic scrollbar: the split must come from
+  // clientWidth (1009), not innerWidth -- otherwise the old code handed out
+  // 498/498 and the content midline drifted ~7.5px off the hinge.
+  const widths = dualPanelWidths({ viewport: 1009, gap: 27 });
+  // NOTE: `widths.gap` is the hinge; the card gap stays the module constant.
+  const style = duoFeedGridStyle({ leftWidth: widths.leftWidth, rightWidth: widths.rightWidth, hinge: widths.gap });
+  // (491 - 24 - 24) / 2 = 221.5 per card track.
+  assert.deepEqual(tracksOf(style), [221.5, 221.5, 27, 221.5, 221.5]);
+  const rects = layTracks(tracksOf(style));
+  assert.ok(rects[1].right <= 491 + 0.5);
+  assert.ok(rects[3].left >= 491 + 27 - 0.5);
+  const last = rects[rects.length - 1];
+  assert.ok(Math.abs(last.right - (1009 - DUO_FEED_INSET)) < 0.5, `row ends at ${last.right}, expected 985`);
+});
+
+test("asymmetric measured panels still keep every card off the hinge", () => {
+  const style = duoFeedGridStyle({ leftWidth: 490, rightWidth: 610, hinge: 30 });
+  // Left: (490 - 24 - 24)/2 = 221. Right: (610 - 24 - 24)/2 = 281.
+  assert.deepEqual(tracksOf(style), [221, 221, 30, 281, 281]);
+  const rects = layTracks(tracksOf(style), DUO_FEED_GAP, DUO_FEED_INSET);
+  const cards = [rects[0], rects[1], rects[3], rects[4]];
+  assert.ok(rects[1].right <= 490 + 0.5);
+  assert.ok(rects[3].left >= 490 + 30 - 0.5);
+  for (const r of cards) {
+    assert.ok(!(r.left < 490 + 30 && r.right > 490), `track ${r.left}..${r.right} crosses the hinge band`);
+  }
+  // The hinge slot itself lands exactly on the physical hinge band.
+  assert.ok(Math.abs(rects[2].left - 490) < 0.5 && Math.abs(rects[2].right - 520) < 0.5);
+  // Row ends at clientWidth - inset: 490 + 610 + 30 - 24 = 1106.
+  const last = rects[rects.length - 1];
+  assert.ok(Math.abs(last.right - (490 + 610 + 30 - DUO_FEED_INSET)) < 0.5);
+});
+
+test("every card pins to an explicit column and row, four per row, period 4", () => {
+  // 4n+1 -> col 1, 4n+2 -> col 2, 4n+3 -> col 4 (past the hinge slot),
+  // 4n+4 -> col 5. Track 3 stays empty for the hinge.
+  const expected = [1, 2, 4, 5];
+  for (let i = 0; i < 12; i += 1) {
+    const cell = duoFeedCellStyle(i, { dualScreen: true });
+    assert.equal(cell.gridColumn, String(expected[i % 4]), `index ${i} column`);
+    assert.equal(cell.gridRow, String(Math.floor(i / 4) + 1), `index ${i} row`);
+    // `min-width: 0` is what keeps a long history subtitle inside its track.
+    assert.equal(cell.minWidth, "0px");
+    assert.equal(cell.maxWidth, "none");
+    assert.equal(cell.flex, undefined, "no flex basis may survive");
+    assert.equal(cell.marginLeft, undefined, "no hinge margin-left may survive");
+  }
+  assert.equal(duoFeedColumn(0), 1);
+  assert.equal(duoFeedColumn(2), 4);
+  assert.equal(duoFeedColumn(4), 1, "the cycle repeats with period 4");
+  assert.equal(duoFeedColumn(-3), 1, "negative indices clamp to the first card");
+});
+
+test("non-dual rows keep Vuetify's responsive columns untouched", () => {
+  assert.equal(duoFeedCellStyle(0, { dualScreen: false }), null);
+  assert.equal(duoFeedCellStyle(5), null);
+});
+
+// ---------------------------------------------------------------------------
+// 2. Preview open: two columns side by side inside the left panel
+// ---------------------------------------------------------------------------
+
+test("preview-open row is two explicit columns, never implicit tracks", () => {
+  const style = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, preview: true });
+  assert.equal(style.gridTemplateColumns, "repeat(2, minmax(0, 1fr))");
+  assert.equal(style.columnGap, "12px");
+  assert.equal(style.rowGap, "12px");
+  // The per-cell style must NOT name a column: emitting 4/5 would grow
+  // implicit tracks and stack the cards again.
+  const cell = duoFeedCellStyle(0, { dualScreen: true, preview: true });
+  assert.equal(cell.gridColumn, undefined);
+  assert.equal(cell.gridRow, undefined);
+  assert.equal(cell.minWidth, "0px");
+
+  // `.duo-feed-left` caps the row at leftWidth - 48 = 489; two cards plus the
+  // explicit gap fit exactly, so card 1 sits BESIDE card 0, never below it.
+  const rowWidth = 537 - DUO_FEED_INSET * 2;
+  const cardWidth = (rowWidth - DUO_FEED_GAP) / 2;
+  assert.equal(cardWidth, 238.5);
+  assert.ok(DUO_FEED_INSET + 2 * cardWidth + DUO_FEED_GAP <= 537 + 0.5, "card 1 must stay left of the hinge");
+});
+
+// ---------------------------------------------------------------------------
+// 3. Panel widths come from the layout viewport (classic-scrollbar fix)
+// ---------------------------------------------------------------------------
+
+test("dualPanelWidths splits the layout viewport, measured segments win", () => {
+  // Classic desktop scrollbar: innerWidth 1024, clientWidth 1009 -> 491/491.
+  const wide = dualPanelWidths({ viewport: 1009, gap: 27 });
+  assert.deepEqual(wide, { gap: 27, leftWidth: 491, rightWidth: 491, measured: false });
+  // Surface Duo 2: overlay scrollbar, innerWidth == clientWidth == 1101.
+  const duo = dualPanelWidths({ viewport: 1101, gap: 27 });
+  assert.deepEqual(duo, { gap: 27, leftWidth: 537, rightWidth: 537, measured: false });
+  // A measured segment pair wins outright, hinge included, asymmetric.
+  const seg = dualPanelWidths({
+    viewport: 1101,
+    gap: 27,
+    segments: [{ left: 0, right: 490, width: 490 }, { left: 520, right: 1130, width: 610 }],
+  });
+  assert.deepEqual(seg, { gap: 30, leftWidth: 490, rightWidth: 610, measured: true });
+  // Degenerate inputs stay sane.
+  assert.deepEqual(dualPanelWidths({ viewport: 0 }), { gap: 27, leftWidth: 0, rightWidth: 0, measured: false });
+  assert.equal(DEFAULT_HINGE_CSS, 27);
+});
+
+test("useDualScreen measures the layout viewport, not the window viewport", () => {
+  const src = read("./src/composables/useDualScreen.js");
+  assert.match(src, /documentElement\?\.clientWidth \|\| innerWidth/, "the split basis is clientWidth");
+  assert.match(src, /dualPanelWidths\(\{ viewport, gap, segments \}\)/, "apply() delegates to the pure function");
+});
+
+// ---------------------------------------------------------------------------
+// 4. The dashboard wires the helpers in and drops the old flex arithmetic
+// ---------------------------------------------------------------------------
+
+test("the dashboard feeds the grid helpers and the old formulas are gone", () => {
+  const dash = read("./src/views/DashboardScopePage.vue");
+  assert.match(dash, /from "\.\.\/utils\/duoFeedGrid"/, "the row imports the grid helpers");
+  assert.match(dash, /'duo-feed-grid': dualScreenActive/, "the row carries the grid class on a dual screen");
+  assert.match(dash, /:style="duoFeedGridStyle\(\)"/, "the row carries the inline grid style");
+  // Old per-cell arithmetic: no flex basis, no 12px preview basis, no hinge
+  // margin-left. The 0.02px fudge and the `index % 4 === 2` margin are gone.
+  assert.doesNotMatch(dash, /calc\(\(100% - \$\{gap\}px\) \/ 4/, "old 4-column flex basis");
+  assert.doesNotMatch(dash, /calc\(\(100% - 12px\) \/ 2/, "old 2-column preview flex basis");
+  assert.doesNotMatch(dash, /marginLeft: index % 4 === 2/, "old hinge margin-left");
+});
+
+test("the grid class keeps its structural fallback and the preview cap", () => {
+  const dash = read("./src/views/DashboardScopePage.vue");
+  assert.match(dash, /\.duo-feed-grid\s*\{[^}]*display:\s*grid/, "scoped CSS fallback: display grid");
+  assert.match(dash, /\.duo-feed-grid\s*\{[^}]*column-gap:\s*12px/, "scoped CSS fallback: explicit column gap");
+  assert.match(dash, /\.duo-feed-grid\s*\{[^}]*row-gap:\s*12px/, "scoped CSS fallback: explicit row gap");
+  assert.match(
+    dash,
+    /\.duo-feed-left\s*\{[^}]*max-width:\s*calc\(var\(--duo-left-width, 100%\) - 48px\)/,
+    "the preview-open row still narrows to the left panel",
+  );
+});
+
+test("the bottom affordances stay on the left panel on a dual screen", () => {
+  const dash = read("./src/views/DashboardScopePage.vue");
+  // `[^>]*` tolerates the attribute order; `v-else` must stay the first
+  // attribute so the paging test's `/<FeedPager\s+v-else/` still matches.
+  assert.match(dash, /<FeedPager\s+v-else[^>]*duo-left-band/, "the page bar is banded to the left panel");
+  assert.match(
+    dash,
+    /<FeedPullToPage\s+v-if="feedPaged && feedPullToPage && feedCanNext"[^>]*duo-left-band/,
+    "the pull gesture is banded to the left panel too",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 5. The rest of the duo chain keeps its explicit geometry (audit anchors)
+// ---------------------------------------------------------------------------
+
+test("the duo header, reader spread and filter dialogs keep explicit geometry", () => {
+  const dash = read("./src/views/DashboardScopePage.vue");
+  assert.match(
+    dash,
+    /\.duo-header\s*\{[^}]*grid-template-columns:\s*1fr 1fr var\(--duo-hinge, 27px\) 1fr 1fr/,
+    "the header is still an explicit 5-track grid",
+  );
+  assert.match(dash, /\.duo-detail-right\s*\{[^}]*--tablet-preview-pane-width:\s*var\(--duo-right-width, 50%\)/, "the drawer still fills the right panel");
+
+  const css = read("./src/styles/app.css");
+  assert.match(
+    css,
+    /html\.duo-active \.paged-spread\.double\s*\{[^}]*gap:\s*var\(--duo-hinge, 27px\)/,
+    "the reader double spread keeps the hinge as its gap",
+  );
+  assert.match(
+    css,
+    /html\.duo-active \.paged-spread\.double > \.reader-image\s*\{[^}]*min-width:\s*0/,
+    "the reader pages may shrink into their halves",
+  );
+  assert.match(
+    css,
+    /html\.duo-active \.home-filter-overlay > \.home-filter-content[^{]*\{[^}]*width:\s*calc\(var\(--duo-left-width\) - 32px\)/,
+    "the filter dialog still belongs to the left panel",
+  );
+});

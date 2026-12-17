@@ -203,7 +203,7 @@
             </v-list-item>
           </v-list>
 
-          <v-row v-else :class="{ 'duo-feed-left': dualScreenActive && showMobilePreview }">
+          <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
               <v-col
                v-for="(item, itemIndex) in filteredHomeItems"
                 :key="item.id"
@@ -278,6 +278,7 @@
           </div>
           <FeedPager
             v-else
+            :class="{ 'duo-left-band': dualScreenActive }"
             :visible="!isPlaceholderHomeTab()"
             :page="feedPage"
             :page-size="feedPageSize"
@@ -294,6 +295,7 @@
                top of it, and it is only offered while there is a next page. -->
           <FeedPullToPage
             v-if="feedPaged && feedPullToPage && feedCanNext"
+            :class="{ 'duo-left-band': dualScreenActive }"
             :next-page="feedPage + 1"
             :busy="activeHomeState.loading"
             :t="t"
@@ -742,6 +744,7 @@ import {
 import { getCategoryLabel } from "../utils/categoryPresets";
 import { mergeMetaEditIntoItem } from "../utils/metaEditMerge";
 import { galleryPickerLayout } from "../utils/galleryPickerLayout";
+import { duoFeedCellStyle, duoFeedGridStyle as buildDuoFeedGridStyle } from "../utils/duoFeedGrid";
 
 import { createFeedCoverWindow, FEED_THUMB_PLACEHOLDER } from "../utils/feedCoverWindow";
 import FeedCoverImage from "../components/FeedCoverImage.vue";
@@ -1254,42 +1257,35 @@ export default {
       if (item?._thumbDeferred || event?.target?.getAttribute("src") === FEED_THUMB_PLACEHOLDER) return;
       this.onImageError(item);
     },
-    /* Four cards per row across a dual screen: two on each panel, with the
-       physical hinge held open between the second and the third.
+    /* Dual-screen feed geometry lives in utils/duoFeedGrid.js, not here: an
+       explicit CSS Grid with fixed tracks, a hinge slot and one explicit gap.
 
-       An even split, because the hinge sits at the middle of the viewport and
-       the feed occupies the whole viewport -- the sidebar is an overlay and
-       takes no space away from the row. Four columns of (100% - hinge) / 4 plus
-       one hinge of margin add up to exactly 100%, so the row still wraps after
-       the fourth card, and `index % 4 === 2` puts the gap at the start of every
-       row rather than only the first.
-
-       Inline styles, because the class-based versions lost: `v-col` carries
-       `flex: 0 0 25%` / `max-width: 25%`, and a scoped `:deep(.v-col)` rule
-       failed to beat them both as a grid and as flex. */
-    feedCellStyle(index) {
+       Vuetify 4 gave `.v-row` a 24px column-gap and dropped the old
+       negative-margin gutter, so the previous "4 x (100% - hinge) / 4 plus one
+       hinge margin" flex arithmetic overflowed every row by three gaps -- the
+       fourth card wrapped and every later row staggered left, with cards 1/4
+       straddling the physical hinge. The inline grid styles below beat
+       `.v-row`'s flex/gap regardless of Vuetify's defaults; the per-cell
+       styles pin each card to its column and row so nothing can auto-place
+       into the hinge track. Non-dual rows return null and keep Vuetify's
+       responsive columns untouched. */
+    duoFeedGridStyle() {
       if (!this.dualScreenActive) return null;
-      const gap = Number(dualScreen.state.gap) || 27;
-      // Detail open: the right panel belongs to the card, so the feed is two
-      // across inside the left one (the row narrows via `.duo-feed-left`).
-      if (this.showMobilePreview) {
-        return {
-          flex: "0 0 calc((100% - 12px) / 2 - 0.02px)",
-          maxWidth: "none",
-          minWidth: "0px",
-        };
-      }
-      return {
-        flex: `0 0 calc((100% - ${gap}px) / 4 - 0.02px)`,
-        maxWidth: "none",
-        // `min-width: 0` is what makes the four-up arithmetic hold. Without it a
-        // flex item refuses to shrink below its content, and the history feed
-        // proves it: its subtitle ("Local - 2026/11/03 14:18 - action - 8P") is
-        // long enough to force one cell 9px wider, which pushed the fourth card
-        // onto the next row and staggered everything after it.
-        minWidth: "0px",
-        marginLeft: index % 4 === 2 ? `${gap}px` : null,
-      };
+      const st = dualScreen.state;
+      return buildDuoFeedGridStyle({
+        leftWidth: st.leftWidth,
+        rightWidth: st.rightWidth,
+        hinge: st.gap,
+        // Detail open: the right panel belongs to the card, so the feed is two
+        // across inside the left one (the row narrows via `.duo-feed-left`).
+        preview: this.showMobilePreview,
+      });
+    },
+    feedCellStyle(index) {
+      return duoFeedCellStyle(index, {
+        dualScreen: this.dualScreenActive,
+        preview: this.showMobilePreview,
+      });
     },
     // Uploading galleries lives in the toolbox file manager, not on the feed, so
     // the empty-library state has to hand the user the path to it -- otherwise
@@ -3288,10 +3284,11 @@ export default {
 /* Dual-screen header: the controls form one band across the hinge instead of
    crowding into the left panel and leaving the right one empty.
 
-   Six tracks -- two per panel plus the hinge -- so the four groups land in a
-   2 x 2 arrangement: the search field above two equal-width action buttons on
-   the left, the view toggle above the switch row on the right. The hinge track
-   is what keeps the two halves visually separate without any spacer element.
+   Five tracks -- two per panel plus the hinge between -- so the four groups
+   land in a 2 x 2 arrangement: the search field above two equal-width action
+   buttons on the left, the view toggle above the switch row on the right. The
+   hinge track is what keeps the two halves visually separate without any
+   spacer element.
 
    `.home-search-row` uses `display: contents`, which is the whole trick: sort
    and filter live inside that row for the single-panel layout, and dissolving
@@ -3374,9 +3371,35 @@ export default {
   --tablet-preview-pane-width: var(--duo-right-width, 50%);
 }
 
-/* With the detail open the feed narrows to the left panel and reads two across,
-   which is what the layout promises: galleries on one screen, the card on the
-   other. */
+/* Dual-screen feed grid: tracks, hinge slot and gaps come from
+   `duoFeedGridStyle()` as inline styles, which take the row over from
+   `.v-row` entirely -- no dependence on Vuetify 4's `--v-col-gap-x/y`, so a
+   density or gap change cannot break the four-across arithmetic again. These
+   class rules are the structural fallback (display/gap); they carry no
+   geometry of their own. Unlayered scoped CSS beats Vuetify's
+   `@layer vuetify-components` `.v-row { display: flex }`. */
+.duo-feed-grid {
+  display: grid;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: stretch;
+  justify-items: stretch;
+  column-gap: 12px;
+  row-gap: 12px;
+}
+
+/* Vuetify 4 keeps `max-width: 100%` and size-class flex remnants on `.v-col`;
+   under `display: grid` the flex parts are inert, but the inline per-cell
+   `min-width: 0` / `max-width: none` (and this rule as backup) keep a long
+   title or history subtitle from forcing a cell past its track. */
+.duo-feed-grid > :deep(.v-col) {
+  min-width: 0;
+  max-width: none;
+}
+
+/* With the detail open the feed narrows to the left panel and reads two
+   across -- two explicit columns from `duoFeedGridStyle({ preview: true })`,
+   not the old flex basis that overflowed by one gap and collapsed to one. */
 .duo-feed-left {
   max-width: calc(var(--duo-left-width, 100%) - 48px);
 }

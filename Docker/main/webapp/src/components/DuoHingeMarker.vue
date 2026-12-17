@@ -107,7 +107,9 @@ const label = computed(() => {
   return [
     `双屏 ${s.reason || "-"}`,
     s.model ? `型号 ${s.model}` : (s.secure ? "型号未知" : "非安全上下文"),
-    `视口 ${s.viewport}`,
+    // The split basis is the layout content width (clientWidth), not the
+    // window width -- a classic scrollbar would otherwise skew the readout.
+    `内容宽 ${s.viewport}`,
     `铰链 ${s.gap}`,
     `左 ${s.leftWidth}`,
     `右 ${s.rightWidth}`,

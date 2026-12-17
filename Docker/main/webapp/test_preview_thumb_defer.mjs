@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { ref } from "vue";
+import { createRenderer, h, nextTick, ref, Transition } from "vue";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const SRC = read("./src/components/dashboard/PreviewCard.vue");
@@ -36,8 +36,14 @@ function sliceFn(source, name) {
 const NAMES = [
   "armThumbLoad", "cancelThumbLoad", "scheduleWarmLoadTimer",
   "warmLoadInBackground", "loadThumbs", "buildThumbItems", "clearWarmLoadTimer",
-  "onActiveChange",
 ];
+
+// The REAL close trigger: Vue unmounts the pane subtree synchronously when the
+// parent's `v-if` flips (the leave transition only delays the DOM removal), so
+// the component's `onBeforeUnmount` body IS the close-window cancel. Slice it
+// out of the SFC and run it in the harness to prove what the close actually
+// does -- no dead `active`-prop path involved.
+const UNMOUNT_BODY = SRC.match(/onBeforeUnmount\(\(\) => \{([\s\S]*?)\n\}\);/)[1];
 
 /** Let every queued microtask run (the async load paths await promises). */
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -80,10 +86,12 @@ function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: 
   let timer = null;
   let cancelled = false;
   let abort = null;
+  let ratingTimer = 0;
   Object.defineProperty(env, "loadGeneration", { get: () => generation, set: (v) => { generation = v; }, configurable: true, enumerable: true });
   Object.defineProperty(env, "warmLoadTimer", { get: () => timer, set: (v) => { timer = v; }, configurable: true, enumerable: true });
   Object.defineProperty(env, "thumbCancelled", { get: () => cancelled, set: (v) => { cancelled = v; }, configurable: true, enumerable: true });
   Object.defineProperty(env, "thumbAbort", { get: () => abort, set: (v) => { abort = v; }, configurable: true, enumerable: true });
+  Object.defineProperty(env, "ratingPaintTimer", { get: () => ratingTimer, set: (v) => { ratingTimer = v; }, configurable: true, enumerable: true });
   const globals = {};
   for (const key of Object.keys(env)) {
     // Both directions: the sliced functions ASSIGN the mutable lets
@@ -95,7 +103,7 @@ function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: 
     });
   }
   const fns = runInNewContext(
-    `(() => { ${NAMES.map((n) => sliceFn(SRC, n)).join("\n")}\n return { ${NAMES.join(", ")} }; })()`,
+    `(() => { ${NAMES.map((n) => sliceFn(SRC, n)).join("\n")}\n function onBeforeUnmountEntry() {${UNMOUNT_BODY}}\n return { ${NAMES.join(", ")}, onBeforeUnmountEntry }; })()`,
     globals,
   );
   return {
@@ -197,59 +205,46 @@ test("the dashboard passes a positive defer to every real preview pane", () => {
   // The cover stays the first-frame priority: eager, high priority, async decode.
   assert.match(SRC, /class="preview-cover"[\s\S]{0,220}decoding="async"[\s\S]{0,80}fetchpriority="high"/);
 });
-// --- ZING-18: the close-window hardening ------------------------------------
-// The mobile pane unmounts only AFTER its 240ms leave transition, so the
-// deferred strip timer and the manifest fallback could keep fetching behind a
-// closing pane. The parent now forwards the pane's open state (`active`);
-// `false` cancels at the close itself and the in-flight manifest request is
-// aborted, not just its late answer retired.
+// --- ZING-18: the close-window cancel, on its REAL trigger path -------------
+// Review round 1 proved the `active`-prop path was dead code: when the parent's
+// `v-if` flips to false, Vue runs the subtree's unmount hooks SYNCHRONOUSLY
+// (the leave transition only delays the DOM removal), so `onBeforeUnmount` --
+// not a prop watcher -- is the close-window cancel. These tests pin that path:
+// the sliced `onBeforeUnmount` body (timer clear + generation bump + manifest
+// abort + late-answer drop), the runtime lifecycle itself (hooks at the flip,
+// DOM at leave end), and the absence of the dead prop path.
 
-test("active=false soft-cancels at the close itself: loads stop, the strip waits for unmount", () => {
-  const h = makeHarness({ deferThumbLoadMs: 240 });
-  h.fns.armThumbLoad.call(null);
-  const pending = h.state.timers[0];
-  const genBefore = h.generation;
-  h.fns.onActiveChange.call(null, false);
-  assert.equal(pending.cleared, true, "the pending defer timer is cleared on close");
-  assert.ok(h.generation > genBefore, "the close bumps the generation: late answers are dropped");
-  assert.equal(h.cancelled, true, "the grid is marked cancelled -- no re-arm until active returns");
-  // The leaving pane keeps its mounted strip: emptying it inside the close
-  // landing's own frame cost the duo N=1,000 close rAF2 ~79ms (probed), so
-  // the removal patch waits for the unmount -- which still zeroes it.
-  assert.equal(h.refs.deferLoadingActive.value, true, "the leaving pane keeps its shimmer");
-  h.fns.cancelThumbLoad.call(null); // the onBeforeUnmount path
-  assert.equal(h.refs.deferLoadingActive.value, false);
-  assert.equal(h.refs.thumbItems.value.length, 0);
-  assert.equal(h.refs.renderedCount.value, 0);
-  assert.equal(h.refs.initialThumbLoading.value, false);
-});
+test("the real unmount entry cancels every close-window load (timer, manifest, late answers)", () => {
+  // (a) a pending defer timer at the close flip
+  const h1 = makeHarness({ deferThumbLoadMs: 240 });
+  h1.fns.armThumbLoad.call(null);
+  const pending = h1.state.timers[0];
+  const gen = h1.generation;
+  h1.fns.onBeforeUnmountEntry.call(null);
+  assert.equal(pending.cleared, true, "the pending defer timer dies at the close flip");
+  assert.ok(h1.generation > gen, "the generation bumps: late answers are dropped");
+  assert.equal(h1.refs.deferLoadingActive.value, false);
+  assert.equal(h1.refs.thumbItems.value.length, 0);
+  assert.equal(h1.refs.renderedCount.value, 0);
 
-test("active=false aborts the in-flight manifest at the close", async () => {
-  const h = makeHarness({ deferThumbLoadMs: 240, item: { source: "works", arcid: "c9", page_count: 0 } });
-  h.state.manifestImpl = () => new Promise((resolve) => { h.state.resolveManifest = resolve; });
-  h.fns.armThumbLoad.call(null);
-  h.state.timers[0].cb(); // the defer timer fires: the manifest fallback starts
-  await tick();
-  assert.equal(h.state.manifestCalls.length, 1);
-  const signal = h.state.lastManifestConfig?.signal;
-  assert.ok(signal, "the manifest request carries an abort signal");
-  h.fns.onActiveChange.call(null, false);
-  assert.equal(signal.aborted, true, "the close retires the in-flight request itself");
-  h.state.resolveManifest({ page_count: 7 }); // the late answer lands on the soft-cancelled pane
-  await tick();
-  assert.equal(h.refs.thumbItems.value.length, 0, "the stale generation drops the late answer");
-});
-
-test("active=true re-arms a soft-cancelled grid from a clean loading state", () => {
-  const h = makeHarness({ deferThumbLoadMs: 240 });
-  h.fns.armThumbLoad.call(null);
-  h.fns.onActiveChange.call(null, false); // soft cancel: flags may be mid-flight
-  h.fns.onActiveChange.call(null, true);  // re-open before the unmount
-  assert.equal(h.state.timers.length, 2, "re-opening re-arms the deferred strip");
-  assert.equal(h.state.timers[1].ms, 240);
-  assert.equal(h.cancelled, false);
-  assert.equal(h.refs.deferLoadingActive.value, true);
-  assert.equal(h.refs.initialThumbLoading.value, false, "the re-arm starts from clean flags");
+  // (b) an in-flight manifest request at the close flip
+  const h2 = makeHarness({ deferThumbLoadMs: 240, item: { source: "works", arcid: "c9", page_count: 0 } });
+  h2.state.manifestImpl = () => new Promise((resolve) => { h2.state.resolveManifest = resolve; });
+  h2.fns.armThumbLoad.call(null);
+  h2.state.timers[0].cb(); // the defer timer fires: the manifest fallback starts
+  return tick().then(() => {
+    assert.equal(h2.state.manifestCalls.length, 1);
+    const signal = h2.state.lastManifestConfig?.signal;
+    assert.ok(signal, "the manifest request carries an abort signal");
+    h2.fns.onBeforeUnmountEntry.call(null);
+    assert.equal(signal.aborted, true, "the in-flight manifest request is retired at the close flip");
+    h2.state.resolveManifest({ page_count: 7 }); // the late answer lands on the closed pane
+    return tick();
+  }).then(() => {
+    assert.equal(h2.refs.thumbItems.value.length, 0, "the stale generation drops the late answer");
+    assert.equal(h2.refs.renderedCount.value, 0);
+    assert.equal(h2.refs.initialThumbLoading.value, false);
+  });
 });
 
 test("cancelThumbLoad aborts the in-flight manifest REQUEST, not just its answer", async () => {
@@ -270,11 +265,99 @@ test("cancelThumbLoad aborts the in-flight manifest REQUEST, not just its answer
   assert.equal(h.refs.initialThumbLoading.value, false);
 });
 
-test("the component watches `active` and the mobile pane binds it", () => {
-  assert.match(SRC, /watch\(\(\) => props\.active, \(next\) => onActiveChange\(next\)\)/);
-  assert.match(SRC, /active: \{ type: Boolean, default: true \}/);
-  assert.match(DASH, /:active="showMobilePreview"/);
-  // The desktop hover ghost keeps the default (immediate, no late unmount).
-  const ghost = DASH.slice(DASH.indexOf("desktop-hover-ghost"), DASH.indexOf("<transition"));
-  assert.doesNotMatch(ghost, /:active=/);
+test("the dead `active`-prop path is gone; both exit entries cancel through cancelThumbLoad", () => {
+  assert.doesNotMatch(SRC, /active: \{ type: Boolean/, "no dead prop left");
+  assert.doesNotMatch(SRC, /onActiveChange/, "no dead handler left");
+  assert.doesNotMatch(DASH, /:active="/, "the pane forwards no open-state prop");
+  // The close/exit entries that DO run: unmount and KeepAlive deactivate.
+  assert.match(SRC, /onBeforeUnmount\(\(\) => \{\s*cancelThumbLoad\(\)/);
+  assert.match(SRC, /onDeactivated\(\(\) => \{\s*cancelThumbLoad\(\)/);
+  assert.match(SRC, /thumbAbort\.abort\(\)/);
+});
+
+test("Vue runs the pane's unmount hooks at the v-if flip; the leave transition only delays the DOM removal", async () => {
+  // The runtime fact behind the whole close-window design: when the parent's
+  // `v-if` flips to false inside a <transition>, runtime-core unmounts the
+  // child subtree SYNCHRONOUSLY (beforeUnmount/unmounted run in that patch);
+  // only the element's DOM removal waits for the leave hook. That is why the
+  // SFC's `onBeforeUnmount -> cancelThumbLoad` is the real close trigger.
+  if (!globalThis.requestAnimationFrame) {
+    globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
+  }
+  if (!globalThis.getComputedStyle) {
+    globalThis.getComputedStyle = () => ({
+      transitionDelay: "", transitionDuration: "", transitionProperty: "", transitionTimingFunction: "",
+      animationDelay: "", animationDuration: "", animationName: "", animationTimingFunction: "",
+      getPropertyValue: () => "",
+    });
+  }
+  const doc = { body: { offsetHeight: 0 } };
+  const makeNode = (tag) => ({
+    tag, children: [], parent: null, class: "", ownerDocument: doc,
+    classList: { add() {}, remove() {}, contains: () => false },
+  });
+  const nodeOps = {
+    createElement: (tag) => makeNode(tag),
+    createText: (text) => ({ ...makeNode("#text"), text }),
+    createComment: (text) => ({ ...makeNode("#comment"), text }),
+    setText: (node, text) => { node.text = text; },
+    setElementText: (node, text) => { node.text = text; node.children = []; },
+    insert: (child, parent, anchor) => {
+      child.parent = parent;
+      const i = anchor ? parent.children.indexOf(anchor) : -1;
+      if (i >= 0) parent.children.splice(i, 0, child);
+      else parent.children.push(child);
+    },
+    remove: (child) => {
+      const p = child.parent;
+      if (p) {
+        const i = p.children.indexOf(child);
+        if (i >= 0) p.children.splice(i, 1);
+        child.parent = null;
+      }
+    },
+    parentNode: (node) => node.parent,
+    nextSibling: (node) => {
+      const p = node.parent;
+      if (!p) return null;
+      return p.children[p.children.indexOf(node) + 1] || null;
+    },
+    querySelector: () => null,
+    setScopeId: () => {},
+    // generic host patch: class/style/attrs land directly on the node object
+    patchProp: (el, key, prev, next) => { el[key] = next; },
+  };
+  const renderer = createRenderer(nodeOps);
+  const events = [];
+  const Child = {
+    beforeUnmount() { events.push("beforeUnmount"); },
+    unmounted() { events.push("unmounted"); },
+    render() { return h("div", { class: "pane-child" }, "child"); },
+  };
+  const open = ref(true);
+  const Root = {
+    render() {
+      return h(Transition, { name: "pane", duration: 240 }, {
+        default: () => (open.value ? [h(Child, { key: "c" })] : [h("span", { key: "s" }, "s")]),
+      });
+    },
+  };
+  const rootEl = makeNode("root");
+  renderer.createApp(Root).mount(rootEl);
+  const findByClass = (node, cls) => {
+    if (node.class === cls) return node;
+    for (const child of node.children || []) {
+      const hit = findByClass(child, cls);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  assert.ok(findByClass(rootEl, "pane-child"), "the pane is mounted");
+  open.value = false;
+  await nextTick();
+  assert.deepEqual(events, ["beforeUnmount", "unmounted"],
+    "the unmount hooks run in the flip's own patch -- not at leave end");
+  assert.ok(findByClass(rootEl, "pane-child"), "the leave transition keeps the DOM until it ends");
+  await new Promise((r) => setTimeout(r, 400)); // the 240ms leave completes
+  assert.equal(findByClass(rootEl, "pane-child"), null, "the DOM removal lands at leave end");
 });

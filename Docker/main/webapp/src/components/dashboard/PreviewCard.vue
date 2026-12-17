@@ -187,12 +187,6 @@ const props = defineProps({
   itemRatingValue: { type: Function, default: null },
   allowDeleteLocal: { type: Boolean, default: false },
   deferThumbLoadMs: { type: Number, default: 0 },
-  // ZING-18: the mobile pane unmounts only AFTER its leave transition --
-  // `onBeforeUnmount` fires ~240ms too late to stop the deferred thumb timer
-  // or an in-flight manifest from fetching page images behind a closing pane.
-  // The parent passes the pane's open state; `false` cancels immediately.
-  // The desktop hover ghost never passes it (default `true`, no late unmount).
-  active: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated", "quick-add-tag"]);
@@ -556,10 +550,13 @@ function cancelThumbLoad() {
   loadGeneration += 1;
   thumbCancelled = true;
   clearWarmLoadTimer();
-  // ZING-18: retire the in-flight manifest REQUEST too -- a pane closing
-  // through its leave transition keeps this component mounted, and without
-  // the abort the fetch (and the page images it would trigger) kept the
-  // mobile connection pool busy behind an already-closed pane.
+  // ZING-18: retire the in-flight manifest REQUEST too. The mobile pane's
+  // `v-if` flip unmounts this component SYNCHRONOUSLY at the close (Vue runs
+  // the unmount hooks immediately; only the DOM removal waits for the leave
+  // transition), so `onBeforeUnmount`/`onDeactivated`/the item switch all
+  // reach this abort at the close itself -- without it the manifest fetch
+  // (and the page images it would trigger) kept the mobile connection pool
+  // busy behind an already-closed pane.
   if (thumbAbort) {
     try {
       thumbAbort.abort();
@@ -575,42 +572,10 @@ function cancelThumbLoad() {
   deferLoadingActive.value = false;
 }
 
-// ZING-18: the pane-close signal. `false` retires the LOADS at the exact
-// moment the close begins (not 240ms later, when the leave transition
-// finally unmounts this still-mounted component); `true` re-arms a cancelled
-// grid the same way `onActivated` does.
-function onActiveChange(next) {
-  if (next === false) {
-    // SOFT cancel: the pending defer timer, the in-flight manifest request
-    // and any further strip work stop here -- but the already-mounted strip
-    // nodes stay until the component unmounts. Emptying them inside the
-    // close landing's own frame put the removal patch (~18 thumb rows on
-    // the duo's 2753x1890 surface) inside the measured close rAF2: probed
-    // at N=1,000 it cost the landing ~79ms (224ms vs 145ms for a close
-    // before the strip mounted) and pushed the close gate over the line.
-    // The full `cancelThumbLoad` (rows zeroed) still runs on unmount, on
-    // deactivation and on every item switch -- the removal simply lands
-    // where ZING-17's converged gates measured it: outside the landing.
-    loadGeneration += 1;
-    thumbCancelled = true;
-    clearWarmLoadTimer();
-    if (thumbAbort) {
-      try {
-        thumbAbort.abort();
-      } catch {
-        // An already-settled controller: nothing to retire.
-      }
-      thumbAbort = null;
-    }
-    return;
-  }
-  if (thumbCancelled) armThumbLoad();
-}
-
 function armThumbLoad() {
   thumbCancelled = false;
-  // Idempotent re-arm: a soft-cancelled pane (active=false kept the mounted
-  // strip but stopped its loads) re-arms from a clean loading state.
+  // Idempotent re-arm: the activation / item-switch paths cancel before
+  // arming, so a re-arm always starts from clean loading flags.
   initialThumbLoading.value = false;
   thumbLoading.value = false;
   deferLoadingActive.value = false;
@@ -760,11 +725,6 @@ watch(
   },
   { immediate: true },
 );
-
-// ZING-18: the mobile pane's close starts here -- `v-if` keeps this component
-// mounted through the leave transition, so the parent forwards the pane's open
-// state and the cancel fires on the close itself instead of at unmount.
-watch(() => props.active, (next) => onActiveChange(next));
 
 // DashboardPage sits under <KeepAlive include="DashboardPage">, so entering the
 // reader deactivates this card rather than unmounting it -- and Vue propagates

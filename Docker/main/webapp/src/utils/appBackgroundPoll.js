@@ -168,9 +168,14 @@ export function createBackgroundPollChannel({
       clearPending();
     },
     resume() {
-      // Only from a paused state: repeated visible events must not re-enter
-      // and stack refresh rounds.
-      if (!paused) return;
+      // Only a RUNNING channel resumes from a paused state: a channel that
+      // never started (login/auth gate still up) or was stopped (logout) must
+      // not fire a round when the page turns visible again -- the request
+      // goes out inside `tick()` before the enabled check could bite, and an
+      // unauthenticated poll would answer 401 and re-trigger the auth gate.
+      // Repeated visible events on a running, non-paused channel stay no-ops
+      // so they cannot stack refresh rounds.
+      if (!enabled || !paused) return;
       paused = false;
       idleCount = 0;
       hot = false;

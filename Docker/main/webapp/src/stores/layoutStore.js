@@ -138,9 +138,12 @@ export const useLayoutStore = defineStore("layout", () => {
       // every round while work runs (or while an idle round re-dismisses).
       // Identical content must NOT rebuild the reactive array -- a new id /
       // new object / re-order would re-render the notice center for nothing.
-      // The id and position stay; only the action closure is refreshed in
-      // place (no template reads it, so no re-render is triggered).
-      if (onAction) existing.onAction = onAction;
+      // The id and position stay; the action closure is refreshed in place
+      // (including a deliberate `null`: the old implementation replaced the
+      // closure on every push, so a stale non-null action must not survive a
+      // same-content push that carries none). No template reads it, so the
+      // in-place write triggers no re-render.
+      existing.onAction = onAction;
       return;
     }
     const id = `${type}-${Date.now()}`;

@@ -522,7 +522,6 @@
                   :item="resolvedMobilePreviewItem"
                   :is-mobile="true"
                   :defer-thumb-load-ms="previewThumbDeferMs"
-                  :active="showMobilePreview"
                   :hide-start-button="false"
                   :t="t"
                   :get-gallery-title="getGalleryTitle"

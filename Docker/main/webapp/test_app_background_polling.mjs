@@ -210,6 +210,48 @@ test("a channel started while hidden sends no first-round burst", async () => {
 // 3. Idle back-off vs active rounds and manual wakes
 // ---------------------------------------------------------------------------
 
+test("resume is authorized by start() only: never-started / stopped channels stay silent", async () => {
+  const clock = makeClock();
+  const state = { runs: 0 };
+  const channel = createBackgroundPollChannel({
+    run: async () => { state.runs += 1; return false; },
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+  // (a) never started (the auth gate is still up while the visibility listener
+  // is already bound): a hide -> show cycle must not issue a round -- the old
+  // `resume()` ticked before its enabled check could bite and sent the request.
+  channel.pause();
+  channel.resume();
+  await flush();
+  assert.equal(state.runs, 0, "an unstarted channel answers visibility with nothing");
+  assert.equal(clock.pendingCount(), 0);
+  // (b) stopped (logout): the same cycle stays silent, no timer leaks.
+  channel.start();
+  await flush();
+  assert.equal(state.runs, 1);
+  channel.stop();
+  channel.pause();
+  channel.resume();
+  await flush();
+  assert.equal(state.runs, 1, "a stopped channel issues nothing on visibility toggles");
+  assert.equal(clock.pendingCount(), 0);
+  // (c) a channel STARTED while hidden is still authorized: resume ticks.
+  const hiddenState = { runs: 0 };
+  const hidden = createBackgroundPollChannel({
+    run: async () => { hiddenState.runs += 1; return false; },
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    isHidden: () => true,
+  });
+  hidden.start();
+  await flush();
+  assert.equal(hiddenState.runs, 0, "hidden at start: no first-round burst");
+  hidden.resume();
+  await flush();
+  assert.equal(hiddenState.runs, 1, "the visibility resume of a hidden start is authorized");
+});
+
 test("an active round snaps back to 2.5s and clears the idle ladder", async () => {
   const clock = makeClock();
   const { channel, state } = makeChannel({ clock, answer: (n) => n === 3 });
@@ -463,6 +505,20 @@ test("dismiss removes exactly the targeted notice", () => {
 // 6. App.vue + trigger wiring source contracts
 // ---------------------------------------------------------------------------
 
+test("a same-content re-push with no action clears the stale action closure", () => {
+  setActivePinia(createPinia());
+  const store = makeLayoutStore();
+  store.pushNotice("visual_task", "T", "0/10", { actionLabel: "stop", onAction: () => "first" });
+  const id = store.notices[0].id;
+  store.pushNotice("visual_task", "T", "0/10", { actionLabel: "stop", onAction: null });
+  assert.equal(store.notices.length, 1, "the notice object is kept");
+  assert.equal(store.notices[0].id, id);
+  assert.equal(store.notices[0].onAction, null, "a stale closure must not survive a null push");
+  store.pushNotice("visual_task", "T", "0/10", { actionLabel: "stop", onAction: () => "third" });
+  assert.equal(typeof store.notices[0].onAction, "function", "a later closure still refreshes in place");
+  assert.equal(store.notices.length, 1);
+});
+
 test("App.vue runs the channels, not two unconditional 2.5s intervals", () => {
   const app = read("./src/App.vue");
   assert.doesNotMatch(app, /setInterval\(/, "no interval left in App.vue");
@@ -545,12 +601,17 @@ test("the manual triggers wake the poll after their successful awaits", () => {
     "cancelReapplyNow wakes only after cancelTagReapply resolves");
 });
 
-test("the mobile pane forwards its open state to PreviewCard; the ghost does not", () => {
+test("the mobile pane's close cancel rides the real unmount path, not a dead prop", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
-  assert.match(dash, /:active="showMobilePreview"/);
-  assert.equal((dash.match(/:active="/g) || []).length, 1, "only the mobile pane binds `active`");
   const card = read("./src/components/dashboard/PreviewCard.vue");
-  assert.match(card, /active: \{ type: Boolean, default: true \}/);
-  assert.match(card, /watch\(\(\) => props\.active, \(next\) => onActiveChange\(next\)\)/);
+  // Review round 1: the `active` prop / `onActiveChange` watcher never fired in
+  // the real close path (Vue unmounts the v-if subtree synchronously; the leave
+  // transition only delays the DOM removal) -- the dead path is gone and the
+  // unmount / deactivate entries are the cancel triggers.
+  assert.doesNotMatch(card, /active: \{ type: Boolean/, "no dead prop left");
+  assert.doesNotMatch(card, /onActiveChange/, "no dead handler left");
+  assert.doesNotMatch(dash, /:active="/, "the pane forwards no open-state prop");
+  assert.match(card, /onBeforeUnmount\(\(\) => \{\s*cancelThumbLoad\(\)/);
+  assert.match(card, /onDeactivated\(\(\) => \{\s*cancelThumbLoad\(\)/);
   assert.match(card, /thumbAbort\.abort\(\)/, "cancelThumbLoad retires the in-flight manifest request");
 });

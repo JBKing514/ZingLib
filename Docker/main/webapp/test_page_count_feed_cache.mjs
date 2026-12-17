@@ -331,10 +331,11 @@ test("the store source keeps the anti-storm shapes", () => {
 test("the preview card builds its thumb strip from the inline page count", () => {
   // Opening a preview used to cost its own manifest round trip just to size
   // the page-thumb strip; the feed row's page_count answers that now, and
-  // the manifest stays the fallback for rows without a count.
+  // the manifest stays the fallback for rows without a count. ZING-18: the
+  // fallback request carries an abort signal so a closing pane retires it.
   const preview = read("./src/components/dashboard/PreviewCard.vue");
   assert.match(preview, /Math\.max\(0, Number\(it\.page_count \|\| 0\)\)/,
     "the inline count is read first");
-  assert.match(preview, /if \(n <= 0\) \{\s*const m = await getReaderManifest\(arcid\)/,
-    "the manifest is the fallback, not the first choice");
+  assert.match(preview, /if \(n <= 0\) \{[\s\S]{0,400}const m = await getReaderManifest\(arcid, controller \? \{ signal: controller\.signal \} : \{\}\)/,
+    "the manifest is the fallback, not the first choice -- and cancellable");
 });

@@ -36,6 +36,13 @@ import { useToastStore } from "./stores/useToastStore";
 import { useThemeManager } from "./composables/useThemeManager";
 import { formatDateMinute, formatDateTime } from "./utils/helpers";
 import { cancelTagReapply, getTagReapplyStatus, getTasks, getVisualTaskStatus, stopTask, stopVisualTask } from "./api";
+import {
+  BG_POLL_WAKE_EVENT,
+  TASK_ACTIVE_STATUSES,
+  createBackgroundPollChannel,
+  isTagReapplyActive,
+  isVisualTaskActive,
+} from "./utils/appBackgroundPoll";
 // Served from `public/ico/` so the PWA manifest and the in-app chrome share it.
 const brandLogo = "/ico/ZingLibLogo_128.png";
 
@@ -78,11 +85,62 @@ const toast = toastStore;
 let authRequiredListener = null;
 let windowScrollListener = null;
 let windowResizeListener = null;
+let visibilityListener = null;
+let backgroundPollWakeListener = null;
 let mainScrollEl = null;
-let visualTaskTimer = null;
-let taskNoticeTimer = null;
 let lastVisualErrorSeq = 0;
 let appInitialized = false;
+
+// ZING-18: the three background status endpoints no longer run two
+// unconditional 2.5s intervals (~36 requests / 30s on an idle page). Each
+// poll group is one adaptive channel: hidden pauses it, an idle round backs
+// off 15s -> 30s, an active round (or a manual trigger's wake) keeps the
+// responsive 2.5s cadence. Function declarations below hoist, so the channels
+// can reference the poll runners before their source position.
+const taskPollChannel = createBackgroundPollChannel({ run: runTaskStatusPoll });
+const visualPollChannel = createBackgroundPollChannel({ run: runVisualStatusPoll });
+
+async function runTaskStatusPoll() {
+  // Both endpoints in one round; either one active keeps the channel hot.
+  // `allSettled`: one failing request must not sink the other's answer.
+  const results = await Promise.allSettled([pollTaskNotices(), pollTagReapply()]);
+  return results.some((x) => x.status === "fulfilled" && x.value === true);
+}
+
+function runVisualStatusPoll() {
+  return pollVisualTaskStatus();
+}
+
+function isPageHidden() {
+  return typeof document !== "undefined"
+    && (document.hidden === true || document.visibilityState === "hidden");
+}
+
+function onBackgroundVisibilityChange() {
+  if (isPageHidden()) {
+    taskPollChannel.pause();
+    visualPollChannel.pause();
+  } else {
+    // resume() refreshes once immediately and reschedules by the result;
+    // it is a no-op unless the channel is actually paused, so repeated
+    // visible events cannot stack rounds.
+    taskPollChannel.resume();
+    visualPollChannel.resume();
+  }
+}
+
+function onBackgroundPollWake() {
+  taskPollChannel.wake();
+  visualPollChannel.wake();
+}
+
+function stopVisualTaskMonitor() {
+  visualPollChannel.stop();
+}
+
+function stopTaskNoticeMonitor() {
+  taskPollChannel.stop();
+}
 
 function t(key, vars = {}) {
   return layoutStore.t(key, vars);
@@ -98,20 +156,6 @@ function visualTaskText(status = {}) {
   const total = Math.max(current, Number(status?.total || 0));
   if (table === "works") return t("notice.visual_task.works_running", { current, total });
   return t("notice.visual_task.idle");
-}
-
-function stopVisualTaskMonitor() {
-  if (visualTaskTimer) {
-    clearInterval(visualTaskTimer);
-    visualTaskTimer = null;
-  }
-}
-
-function stopTaskNoticeMonitor() {
-  if (taskNoticeTimer) {
-    clearInterval(taskNoticeTimer);
-    taskNoticeTimer = null;
-  }
 }
 
 function taskNoticeTitle(task) {
@@ -139,13 +183,16 @@ async function pollTaskNotices() {
   try {
     const data = await getTasks();
     const all = Array.isArray(data?.tasks) ? data.tasks : [];
-    const running = all.filter((x) => ["running", "stopping"].includes(String(x?.status || "")));
+    // The unified active set (ZING-18): the notices AND the channel's active
+    // answer read the same statuses, so "something is running" can never mean
+    // two different things.
+    const running = all.filter((x) => TASK_ACTIVE_STATUSES.includes(String(x?.status || "")));
     const runningIds = new Set(running.map((x) => String(x?.task_id || "")).filter(Boolean));
     clearStaleTaskNotices(runningIds);
     for (const task of running) {
       const tid = String(task?.task_id || "").trim();
       if (!tid) continue;
-      const stopping = String(task?.status || "") === "stopping";
+      const stopping = ["stopping", "cancelling"].includes(String(task?.status || ""));
       layoutStore.pushNotice(`task_running_${tid}`, taskNoticeTitle(task?.task), taskNoticeText(task), {
         actionLabel: stopping ? "" : t("notice.task.stop_action"),
         onAction: stopping
@@ -160,19 +207,16 @@ async function pollTaskNotices() {
             },
       });
     }
+    return running.length > 0;
   } catch {
-    // ignore task polling errors
+    // ignore task polling errors -- an unreachable endpoint is an idle round,
+    // never a channel stopper.
+    return false;
   }
 }
 
 function startTaskNoticeMonitor() {
-  stopTaskNoticeMonitor();
-  pollTaskNotices().catch(() => null);
-  pollTagReapply().catch(() => null);
-  taskNoticeTimer = setInterval(() => {
-    pollTaskNotices().catch(() => null);
-    pollTagReapply().catch(() => null);
-  }, 2500);
+  taskPollChannel.start();
 }
 
 // The tag re-apply job is server-side, so it keeps running after the user
@@ -183,14 +227,13 @@ const TAG_REAPPLY_NOTICE = "local_tag_reapply";
 async function pollTagReapply() {
   try {
     const st = await getTagReapplyStatus();
-    const status = String(st?.status || "");
-    if (!["running", "cancelling"].includes(status)) {
+    if (!isTagReapplyActive(st)) {
       layoutStore.dismissNoticeType(TAG_REAPPLY_NOTICE);
-      return;
+      return false;
     }
     const done = Number(st?.processed || 0);
     const total = Number(st?.total || 0);
-    const stopping = status === "cancelling";
+    const stopping = String(st?.status || "") === "cancelling";
     layoutStore.pushNotice(
       TAG_REAPPLY_NOTICE,
       t("notice.tag_reapply.title"),
@@ -209,8 +252,10 @@ async function pollTagReapply() {
             },
       }
     );
+    return true;
   } catch {
     // ignore status polling errors
+    return false;
   }
 }
 
@@ -242,9 +287,9 @@ async function pollVisualTaskStatus() {
       if (!hasStoppedNotice) {
         layoutStore.pushNotice("visual_task_stopped", t("notice.visual_task.title"), t("notice.visual_task.stopped"));
       }
-      return;
+      return false;
     }
-    if (status?.running && status?.phase === "processing") {
+    if (isVisualTaskActive(status)) {
       layoutStore.dismissNoticeType("visual_task_stopped");
       layoutStore.pushNotice("visual_task", t("notice.visual_task.title"), visualTaskText(status), {
         actionLabel: t("notice.visual_task.stop_action"),
@@ -259,23 +304,23 @@ async function pollVisualTaskStatus() {
           }
         },
       });
-      return;
+      return true;
     }
     layoutStore.dismissNoticeType("visual_task");
     if (status?.running && status?.phase === "idle") {
       layoutStore.dismissNoticeType("visual_task_stopped");
     }
+    // A running-but-idle worker is NOT active (ZING-18): enabling it once
+    // must not pin the channel at high frequency forever.
+    return false;
   } catch {
     // ignore status polling errors
+    return false;
   }
 }
 
 function startVisualTaskMonitor() {
-  stopVisualTaskMonitor();
-  pollVisualTaskStatus().catch(() => null);
-  visualTaskTimer = setInterval(() => {
-    pollVisualTaskStatus().catch(() => null);
-  }, 2500);
+  visualPollChannel.start();
 }
 
 function formatDateTimeByUi(value) {
@@ -478,6 +523,16 @@ onMounted(async () => {
     if (typeof window !== "undefined") {
       authRequiredListener = () => appStore.onAuthRequiredEvent();
       window.addEventListener("zgl-auth-required", authRequiredListener);
+      backgroundPollWakeListener = () => onBackgroundPollWake();
+      window.addEventListener(BG_POLL_WAKE_EVENT, backgroundPollWakeListener);
+    }
+    if (typeof document !== "undefined") {
+      // ZING-18: hidden pauses both channels (zero background requests),
+      // visible resumes with one immediate refresh. Paired removal below
+      // uses the same listener reference and no capture option, so the
+      // DOM spec's (type, callback, capture) triple matches on unmount.
+      visibilityListener = () => onBackgroundVisibilityChange();
+      document.addEventListener("visibilitychange", visibilityListener);
     }
     if (authReady.value && !authGateOpen.value) {
       await initializeAppData();
@@ -499,6 +554,14 @@ onBeforeUnmount(() => {
   if (typeof window !== "undefined" && authRequiredListener) {
     window.removeEventListener("zgl-auth-required", authRequiredListener);
     authRequiredListener = null;
+  }
+  if (typeof window !== "undefined" && backgroundPollWakeListener) {
+    window.removeEventListener(BG_POLL_WAKE_EVENT, backgroundPollWakeListener);
+    backgroundPollWakeListener = null;
+  }
+  if (visibilityListener) {
+    document.removeEventListener("visibilitychange", visibilityListener);
+    visibilityListener = null;
   }
   if (typeof window !== "undefined" && windowScrollListener) {
     window.removeEventListener("scroll", windowScrollListener);

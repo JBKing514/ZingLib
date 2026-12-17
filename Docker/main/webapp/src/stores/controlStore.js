@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { getHealth, getSchedule, getTasks, runTask, updateSchedule } from "../api";
+import { requestBackgroundPollWake } from "../utils/appBackgroundPoll";
 
 export const useControlStore = defineStore("control", () => {
   const health = ref({ database: {} });
@@ -108,6 +109,10 @@ export const useControlStore = defineStore("control", () => {
 
   async function triggerTask(task, args = "") {
     await runTask(task, args);
+    // ZING-18: the user just started work -- wake the background poll so the
+    // new task shows up at the responsive cadence instead of after the idle
+    // back-off timer. Only on success: a failed trigger keeps the back-off.
+    requestBackgroundPollWake({ channel: "tasks" });
     _notify(`${t("task.start")}: ${task}`);
   }
 

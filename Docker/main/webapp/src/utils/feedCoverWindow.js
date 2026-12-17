@@ -151,5 +151,18 @@ export function createFeedCoverWindow({
       records.clear();
       byNode.clear();
     },
+    // ZING-18: read-only closure census for the long-session memory check --
+    // the internal maps are closure-private, so the 1,000-gallery scroll
+    // probe reads them here instead of the page exposing debug fields.
+    stats() {
+      return {
+        records: records.size,
+        byNode: byNode.size,
+        pending: pending.size,
+        active,
+        disposed,
+        hasTimer: timer !== null,
+      };
+    },
   };
 }

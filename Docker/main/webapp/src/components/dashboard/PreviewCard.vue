@@ -187,6 +187,12 @@ const props = defineProps({
   itemRatingValue: { type: Function, default: null },
   allowDeleteLocal: { type: Boolean, default: false },
   deferThumbLoadMs: { type: Number, default: 0 },
+  // ZING-18: the mobile pane unmounts only AFTER its leave transition --
+  // `onBeforeUnmount` fires ~240ms too late to stop the deferred thumb timer
+  // or an in-flight manifest from fetching page images behind a closing pane.
+  // The parent passes the pane's open state; `false` cancels immediately.
+  // The desktop hover ghost never passes it (default `true`, no late unmount).
+  active: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated", "quick-add-tag"]);
@@ -240,6 +246,11 @@ const THUMB_PAGE_QUALITY = "low";
 let loadGeneration = 0;
 // True while the grid is deliberately stopped (reader entry / deactivation).
 let thumbCancelled = false;
+// ZING-18: the manifest fallback's in-flight request. The generation bump
+// retires a late ANSWER; the abort retires the REQUEST itself, so a closing
+// pane (whose component stays mounted through the leave transition) stops
+// occupying the mobile connection pool and decode memory at once.
+let thumbAbort = null;
 const debugSignals = computed(() => (props.item && typeof props.item.signals === "object" ? props.item.signals : {}));
 const tagContribMap = computed(() => {
   const terms = Array.isArray(debugSignals.value?.tag_terms) ? debugSignals.value.tag_terms : [];
@@ -499,7 +510,12 @@ async function loadThumbs(generation) {
     // the fallback for rows without a count.
     let n = Math.max(0, Number(it.page_count || 0));
     if (n <= 0) {
-      const m = await getReaderManifest(arcid);
+      // ZING-18: carry an abort signal so `cancelThumbLoad` (close / switch /
+      // deactivate / unmount) retires the in-flight request, not just its
+      // late answer. The generation guard below still protects the state.
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      thumbAbort = controller;
+      const m = await getReaderManifest(arcid, controller ? { signal: controller.signal } : {});
       // The user may have opened the reader while this was still in flight;
       // dropping the result leaves the <img> rows unmounted, and an unmounted
       // <img> is how the browser is told to drop its queued page requests.
@@ -510,7 +526,10 @@ async function loadThumbs(generation) {
   } catch {
     if (generation === loadGeneration) thumbItems.value = [];
   } finally {
-    if (generation === loadGeneration) initialThumbLoading.value = false;
+    if (generation === loadGeneration) {
+      initialThumbLoading.value = false;
+      thumbAbort = null;
+    }
   }
 }
 
@@ -537,11 +556,36 @@ function cancelThumbLoad() {
   loadGeneration += 1;
   thumbCancelled = true;
   clearWarmLoadTimer();
+  // ZING-18: retire the in-flight manifest REQUEST too -- a pane closing
+  // through its leave transition keeps this component mounted, and without
+  // the abort the fetch (and the page images it would trigger) kept the
+  // mobile connection pool busy behind an already-closed pane.
+  if (thumbAbort) {
+    try {
+      thumbAbort.abort();
+    } catch {
+      // An already-settled controller: nothing to retire.
+    }
+    thumbAbort = null;
+  }
   thumbItems.value = [];
   renderedCount.value = 0;
   thumbLoading.value = false;
   initialThumbLoading.value = false;
   deferLoadingActive.value = false;
+}
+
+// ZING-18: the pane-close signal. `false` cancels at the exact moment the
+// close begins (not 240ms later, when the leave transition finally unmounts
+// this still-mounted component); `true` re-arms a cancelled grid the same way
+// `onActivated` does. Idempotent: the item watcher / activation / unmount
+// paths all funnel through `cancelThumbLoad` / `armThumbLoad`.
+function onActiveChange(next) {
+  if (next === false) {
+    cancelThumbLoad();
+    return;
+  }
+  if (thumbCancelled) armThumbLoad();
 }
 
 function armThumbLoad() {
@@ -692,6 +736,11 @@ watch(
   },
   { immediate: true },
 );
+
+// ZING-18: the mobile pane's close starts here -- `v-if` keeps this component
+// mounted through the leave transition, so the parent forwards the pane's open
+// state and the cancel fires on the close itself instead of at unmount.
+watch(() => props.active, (next) => onActiveChange(next));
 
 // DashboardPage sits under <KeepAlive include="DashboardPage">, so entering the
 // reader deactivates this card rather than unmounting it -- and Vue propagates

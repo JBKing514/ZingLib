@@ -349,8 +349,10 @@ export async function getHomeTagSuggest(params = {}) {
   return data;
 }
 
-export async function getReaderManifest(arcid) {
-  const { data } = await api.get(`/reader/${encodeURIComponent(String(arcid || ""))}/manifest`);
+// `config` is passed through to axios (e.g. `{ signal }` for cancellation --
+// ZING-18's PreviewCard aborts an in-flight manifest when the pane closes).
+export async function getReaderManifest(arcid, config = {}) {
+  const { data } = await api.get(`/reader/${encodeURIComponent(String(arcid || ""))}/manifest`, config);
   return data;
 }
 

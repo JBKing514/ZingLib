@@ -36,14 +36,15 @@ function sliceFn(source, name) {
 const NAMES = [
   "armThumbLoad", "cancelThumbLoad", "scheduleWarmLoadTimer",
   "warmLoadInBackground", "loadThumbs", "buildThumbItems", "clearWarmLoadTimer",
+  "onActiveChange",
 ];
 
 /** Let every queued microtask run (the async load paths await promises). */
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: "a1", page_count: 12 } } = {}) {
-  const state = { timers: [], manifestCalls: [] };
-  const props = { item, deferThumbLoadMs };
+  const state = { timers: [], manifestCalls: [], lastManifestConfig: null, manifestImpl: null, resolveManifest: null };
+  const props = { item, deferThumbLoadMs, active: true };
   const refs = {
     thumbItems: ref([]),
     renderedCount: ref(0),
@@ -56,7 +57,12 @@ function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: 
     ...refs,
     placeholderCount: 20,
     THUMB_PAGE_QUALITY: "low",
-    getReaderManifest: async (arcid) => { state.manifestCalls.push(arcid); return { page_count: 7 }; },
+    AbortController,
+    getReaderManifest: async (arcid, config) => {
+      state.manifestCalls.push(arcid);
+      state.lastManifestConfig = config || null;
+      return state.manifestImpl ? state.manifestImpl(arcid, config) : { page_count: 7 };
+    },
     setTimeout: (cb, ms) => {
       const id = state.timers.length + 1;
       state.timers.push({ id, cb, ms, cleared: false });
@@ -73,9 +79,11 @@ function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: 
   let generation = 0;
   let timer = null;
   let cancelled = false;
+  let abort = null;
   Object.defineProperty(env, "loadGeneration", { get: () => generation, set: (v) => { generation = v; }, configurable: true, enumerable: true });
   Object.defineProperty(env, "warmLoadTimer", { get: () => timer, set: (v) => { timer = v; }, configurable: true, enumerable: true });
   Object.defineProperty(env, "thumbCancelled", { get: () => cancelled, set: (v) => { cancelled = v; }, configurable: true, enumerable: true });
+  Object.defineProperty(env, "thumbAbort", { get: () => abort, set: (v) => { abort = v; }, configurable: true, enumerable: true });
   const globals = {};
   for (const key of Object.keys(env)) {
     // Both directions: the sliced functions ASSIGN the mutable lets
@@ -184,4 +192,66 @@ test("the dashboard passes a positive defer to every real preview pane", () => {
   assert.match(SRC, /deferThumbLoadMs: \{ type: Number, default: 0 \}/);
   // The cover stays the first-frame priority: eager, high priority, async decode.
   assert.match(SRC, /class="preview-cover"[\s\S]{0,220}decoding="async"[\s\S]{0,80}fetchpriority="high"/);
+});
+// --- ZING-18: the close-window hardening ------------------------------------
+// The mobile pane unmounts only AFTER its 240ms leave transition, so the
+// deferred strip timer and the manifest fallback could keep fetching behind a
+// closing pane. The parent now forwards the pane's open state (`active`);
+// `false` cancels at the close itself and the in-flight manifest request is
+// aborted, not just its late answer retired.
+
+test("active=false cancels the deferred strip at the close itself", () => {
+  const h = makeHarness({ deferThumbLoadMs: 240 });
+  h.fns.armThumbLoad.call(null);
+  const pending = h.state.timers[0];
+  h.fns.onActiveChange.call(null, false);
+  assert.equal(pending.cleared, true, "the pending defer timer is cleared on close");
+  assert.equal(h.refs.deferLoadingActive.value, false);
+  assert.equal(h.refs.thumbItems.value.length, 0);
+  assert.equal(h.refs.renderedCount.value, 0);
+  assert.equal(h.refs.initialThumbLoading.value, false);
+  assert.equal(h.refs.thumbLoading.value, false);
+});
+
+test("active=true re-arms a cancelled grid, and is a no-op while active", () => {
+  const fresh = makeHarness({ deferThumbLoadMs: 240 });
+  fresh.fns.onActiveChange.call(null, true);
+  assert.equal(fresh.state.timers.length, 0, "an already-active pane arms nothing extra");
+  assert.equal(fresh.refs.deferLoadingActive.value, false);
+
+  const h = makeHarness({ deferThumbLoadMs: 240 });
+  h.fns.armThumbLoad.call(null);
+  h.fns.cancelThumbLoad.call(null);
+  assert.equal(h.state.timers.length, 1, "the cancelled timer is gone");
+  h.fns.onActiveChange.call(null, true);
+  assert.equal(h.state.timers.length, 2, "re-opening re-arms the deferred strip");
+  assert.equal(h.state.timers[1].ms, 240);
+  assert.equal(h.refs.deferLoadingActive.value, true);
+});
+
+test("cancelThumbLoad aborts the in-flight manifest REQUEST, not just its answer", async () => {
+  const h = makeHarness({ deferThumbLoadMs: 240, item: { source: "works", arcid: "c9", page_count: 0 } });
+  h.state.manifestImpl = () => new Promise((resolve) => { h.state.resolveManifest = resolve; });
+  h.fns.armThumbLoad.call(null);
+  h.state.timers[0].cb(); // the defer timer fires: the manifest fallback starts
+  await tick();
+  assert.equal(h.state.manifestCalls.length, 1);
+  const signal = h.state.lastManifestConfig?.signal;
+  assert.ok(signal, "the manifest request carries an abort signal");
+  h.fns.cancelThumbLoad.call(null);
+  assert.equal(signal.aborted, true, "the close retires the in-flight request itself");
+  h.state.resolveManifest({ page_count: 7 }); // the late answer still lands
+  await tick();
+  assert.equal(h.refs.thumbItems.value.length, 0, "the stale generation drops the late answer");
+  assert.equal(h.refs.renderedCount.value, 0);
+  assert.equal(h.refs.initialThumbLoading.value, false);
+});
+
+test("the component watches `active` and the mobile pane binds it", () => {
+  assert.match(SRC, /watch\(\(\) => props\.active, \(next\) => onActiveChange\(next\)\)/);
+  assert.match(SRC, /active: \{ type: Boolean, default: true \}/);
+  assert.match(DASH, /:active="showMobilePreview"/);
+  // The desktop hover ghost keeps the default (immediate, no late unmount).
+  const ghost = DASH.slice(DASH.indexOf("desktop-hover-ghost"), DASH.indexOf("<transition"));
+  assert.doesNotMatch(ghost, /:active=/);
 });

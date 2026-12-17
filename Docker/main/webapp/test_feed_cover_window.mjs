@@ -277,3 +277,39 @@ test("markNear releases only the target keys, cancels queued releases, no layout
   h.window.markNear("b");
   h.window.markNearKeys(["b"]);
 });
+
+test("ZING-18: stats() is a read-only census of the closure-private maps", () => {
+  const h = harness();
+  const a = h.add("a");
+  const b = h.add("b");
+  let stats = h.window.stats();
+  assert.equal(stats.records, 2);
+  assert.equal(stats.byNode, 2);
+  assert.equal(stats.pending, 0);
+  assert.equal(stats.disposed, false);
+  // A queued release shows up in `pending` -- the virtual-unmount probe reads
+  // exactly this census to prove no record accumulates across scroll passes.
+  // (Fresh records start near-gated: release them first, then let them drift.)
+  h.emit(a.node, true);
+  h.emit(b.node, true);
+  h.emit(a.node, false);
+  h.emit(b.node, false);
+  h.advance(200); // inside the 400ms grace period: both releases pending
+  stats = h.window.stats();
+  assert.equal(stats.pending, 2);
+  h.advance(400);
+  assert.equal(h.window.stats().pending, 0, "the flush drains pending");
+  // The null-ref unmount path retires the record from every map.
+  h.window.register("a", null, a.item);
+  stats = h.window.stats();
+  assert.equal(stats.records, 1);
+  assert.equal(stats.byNode, 1);
+  // Disposal zeroes the whole closure.
+  h.window.dispose();
+  stats = h.window.stats();
+  assert.equal(stats.records, 0);
+  assert.equal(stats.byNode, 0);
+  assert.equal(stats.pending, 0);
+  assert.equal(stats.disposed, true);
+  assert.equal(stats.hasTimer, false);
+});

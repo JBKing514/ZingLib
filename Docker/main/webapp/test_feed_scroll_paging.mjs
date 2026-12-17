@@ -120,6 +120,9 @@ function makePage() {
     _feedRestoreUntil: 0,
     _feedRestoreTarget: 0,
     _feedRowIdsByKey: {},
+    // ZING-16: the restore paths sync the virtual window before landing;
+    // these tests exercise the scroll memory, so the sync is a no-op stub.
+    _syncFeedVirtualScroll: () => {},
     // The rows currently rendered, in feed order. Tests swap this to simulate a
     // refresh (same rows), a search (different rows) and a pending load (empty).
     activeHomeState: { items: [], loading: false, error: false },

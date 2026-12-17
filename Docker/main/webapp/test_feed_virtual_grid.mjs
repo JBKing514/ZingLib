@@ -1,0 +1,376 @@
+// ZING-16: the row-based virtual grid engine and its wiring contract.
+//
+// The infinite feed must decouple the MOUNTED window from the list length:
+// `src/utils/feedVirtualGrid.js` answers, for one scroll position, which
+// rows and which GLOBAL item indices are visible plus the top/bottom
+// spacers that stand in for the unmounted rows -- all in O(1) arithmetic,
+// so a column change (resize, wide/compact/list switch, duo 4<->2 preview)
+// re-derives everything instantly. These tests pin the boundaries, the
+// column-switch math, the spacer identity, the rowTopForIndex inverse, the
+// long-press global-index mapping, the measured-cache priority and the duo
+// five-track contract. No Vue runtime needed.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import {
+  FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
+  FEED_VIRTUAL_MAX_RENDERED_ITEMS,
+  feedVirtualGrid,
+  sliceFeedVirtualItems,
+} from "./src/utils/feedVirtualGrid.js";
+import { duoFeedCellStyle } from "./src/utils/duoFeedGrid.js";
+import { galleryPickerLayout } from "./src/utils/galleryPickerLayout.js";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const dash = read("./src/views/DashboardScopePage.vue");
+const engineSrc = read("./src/utils/feedVirtualGrid.js");
+
+/** A sane 1,000-item wide-grid configuration; tests override what they need. */
+const base = (over = {}) => ({
+  totalItems: 1000,
+  columns: 4,
+  scrollY: 0,
+  listOffsetTop: 200,
+  viewportHeight: 800,
+  overscanRows: FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
+  estimatedRowHeight: 280,
+  rowGap: 24,
+  // The component always passes the hard cap; tests that want the uncapped
+  // window override it with Infinity.
+  maxRenderedItems: FEED_VIRTUAL_MAX_RENDERED_ITEMS,
+  ...over,
+});
+
+// ---------------------------------------------------------------------------
+// 1. Boundaries: empty, sub-viewport and hostile inputs
+// ---------------------------------------------------------------------------
+
+test("an empty list collapses to zeros and a safe rowTopForIndex", () => {
+  const g = feedVirtualGrid(base({ totalItems: 0, scrollY: 5000 }));
+  assert.equal(g.rowCount, 0);
+  assert.equal(g.visibleStartRow, 0);
+  assert.equal(g.visibleEndRow, 0);
+  assert.equal(g.visibleStartIndex, 0);
+  assert.equal(g.visibleEndIndex, 0);
+  assert.equal(g.visibleRowCount, 0);
+  assert.equal(g.visibleItemCount, 0);
+  assert.equal(g.topSpacerPx, 0);
+  assert.equal(g.bottomSpacerPx, 0);
+  assert.equal(g.totalHeightPx, 0);
+  assert.equal(g.rowTopForIndex(0), 200, "an empty list answers with the content origin");
+  assert.equal(g.rowTopForIndex(99), 200, "and never invents a row");
+  assert.deepEqual(sliceFeedVirtualItems([], g), []);
+  assert.deepEqual(sliceFeedVirtualItems(null, g), []);
+});
+
+test("a list shorter than one screen mounts whole, with no spacers", () => {
+  const g = feedVirtualGrid(base({ totalItems: 3, columns: 4, viewportHeight: 5000, scrollY: 0 }));
+  assert.equal(g.rowCount, 1);
+  assert.equal(g.visibleStartRow, 0);
+  assert.equal(g.visibleEndRow, 1);
+  assert.equal(g.visibleStartIndex, 0);
+  assert.equal(g.visibleEndIndex, 3, "the partial last row ends at the list end");
+  assert.equal(g.topSpacerPx, 0);
+  assert.equal(g.bottomSpacerPx, 0);
+  assert.equal(g.totalHeightPx, 280, "one row, no gap after the last");
+  const items = Array.from({ length: 3 }, (_, i) => ({ id: i }));
+  const slice = sliceFeedVirtualItems(items, g);
+  assert.deepEqual(slice.map((x) => x.itemIndex), [0, 1, 2]);
+});
+
+test("hostile inputs normalize without NaN, negative spacers or crashes", () => {
+  // Negative / NaN totals, columns, overscan, scroll and viewport.
+  for (const over of [
+    { totalItems: -5 },
+    { totalItems: Number.NaN },
+    { columns: 0 },
+    { columns: -2 },
+    { columns: Number.NaN },
+    { overscanRows: -1 },
+    { overscanRows: Number.NaN },
+    { scrollY: -500 },
+    { scrollY: 1e9 },
+    { scrollY: Number.NaN },
+    { viewportHeight: -300 },
+    { viewportHeight: Number.NaN },
+    { estimatedRowHeight: 0 },
+    { estimatedRowHeight: -10 },
+    { rowGap: -5 },
+    { listOffsetTop: -100 },
+    { listOffsetTop: Number.NaN },
+  ]) {
+    const g = feedVirtualGrid(base(over));
+    assert.ok(Number.isFinite(g.totalHeightPx), `totalHeight finite for ${JSON.stringify(over)}`);
+    assert.ok(g.topSpacerPx >= 0 && g.bottomSpacerPx >= 0, `spacers non-negative for ${JSON.stringify(over)}`);
+    assert.ok(g.visibleStartRow >= 0 && g.visibleEndRow >= g.visibleStartRow, "row window ordered");
+    assert.ok(g.visibleStartIndex >= 0 && g.visibleEndIndex <= Math.max(0, g.totalItems ?? 1000), "indices in range");
+    assert.ok(Number.isFinite(g.rowTopForIndex(7)), `rowTop finite for ${JSON.stringify(over)}`);
+  }
+  // A negative total is an empty list.
+  const neg = feedVirtualGrid(base({ totalItems: -5 }));
+  assert.equal(neg.rowCount, 0);
+  assert.equal(neg.totalHeightPx, 0);
+  // Columns <= 0 is one column.
+  assert.equal(feedVirtualGrid(base({ columns: 0 })).columns, 1);
+  // A negative scroll clamps to the content top.
+  const above = feedVirtualGrid(base({ scrollY: -500, listOffsetTop: 200 }));
+  assert.equal(above.visibleStartRow, 0, "a scroll above the list starts at row 0");
+  // A huge scroll clamps to the content bottom -- the last row, never past.
+  const past = feedVirtualGrid(base({ scrollY: 1e9 }));
+  assert.equal(past.visibleEndRow, past.rowCount);
+  assert.equal(past.visibleEndIndex, 1000);
+  assert.ok(past.topSpacerPx > 0 && past.bottomSpacerPx === 0);
+});
+
+test("the first frame (viewport 0) mounts a floor window, not nothing", () => {
+  const g = feedVirtualGrid(base({ viewportHeight: 0 }));
+  assert.ok(g.visibleEndRow >= 1, "the document must not collapse before measurement");
+  assert.equal(g.visibleStartRow, 0);
+  assert.ok(g.visibleEndRow <= Math.min(g.rowCount, FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS + 1),
+    "the floor window stays minimal");
+});
+
+// ---------------------------------------------------------------------------
+// 2. Column switches are O(1) math, not a re-scan
+// ---------------------------------------------------------------------------
+
+test("a column change re-derives rows, height and window instantly", () => {
+  for (const total of [1000, 100000]) {
+    const four = feedVirtualGrid(base({ totalItems: total, columns: 4, scrollY: 3000 }));
+    const two = feedVirtualGrid(base({ totalItems: total, columns: 2, scrollY: 3000 }));
+    const one = feedVirtualGrid(base({ totalItems: total, columns: 1, scrollY: 3000 }));
+    assert.equal(four.rowCount, Math.ceil(total / 4));
+    assert.equal(two.rowCount, Math.ceil(total / 2));
+    assert.equal(one.rowCount, total);
+    // The same document content: total height differs only by the row count.
+    assert.equal(four.totalHeightPx, four.rowCount * 280 + (four.rowCount - 1) * 24);
+    assert.equal(two.totalHeightPx, two.rowCount * 280 + (two.rowCount - 1) * 24);
+    // The row holding a given index moves with the column count.
+    assert.equal(four.rowTopForIndex(8), 200 + 2 * 304, "4 cols: index 8 is row 2");
+    assert.equal(two.rowTopForIndex(8), 200 + 4 * 304, "2 cols: index 8 is row 4");
+    assert.equal(one.rowTopForIndex(8), 200 + 8 * 304, "1 col: index 8 is row 8");
+    // The window tracks the new geometry.
+    assert.equal(four.visibleStartIndex % 4, 0, "windows start on row boundaries");
+    assert.equal(two.visibleStartIndex % 2, 0);
+    assert.equal(one.visibleStartIndex % 1, 0);
+  }
+});
+
+test("the engine never loops over the list or the row count", () => {
+  // O(1) contract: the only loops may iterate the render window (the cap
+  // trim, bounded by the overscan) or the visible slice itself -- never
+  // `rowCount`, `totalItems` or `totalHeight`.
+  const loops = [...engineSrc.matchAll(/\b(for|while)\s*\(/g)];
+  assert.ok(loops.length > 0, "the engine does have loops (cap trim + slice)");
+  for (const loop of loops) {
+    const close = engineSrc.indexOf(")", loop.index);
+    const header = engineSrc.slice(loop.index, close + 1);
+    assert.doesNotMatch(header, /\b(rowCount|totalItems|totalHeight)\b/,
+      `no loop over the full list geometry: ${header}`);
+  }
+  // And the slice only walks the window.
+  const items = Array.from({ length: 100000 }, (_, i) => i);
+  const g = feedVirtualGrid(base({ totalItems: 100000, columns: 4, scrollY: 150000 }));
+  const slice = sliceFeedVirtualItems(items, g);
+  assert.ok(slice.length <= FEED_VIRTUAL_MAX_RENDERED_ITEMS);
+});
+
+// ---------------------------------------------------------------------------
+// 3. Mid-list and bottom scrolling: overscan, spacer identity, the hard cap
+// ---------------------------------------------------------------------------
+
+test("mid-list and deep-bottom windows carry overscan and exact spacers", () => {
+  const stride = 280 + 24;
+  for (const scrollY of [0, 1500, 12000, 60000, 68824]) {
+    const g = feedVirtualGrid(base({ scrollY }));
+    // The viewport rows are covered, plus the buffer on both sides.
+    const contentTop = Math.min(Math.max(scrollY - 200, 0), g.totalHeightPx);
+    const firstViewportRow = Math.min(Math.floor(contentTop / stride), g.rowCount - 1);
+    assert.ok(g.visibleStartRow <= firstViewportRow, "the window starts at or above the viewport");
+    assert.ok(g.visibleEndRow > firstViewportRow, "the window covers the viewport's first row");
+    if (g.visibleStartRow > 0) {
+      assert.equal(g.visibleStartRow, Math.max(0, firstViewportRow - FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS),
+        "the window starts exactly one overscan above the viewport");
+    }
+    // Spacer identity: spacers + the window's natural height === total height.
+    const natural = g.visibleRowCount * g.rowHeight + Math.max(0, g.visibleRowCount - 1) * g.rowGap;
+    assert.equal(g.topSpacerPx + natural + g.bottomSpacerPx, g.totalHeightPx,
+      `spacer identity at scrollY=${scrollY}`);
+    assert.ok(g.topSpacerPx >= 0 && g.bottomSpacerPx >= 0);
+  }
+  // The deep bottom lands on the last row, partial tail included.
+  const bottom = feedVirtualGrid(base({ scrollY: 1e9 }));
+  assert.equal(bottom.visibleEndRow, bottom.rowCount);
+  assert.equal(bottom.visibleEndIndex, 1000, "the partial last row still ends at the list end");
+  assert.equal(bottom.bottomSpacerPx, 0);
+});
+
+test("the hard cap keeps every window at <= 64 mounted items", () => {
+  const viewports = [400, 800, 1440, 3000];
+  for (const columns of [1, 2, 3, 4, 6]) {
+    for (const viewportHeight of viewports) {
+      for (const scrollY of [0, 5000, 40000]) {
+        const g = feedVirtualGrid(base({ columns, viewportHeight, scrollY }));
+        assert.ok(g.visibleItemCount <= FEED_VIRTUAL_MAX_RENDERED_ITEMS,
+          `cap at cols=${columns} vp=${viewportHeight} y=${scrollY}: ${g.visibleItemCount}`);
+        // The cap trims the BUFFER first: a normally-sized viewport keeps its
+        // own rows mounted.
+        const stride = g.rowHeight + g.rowGap;
+        const contentTop = Math.min(Math.max(scrollY - 200, 0), g.totalHeightPx);
+        const firstRow = Math.floor(contentTop / stride);
+        if (viewportHeight / stride <= FEED_VIRTUAL_MAX_RENDERED_ITEMS / columns) {
+          assert.ok(g.visibleEndRow > firstRow, "the viewport's first row survives the trim");
+        }
+      }
+    }
+  }
+  // A pathological viewport (taller than the cap allows) clips viewport rows
+  // too -- leading rows win, the window stays ordered and non-empty.
+  const huge = feedVirtualGrid(base({ columns: 1, viewportHeight: 40000, scrollY: 0 }));
+  assert.ok(huge.visibleItemCount <= FEED_VIRTUAL_MAX_RENDERED_ITEMS);
+  assert.ok(huge.visibleEndRow > huge.visibleStartRow);
+});
+
+// ---------------------------------------------------------------------------
+// 4. rowTopForIndex: the inverse the anchor restore depends on
+// ---------------------------------------------------------------------------
+
+test("rowTopForIndex maps indices to document offsets, clamped and offset-aware", () => {
+  const stride = 280 + 24;
+  // First / middle / last rows, with and without a content offset.
+  for (const listOffsetTop of [0, 100, 640]) {
+    const g = feedVirtualGrid(base({ listOffsetTop }));
+    assert.equal(g.rowTopForIndex(0), listOffsetTop, "index 0 is the content origin");
+    assert.equal(g.rowTopForIndex(3), listOffsetTop, "same row, same offset");
+    assert.equal(g.rowTopForIndex(4), listOffsetTop + stride, "row 1 starts one stride down");
+    assert.equal(g.rowTopForIndex(999), listOffsetTop + Math.floor(999 / 4) * stride, "the last row");
+    // Out-of-range clamps into the list.
+    assert.equal(g.rowTopForIndex(-5), listOffsetTop, "below the list clamps to row 0");
+    assert.equal(g.rowTopForIndex(5000), g.rowTopForIndex(999), "past the list clamps to the last row");
+    // One-column geometry: every index is its own row.
+    const single = feedVirtualGrid(base({ columns: 1, listOffsetTop }));
+    assert.equal(single.rowTopForIndex(7), listOffsetTop + 7 * stride);
+    // A measured gap changes the stride.
+    const gapped = feedVirtualGrid(base({ rowGap: 0, estimatedRowHeight: 250 }));
+    assert.equal(gapped.rowTopForIndex(4), 200 + 250, "zero gap: the stride is the row height");
+  }
+});
+
+test("a grid built at rowTopForIndex(i) mounts the window holding i", () => {
+  for (const index of [0, 1, 449, 452, 999]) {
+    const target = feedVirtualGrid(base());
+    const rowTop = target.rowTopForIndex(index);
+    // Land the viewport top exactly on the row's document offset.
+    const atRow = feedVirtualGrid(base({ scrollY: rowTop }));
+    assert.ok(atRow.visibleStartIndex <= index && index < atRow.visibleEndIndex,
+      `index ${index} (rowTop ${rowTop}) is inside its own row's window`);
+    const slice = sliceFeedVirtualItems(
+      Array.from({ length: 1000 }, (_, i) => i), atRow);
+    assert.ok(slice.some((x) => x.itemIndex === index), "the slice carries the index");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 5. The long-press picker sees GLOBAL indices, not slice-local ones
+// ---------------------------------------------------------------------------
+
+test("sliceFeedVirtualItems pairs every entry with its global index", () => {
+  const items = Array.from({ length: 1000 }, (_, i) => ({ id: i }));
+  const g = feedVirtualGrid(base({ scrollY: 15000 }));
+  const slice = sliceFeedVirtualItems(items, g);
+  assert.ok(slice.length > 0);
+  slice.forEach((entry, at) => {
+    assert.equal(entry.itemIndex, g.visibleStartIndex + at, "the index is the global list position");
+    assert.equal(entry.item, items[entry.itemIndex], "the item matches the global index");
+  });
+  // A scrolled-to-middle window never restarts the indices at zero.
+  assert.ok(g.visibleStartIndex > 0, "a mid-list window is deep into the list");
+
+  // The long-press layout derives from the global index: the picker's row
+  // is the real row of that index, whatever window is mounted.
+  const middle = slice[Math.floor(slice.length / 2)];
+  const layout = galleryPickerLayout({ index: middle.itemIndex, columns: 4 });
+  assert.equal(layout.start, Math.floor(middle.itemIndex / 4) * 4);
+  assert.equal(layout.end, layout.start + 4);
+  // Across a column switch the same global index maps to its new row.
+  const twoCols = galleryPickerLayout({ index: middle.itemIndex, columns: 2 });
+  assert.equal(twoCols.start, Math.floor(middle.itemIndex / 2) * 2);
+  // The template contract: the virtual branch destructures the slice entry
+  // and hands the GLOBAL index to FeedCard -- never the loop-local one.
+  assert.match(dash, /v-for="\(\{ item, itemIndex \}, localIndex\) in feedVirtualCards"/);
+  assert.match(dash, /v-for="\(\{ item, itemIndex \}\) in feedVirtualCards"/);
+  const virtualCard = /<v-col\s+v-for="\(\{ item, itemIndex \}, localIndex\)[\s\S]*?<FeedCard[\s\S]*?:item-index="itemIndex"/.exec(dash);
+  assert.ok(virtualCard, "the virtual FeedCard receives :item-index=itemIndex (the global index)");
+});
+
+// ---------------------------------------------------------------------------
+// 6. The measured row-height cache wins over the estimate
+// ---------------------------------------------------------------------------
+
+test("a cached measurement overrides the estimate; other keys do not", () => {
+  const cache = new Map();
+  const estimate = base({ rowHeightCache: cache, cacheKey: "wide-4col" });
+  const estimated = feedVirtualGrid(estimate);
+  assert.equal(estimated.rowHeight, 280);
+  assert.equal(estimated.rowStride, 304);
+
+  // A measured geometry replaces both numbers for that key.
+  cache.set("wide-4col", { rowHeight: 320, rowGap: 12 });
+  const measured = feedVirtualGrid(estimate);
+  assert.equal(measured.rowHeight, 320);
+  assert.equal(measured.rowGap, 12);
+  assert.equal(measured.rowStride, 332);
+  assert.equal(measured.totalHeightPx, 250 * 320 + 249 * 12);
+  assert.equal(measured.rowTopForIndex(4), 200 + 332, "rowTop follows the measured stride");
+
+  // A different layout key never reads another key's measurement.
+  const other = feedVirtualGrid({ ...estimate, cacheKey: "compact-6col" });
+  assert.equal(other.rowHeight, 280, "an unmeasured key falls back to the estimate");
+
+  // A plain object cache behaves the same; a missing entry falls back.
+  const objCache = { "k1": { rowHeight: 100, rowGap: 0 } };
+  const viaObj = feedVirtualGrid(base({ rowHeightCache: objCache, cacheKey: "k1" }));
+  assert.equal(viaObj.rowHeight, 100);
+  const miss = feedVirtualGrid(base({ rowHeightCache: objCache, cacheKey: "k2" }));
+  assert.equal(miss.rowHeight, 280);
+
+  // A cached gap of 0 is a measurement, not a miss (list views have no gap).
+  const zeroGap = feedVirtualGrid(base({ rowHeightCache: new Map([["list", { rowHeight: 64, rowGap: 0 }]]), cacheKey: "list" }));
+  assert.equal(zeroGap.rowGap, 0);
+  assert.equal(zeroGap.rowHeight, 64);
+});
+
+// ---------------------------------------------------------------------------
+// 7. The duo five-track contract survives the virtual window
+// ---------------------------------------------------------------------------
+
+test("duo cells keep their column mapping and relative rows inside the window", () => {
+  const items = Array.from({ length: 1000 }, (_, i) => i);
+  // Scroll deep enough that the window starts far into the list.
+  const g = feedVirtualGrid(base({ columns: 4, scrollY: 20000 }));
+  assert.equal(g.visibleStartIndex % 4, 0, "the window starts on a row boundary");
+  const slice = sliceFeedVirtualItems(items, g);
+  for (const entry of slice) {
+    const local = entry.itemIndex - g.visibleStartIndex;
+    const cell = duoFeedCellStyle(local, { dualScreen: true });
+    const globalCell = duoFeedCellStyle(entry.itemIndex, { dualScreen: true });
+    // The column mapping is identical: the window offset is a multiple of 4.
+    assert.equal(cell.gridColumn, globalCell.gridColumn, `index ${entry.itemIndex} column`);
+    // The row is RELATIVE -- 1..n inside the window, never a huge implicit
+    // row that would grow empty grid tracks.
+    assert.equal(cell.gridRow, String(Math.floor(local / 4) + 1));
+    assert.ok(Number(cell.gridRow) <= g.visibleRowCount, "the relative row stays inside the window");
+  }
+  // Preview-open (2 cols): no explicit column or row at all.
+  const previewCell = duoFeedCellStyle(3, { dualScreen: true, preview: true });
+  assert.equal(previewCell.gridColumn, undefined);
+  assert.equal(previewCell.gridRow, undefined);
+
+  // The template contract: the virtual row keeps the duo style binding and
+  // the cell style takes the window-relative local index.
+  assert.match(dash, /<v-row v-else[^>]*:style="duoFeedGridStyle\(\)"/);
+  assert.match(dash, /:style="feedCellStyle\(itemIndex, localIndex\)"/);
+  assert.match(dash, /feedCellStyle\(index, localIndex = index\)/,
+    "the paged branch's single-argument call keeps the old global behaviour");
+});

@@ -27,6 +27,11 @@ import {
   readFeedScroll,
   writeFeedScroll,
 } from "./src/utils/feedScrollMemory.js";
+import {
+  FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
+  FEED_VIRTUAL_MAX_RENDERED_ITEMS,
+  feedVirtualGrid,
+} from "./src/utils/feedVirtualGrid.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const json = (value) => JSON.stringify(value);
@@ -88,6 +93,9 @@ const METHOD_NAMES = [
   "_feedAnchorForCurrentFeed", "_resolveFeedAnchorEl", "_rememberFeedAnchorEl",
   "_captureFeedAnchor", "_captureFeedAnchorForPreview", "_landFeedAnchor",
   "_applyFeedAnchorScroll", "_scheduleFeedAnchorRetry", "_restoreFeedAnchor", "_forgetFeedAnchor",
+  // ZING-16: the virtual grid's anchor fallback (the row-height estimate is
+  // a ctx stub -- the tests only need sane geometry, not the page's constants)
+  "_feedItemIndexOf", "_feedVirtualGridAt", "_feedVirtualAnchorY",
   // refresh gating
   "_startAutoRefreshTimer", "_stopAutoRefreshTimer", "_canAutoRefreshFeedNow",
   "_onAutoRefreshTick", "_feedTabSwitchCanRefresh",
@@ -115,6 +123,12 @@ function makePage(options = {}) {
     createFeedCoverWindow: () => ({ register() {}, pause() {}, resume() {}, dispose() {} }),
     FEED_THUMB_PLACEHOLDER: "__placeholder__",
     useReaderQueueStore: () => ({ setQueue() {} }),
+    // ZING-16: the virtual grid engine -- the sliced anchor methods reach
+    // for it through these globals.
+    feedVirtualGrid,
+    FEED_VIRTUAL_ROW_HEIGHT_CACHE: new Map(),
+    FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
+    FEED_VIRTUAL_MAX_RENDERED_ITEMS,
   };
   const globals = { Number, Math, JSON, String, Object, Array, Map, Set, Promise, Date };
   const constants = autoRefreshConstants(SRC);
@@ -189,6 +203,20 @@ function makePage(options = {}) {
     longPressPickerIndex: 0,
     _longPressBodyLocked: false,
     _longPressBodyPrevOverflow: "",
+    // ZING-16: virtual grid bookkeeping -- the sliced methods read these.
+    feedVirtualColumns: 4,
+    feedVirtualListOffsetTop: 0,
+    feedVirtualViewportHeight: 800,
+    feedVirtualLayoutKey: "vm-test",
+    feedVirtualScrollY: 0,
+    _feedVirtualScrollRaf: 0,
+    _feedVirtualMeasureRaf: 0,
+    // Stubs for the virtual wiring the sliced hooks call (the row-height
+    // estimate only needs to be sane; the tests assert row MATH, not the
+    // page's estimate constants).
+    _feedVirtualRowEstimate: () => ({ rowHeight: 280, rowGap: 24 }),
+    _syncFeedVirtualScroll: () => {},
+    _measureFeedVirtualLayout: () => {},
     // store-side stubs
     isRealtimeRefreshTab: () => true,
     isFeedStale: () => state.stale !== false,
@@ -740,6 +768,62 @@ test("a gone card falls back to the exact offset; a different list drops the anc
   assert.equal(p4.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
   assert.deepEqual(p4.state.scrolls, [3480], "an appended list still anchors to the card");
   assert.equal(p4.ctx._feedAnchor, null);
+});
+
+test("ZING-16: an unmounted anchor card is re-derived from the row math", () => {
+  const { ctx, state, env } = makePage();
+  const items = rows("a", "b", "c", "d", "e", "f", "g", "h");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  // A 2-column grid, 280+24 rows, content origin at 100: item 5 (index 5)
+  // sits in row 2 -> rowTop = 100 + floor(5/2) * 304 = 708.
+  ctx.feedVirtualColumns = 2;
+  ctx.feedVirtualListOffsetTop = 100;
+  ctx._feedVirtualRowEstimate = () => ({ rowHeight: 280, rowGap: 24 });
+
+  // Capture with the card MOUNTED: card doc top 758 (= rowTop + 50),
+  // viewport top 120 -> scrollY 638. The capture derives the global index
+  // and the in-row offset while the DOM is still there.
+  state.y = 638;
+  env.window.scrollY = 638;
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[5], fakeCard(state, () => 758));
+  ctx._captureFeedAnchor(items[5]);
+  assert.equal(ctx._feedAnchor.itemIndex, 5, "the anchor carries the GLOBAL index");
+  assert.equal(ctx._feedAnchor.inRowOffset, 50, "and the card's offset inside its row");
+  assert.equal(ctx._feedAnchor.scrollY, 638);
+
+  // The virtual window scrolls the card away: the ref tears down, so the
+  // anchor can no longer be measured -- it must survive via the row math.
+  ctx.registerFeedCard(null, items[5]);
+  assert.equal(ctx._resolveFeedAnchorEl("works:f"), null, "the card is gone");
+
+  assert.equal(ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  // rowTop 708 + inRow 50 - viewportTop 120 = 638: back exactly where it was.
+  assert.deepEqual(state.scrolls, [638]);
+  assert.equal(ctx._feedAnchor, null, "consumed");
+
+  // An anchor without an index (an old payload, or paged mode) keeps the
+  // exact-offset fallback untouched.
+  const p2 = makePage();
+  p2.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  p2.ctx.filteredHomeItems = items;
+  p2.ctx._feedAnchor = {
+    feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900,
+    viewportTop: 220, rowIds: items.map((r) => ctx._feedRowId(r)), itemIndex: -1,
+    inRowOffset: null, capturedAt: 1,
+  };
+  assert.equal(p2.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  assert.deepEqual(p2.state.scrolls, [900], "no index -> the exact captured offset");
+
+  // Paged mode never enters the row math.
+  const p3 = makePage();
+  p3.ctx.feedPaged = true;
+  p3.ctx._feedAnchor = {
+    feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900,
+    viewportTop: 220, rowIds: [], itemIndex: 5, inRowOffset: 50, capturedAt: 1,
+  };
+  assert.equal(p3.ctx._feedVirtualAnchorY(p3.ctx._feedAnchor), null, "paged mode has no virtual window");
 });
 
 test("the restore window swallows the landing's own scroll noise", () => {

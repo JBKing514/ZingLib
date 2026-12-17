@@ -151,8 +151,15 @@
 
           <div
             v-if="!isPlaceholderHomeTab()"
+            ref="homeItemsZone"
             class="home-items-zone"
           >
+          <!-- ZING-16: the two presentation modes get separate render
+               branches. Paged mode keeps the full-list render untouched;
+               infinite mode renders ONLY the rows inside the virtual
+               window's row range, with top/bottom padding carrying the
+               unmounted rows' share of the document height. -->
+          <template v-if="feedPaged">
           <v-list
             v-if="homeViewMode === 'list'"
             class="mb-2"
@@ -266,6 +273,111 @@
                 />
               </v-col>
           </v-row>
+          </template>
+
+          <!-- ZING-16: the virtual window. The wrapper div's padding IS the
+               document-height arithmetic: the off-window rows above and
+               below are pure spacers, so scrollHeight, the sentinel
+               position and the row math all describe the FULL list while
+               only the window's rows (~<=64 cards) exist in the DOM. The
+               v-list / v-row markup below mirrors the paged branch exactly
+               -- same row template, same FeedCard props and listeners --
+               so a card renders identically in either mode. -->
+          <template v-else>
+          <div
+            ref="feedVirtualWindow"
+            class="feed-virtual-window"
+            :style="{ paddingTop: feedVirtualPaddingTopPx, paddingBottom: feedVirtualPaddingBottomPx }"
+          >
+            <v-list
+              v-if="homeViewMode === 'list'"
+              class="mb-2"
+              lines="two"
+            >
+              <v-list-item v-for="({ item, itemIndex }) in feedVirtualCards" :key="item.id" :ref="(el) => registerFeedCard(el, item)" @click="openHomeItem(item)">
+                <template #title>
+                  <span v-if="item.source !== 'folder'" class="cover-link-title">{{ getGalleryTitle(item) }}</span>
+                  <span v-else class="cover-link-title">{{ getGalleryTitle(item) }}</span>
+                </template>
+                <template #subtitle>
+                  <CardRatingBadge
+                    v-if="itemRatingValue(item) !== null"
+                    class="d-flex align-center ga-1 list-rating-row"
+                    :value="itemRatingValue(item)"
+                  />
+                  <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2">
+                    <CardProgressBadge
+                      v-if="itemProgressPercent(item) !== null"
+                      class="progress-badge-inline"
+                      :percent="itemProgressPercent(item)"
+                      :title="t('home.progress.title', { percent: itemProgressPercent(item) })"
+                    />
+                    <span class="text-truncate">{{ itemSubtitle(item) }}</span>
+                  </div>
+                </template>
+                <template #prepend>
+                  <div class="list-cover" @contextmenu.prevent>
+                    <template v-if="item.source === 'folder'">
+                      <v-icon size="20" color="amber">mdi-folder-outline</v-icon>
+                    </template>
+                    <template v-else>
+                      <FeedCoverImage v-if="item.thumb_url" :item="item" :cover-key="previewItemKey(item)" :deferred-keys="feedDeferredKeys" alt="cover" class="cover-img list-cover-img" loading="lazy" draggable="false" @dragstart.prevent @load="onFeedImageLoaded(item, $event)" @error="onFeedImageError(item, $event)" />
+                      <v-icon v-else size="18">mdi-image-outline</v-icon>
+                    </template>
+                  </div>
+                </template>
+                <template #append>
+                  <v-btn
+                    v-if="item.source === 'works' && item.arcid"
+                    icon="mdi-play"
+                    size="small"
+                    variant="tonal"
+                    @click.stop="startReader(item)"
+                  />
+                </template>
+              </v-list-item>
+            </v-list>
+
+            <!-- ZING-16: the duo geometry is unchanged -- the same five
+                 tracks, hinge slot and gaps. The cell style takes the
+                 window-relative `localIndex`: `visibleStartIndex` is always
+                 a row start (`visibleStartRow * columns`), so the column
+                 mapping survives and `gridRow` stays a small relative row
+                 number instead of a huge implicit row. -->
+            <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
+              <v-col
+                v-for="({ item, itemIndex }, localIndex) in feedVirtualCards"
+                :key="item.id"
+                cols="12"
+                :sm="homeViewMode === 'wide' ? 6 : 4"
+                :md="homeViewMode === 'wide' ? 4 : 3"
+                :lg="homeViewMode === 'wide' ? 3 : 2"
+                :style="feedCellStyle(itemIndex, localIndex)"
+                v-memo="[item, itemIndex, localIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview]"
+              >
+                <FeedCard
+                  v-memo="[item, itemIndex, homeViewMode, previewItemKey(item)]"
+                  :item="item"
+                  :item-index="itemIndex"
+                  :view-mode="homeViewMode"
+                  :preview-key="previewItemKey(item)"
+                  :deferred-keys="feedDeferredKeys"
+                  @register-card="registerFeedCard"
+                  @card-click="onCardClick"
+                  @card-touch-start="onCardTouchStart"
+                  @card-touch-move="onCardTouchMove"
+                  @card-touch-end="onCardTouchEnd"
+                  @card-touch-cancel="onCardTouchCancel"
+                  @card-mouse-enter="onCardMouseEnter"
+                  @card-mouse-move="onCardMouseMove"
+                  @card-mouse-leave="onCardMouseLeave"
+                  @cover-loaded="onFeedImageLoaded"
+                  @cover-error="onFeedImageError"
+                />
+              </v-col>
+            </v-row>
+          </div>
+          </template>
 
           <div ref="homeSentinel" class="home-sentinel" />
           <!-- The bottom affordance is the one place the two presentation modes
@@ -750,9 +862,31 @@ import { getCategoryLabel } from "../utils/categoryPresets";
 import { mergeMetaEditIntoItem } from "../utils/metaEditMerge";
 import { galleryPickerLayout } from "../utils/galleryPickerLayout";
 import { duoFeedCellStyle, duoFeedGridStyle as buildDuoFeedGridStyle } from "../utils/duoFeedGrid";
+import {
+  FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
+  FEED_VIRTUAL_MAX_RENDERED_ITEMS,
+  feedVirtualGrid,
+  sliceFeedVirtualItems,
+} from "../utils/feedVirtualGrid";
 
 import { createFeedCoverWindow, FEED_THUMB_PLACEHOLDER } from "../utils/feedCoverWindow";
 import FeedCoverImage from "../components/FeedCoverImage.vue";
+
+// ZING-16: measured row geometry per layout signature (the engine's
+// `rowHeightCache`). Module scope, like feedScrollMemory: the cache has to
+// survive <KeepAlive> deactivation and a remount, so a deep-scroll restore
+// lands on real row heights immediately instead of re-measuring first.
+// Key = feedVirtualLayoutKey; value = { rowHeight, rowGap }.
+const FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
+
+// First-frame estimates until the first real measurement lands (the cache
+// above overrides them per layout key). Grid rows are cover aspect plus the
+// text block below it; list rows are the dense two-line row. Gaps: Vuetify's
+// `.v-row` default (24px) off-duo, the duo grid's explicit 12px, none in
+// list view. These only seed the very first paint before any row exists.
+const FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES = { wide: 280, compact: 244, list: 72 };
+const FEED_VIRTUAL_GRID_ROW_GAP = 24;
+const FEED_VIRTUAL_DUO_ROW_GAP = 12;
 
 // What a tap on the page is allowed to mean instead of "put the tablet preview
 // away". Galleries stay galleries, controls stay controls, and a panel that
@@ -853,6 +987,24 @@ export default {
       tempMobileItem: null,
       isTouchInteraction: false,
       viewportWidth: 0,
+      // ZING-16: row-based virtual grid state for the infinite feed. The
+      // template reads only the derived scalar computeds below, so a scroll
+      // pixel that lands inside the same row window patches nothing.
+      feedVirtualScrollY: 0,
+      feedVirtualViewportHeight: 0,
+      feedVirtualListOffsetTop: 0,
+      // Bumped when a measurement writes the row-height cache, so the window
+      // computeds re-evaluate with the fresh geometry.
+      feedVirtualRowHeightVersion: 0,
+      // Bumped when the layout signature changes, to force a re-measure.
+      feedVirtualLayoutEpoch: 0,
+      // Stamp of the last row-window the geometry measurement ran for, so
+      // `updated()` does not re-measure on every unrelated re-render.
+      feedVirtualMeasuredStamp: "",
+      // rAF handles: scroll coalescing and the resize-debounced remeasure.
+      // Bookkeeping only -- never rendered.
+      _feedVirtualScrollRaf: 0,
+      _feedVirtualMeasureRaf: 0,
       _leftPreviewPrevRail: null,
       _mobilePreviewSwipeTracking: false,
       _mobilePreviewSwipeStartX: 0,
@@ -1012,6 +1164,66 @@ export default {
         || this.findPreviewItemByKey(pv, Array.isArray(this.activeHomeState?.items) ? this.activeHomeState.items : []);
       return hit || this.tempMobileItem || null;
     },
+    // --- ZING-16: row-based virtual grid (infinite mode only) ---------------
+    // The virtualization only ever applies to the infinite feed; paged mode
+    // keeps its full-list render and never enters the window math.
+    feedVirtualActive() {
+      return !this.feedPaged;
+    },
+    feedVirtualColumns() {
+      return this.homeViewMode === "list" ? 1 : this.homeGridColumns();
+    },
+    // The row-height cache key: anything that changes the row geometry must
+    // produce a new key -- view mode, column count, duo/preview state and a
+    // coarse width bucket (card heights follow the container width).
+    feedVirtualLayoutKey() {
+      const mode = String(this.homeViewMode || "wide");
+      const cols = Number(this.feedVirtualColumns || 1);
+      const duo = this.dualScreenActive ? "duo" : "single";
+      const preview = this.dualScreenActive && this.showMobilePreview ? "-pv" : "";
+      const widthBucket = Math.round(Number(this.viewportWidth || 0) / 64);
+      return `${mode}|${cols}|${duo}${preview}|w${widthBucket}`;
+    },
+    // One engine call per dependency change. The scalar accessors below are
+    // what the template binds: when a scroll lands inside the same row
+    // window the outputs are identical and nothing patches.
+    feedVirtualGridSnapshot() {
+      return this._feedVirtualGridAt(this.feedVirtualScrollY);
+    },
+    feedVirtualStartRow() {
+      return this.feedVirtualGridSnapshot.visibleStartRow;
+    },
+    feedVirtualEndRow() {
+      return this.feedVirtualGridSnapshot.visibleEndRow;
+    },
+    feedVirtualStartIndex() {
+      return this.feedVirtualGridSnapshot.visibleStartIndex;
+    },
+    feedVirtualEndIndex() {
+      return this.feedVirtualGridSnapshot.visibleEndIndex;
+    },
+    feedVirtualPaddingTopPx() {
+      return `${this.feedVirtualGridSnapshot.topSpacerPx}px`;
+    },
+    feedVirtualPaddingBottomPx() {
+      return `${this.feedVirtualGridSnapshot.bottomSpacerPx}px`;
+    },
+    feedVirtualTotalHeightPx() {
+      return this.feedVirtualGridSnapshot.totalHeightPx;
+    },
+    // The mounted window: `{ item, itemIndex }` with the GLOBAL list index,
+    // so the long-press picker, the anchor registry and FeedCard see the
+    // real position -- never a slice-local one.
+    feedVirtualCards() {
+      if (!this.feedVirtualActive) return [];
+      return sliceFeedVirtualItems(
+        this.filteredHomeItems,
+        {
+          visibleStartIndex: this.feedVirtualStartIndex,
+          visibleEndIndex: this.feedVirtualEndIndex,
+        },
+      );
+    },
   },
   setup() {
     return useDashboardStore();
@@ -1028,6 +1240,10 @@ export default {
     if (typeof this.updateViewportFlags === "function") {
       this.updateViewportFlags();
     }
+    // ZING-16: the virtual window needs a viewport height and the current
+    // offset before the first restore can land on a full-height document.
+    this._measureFeedVirtualLayout();
+    this._syncFeedVirtualScroll(this._currentScrollY());
     this.applyRouteScopedTab();
     this.ensureScopeTab();
     const originReopenedPreview = this.applyReaderOriginRestore();
@@ -1046,6 +1262,10 @@ export default {
     });
     this._startAutoRefreshTimer();
     window.addEventListener("scroll", this.onFeedScroll, { passive: true });
+    // ZING-16: the virtual window's own scroll sync -- independent of the
+    // memory gating above, because a scroll inside the restore window must
+    // still move the virtual window even while the memory is frozen.
+    window.addEventListener("scroll", this.onFeedVirtualScroll, { passive: true });
     window.addEventListener("scroll", this.closeDesktopHoverPreview, { passive: true });
     window.addEventListener("resize", this.closeDesktopHoverPreview, { passive: true });
     window.addEventListener("resize", this.onViewportResize, { passive: true });
@@ -1054,6 +1274,13 @@ export default {
   },
   activated() {
     this._pageActive = true;
+    // ZING-16: re-measure and re-sync the virtual window from the live
+    // offset BEFORE the anchor/pixel restore runs, so the padding already
+    // describes the full list when the scrollTo lands -- a deep return is
+    // never clamped to the top by a short document. The module-scope row
+    // height cache survived the trip, so the heights are real immediately.
+    this._measureFeedVirtualLayout();
+    this._syncFeedVirtualScroll(this._currentScrollY());
     this._feedCoverWindow?.resume();
     // The feed was off screen while the reader or another route held the page:
     // restart the background refresh -- the tick itself decides what is safe
@@ -1114,6 +1341,15 @@ export default {
     this._saveFeedScroll();
     this._stopAutoRefreshTimer();
     window.removeEventListener("scroll", this.onFeedScroll);
+    window.removeEventListener("scroll", this.onFeedVirtualScroll);
+    if (this._feedVirtualScrollRaf && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(this._feedVirtualScrollRaf);
+      this._feedVirtualScrollRaf = 0;
+    }
+    if (this._feedVirtualMeasureRaf && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(this._feedVirtualMeasureRaf);
+      this._feedVirtualMeasureRaf = 0;
+    }
     window.removeEventListener("scroll", this.closeDesktopHoverPreview);
     window.removeEventListener("resize", this.closeDesktopHoverPreview);
     window.removeEventListener("resize", this.onViewportResize);
@@ -1121,6 +1357,13 @@ export default {
     window.removeEventListener("pointerdown", this.onPointerDownCapture);
     this.closeDesktopHoverPreview();
     this.restoreLeftTabletPreviewRailMode(true);
+  },
+  updated() {
+    // ZING-16: after the virtual window paints, fold the real row geometry
+    // into the cache -- guarded by a stamp so only a new row window or a new
+    // layout signature triggers a measurement, and the measurement itself
+    // writes at most once per signature.
+    this._maybeMeasureFeedVirtualRows();
   },
   watch: {
 
@@ -1170,6 +1413,8 @@ export default {
       this._feedRestoreTarget = 0;
       // The anchor points into rows the mode switch just replaced, too.
       this._feedAnchor = null;
+      // ZING-16: the virtual window starts fresh with the replaced rows.
+      this._syncFeedVirtualScroll(0);
       if (String(this.$route?.name || "") === "dashboard") {
         this._scrollFeedToTop();
       } else {
@@ -1234,6 +1479,16 @@ export default {
       this.ensureLeftTabletPreviewRailMode();
       this.restoreLeftTabletPreviewRailMode();
     },
+    feedVirtualLayoutKey() {
+      // ZING-16: a new layout signature (view-mode switch, column change,
+      // duo toggle, preview toggle, resize bucket) may not share the row
+      // height cache -- bump the epoch and re-measure once the freshly
+      // laid-out window has painted.
+      this.feedVirtualLayoutEpoch += 1;
+      this.$nextTick(() => {
+        this._measureFeedVirtualLayout();
+      });
+    },
   },
   methods: {
     // Detach distant cover sources so the browser can reclaim image resources.
@@ -1286,11 +1541,132 @@ export default {
         preview: this.showMobilePreview,
       });
     },
-    feedCellStyle(index) {
-      return duoFeedCellStyle(index, {
+    // ZING-16: `localIndex` is the window-relative position used by the
+    // virtual branch -- `visibleStartIndex` is always a row start, so the
+    // duo column mapping (`localIndex % 4`) matches the global one and the
+    // explicit `gridRow` stays a small relative row number. The paged
+    // branch calls with one argument, which keeps the old global behaviour.
+    feedCellStyle(index, localIndex = index) {
+      return duoFeedCellStyle(localIndex, {
         dualScreen: this.dualScreenActive,
         preview: this.showMobilePreview,
       });
+    },
+    // --- ZING-16: row-based virtual grid wiring ------------------------------
+    // First-frame geometry estimates; the measured cache (module scope) wins
+    // per layout key once the first real rows have painted.
+    _feedVirtualRowEstimate() {
+      const mode = String(this.homeViewMode || "wide");
+      const rowHeight = FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES[mode] || FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES.wide;
+      const rowGap = mode === "list"
+        ? 0
+        : (this.dualScreenActive ? FEED_VIRTUAL_DUO_ROW_GAP : FEED_VIRTUAL_GRID_ROW_GAP);
+      return { rowHeight, rowGap };
+    },
+    // The single engine call the page makes: O(1) arithmetic, no per-row
+    // loops, and the measured cache overrides the estimate per signature.
+    _feedVirtualGridAt(scrollY) {
+      const est = this._feedVirtualRowEstimate();
+      return feedVirtualGrid({
+        totalItems: (this.filteredHomeItems || []).length,
+        columns: this.feedVirtualColumns,
+        scrollY,
+        listOffsetTop: this.feedVirtualListOffsetTop,
+        viewportHeight: this.feedVirtualViewportHeight,
+        overscanRows: FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
+        estimatedRowHeight: est.rowHeight,
+        rowGap: est.rowGap,
+        rowHeightCache: FEED_VIRTUAL_ROW_HEIGHT_CACHE,
+        cacheKey: this.feedVirtualLayoutKey,
+        maxRenderedItems: FEED_VIRTUAL_MAX_RENDERED_ITEMS,
+      });
+    },
+    // rAF-coalesced scroll sync: one write per frame, only while this page
+    // owns the window. Independent of onFeedScroll's memory gating -- a
+    // restore-window scroll must still move the virtual window.
+    onFeedVirtualScroll() {
+      if (typeof window === "undefined") return;
+      if (this._feedVirtualScrollRaf) return;
+      this._feedVirtualScrollRaf = window.requestAnimationFrame(() => {
+        this._feedVirtualScrollRaf = 0;
+        if (!this._pageActive) return;
+        if (String(this.$route?.name || "") !== "dashboard") return;
+        if (this.feedPaged) return;
+        this.feedVirtualScrollY = this._currentScrollY();
+      });
+    },
+    // Force the virtual window to a target offset BEFORE a scrollTo lands:
+    // the padding must already describe the full list, or the short document
+    // clamps the restore to the top.
+    _syncFeedVirtualScroll(y) {
+      const next = Number(y);
+      this.feedVirtualScrollY = Number.isFinite(next) && next > 0 ? next : 0;
+    },
+    // Viewport height + content origin + row geometry. The origin is derived
+    // from the first mounted row's real position: the window's padding
+    // telescopes (row r sits at windowTop + r * rowStride whatever window is
+    // mounted), so any child padding (v-list) folds into the correction.
+    _measureFeedVirtualLayout() {
+      if (typeof window === "undefined") return;
+      const vh = Number(window.innerHeight || 0);
+      if (vh > 0) this.feedVirtualViewportHeight = vh;
+      const zone = this.$refs?.homeItemsZone;
+      if (!zone || typeof zone.getBoundingClientRect !== "function") return;
+      const rect = zone.getBoundingClientRect();
+      if (!rect) return;
+      const zoneTop = Number(rect.top || 0) + this._currentScrollY();
+      let offsetTop = Number.isFinite(zoneTop) ? Math.max(0, zoneTop) : 0;
+      const win = this.$refs?.feedVirtualWindow;
+      if (win && !this.feedPaged && typeof win.querySelector === "function") {
+        const firstRow = win.querySelector(".v-list-item") || win.querySelector(".v-col");
+        const grid = this.feedVirtualGridSnapshot;
+        const stride = Number(grid?.rowStride || 0);
+        if (firstRow && typeof firstRow.getBoundingClientRect === "function" && stride > 0) {
+          const rowRect = firstRow.getBoundingClientRect();
+          if (rowRect && Number.isFinite(Number(rowRect.top))) {
+            const rowDocTop = Number(rowRect.top || 0) + this._currentScrollY();
+            const derived = rowDocTop - Number(grid?.visibleStartRow || 0) * stride;
+            if (Number.isFinite(derived) && derived >= 0) offsetTop = derived;
+          }
+        }
+      }
+      this.feedVirtualListOffsetTop = offsetTop;
+      this._measureFeedVirtualRowHeight();
+    },
+    // Read the REAL geometry of the mounted window (one row + its gap) and
+    // let the cache refine itself: at most one write per layout key, and
+    // only when the measurement differs from what is cached by > 0.5px.
+    _measureFeedVirtualRowHeight() {
+      if (typeof window === "undefined" || this.feedPaged) return;
+      const win = this.$refs?.feedVirtualWindow;
+      if (!win || typeof win.querySelector !== "function") return;
+      const rowEl = win.querySelector(".v-col") || win.querySelector(".v-list-item");
+      if (!rowEl || typeof rowEl.getBoundingClientRect !== "function") return;
+      const rowRect = rowEl.getBoundingClientRect();
+      const rowHeight = Number(rowRect?.height || 0);
+      if (!(rowHeight > 0)) return;
+      let rowGap = 0;
+      const rowHost = win.querySelector(".v-row");
+      if (rowHost && typeof window.getComputedStyle === "function") {
+        const gapNum = Number.parseFloat(window.getComputedStyle(rowHost).rowGap || "");
+        if (Number.isFinite(gapNum) && gapNum >= 0) rowGap = gapNum;
+      }
+      const key = this.feedVirtualLayoutKey;
+      const cached = FEED_VIRTUAL_ROW_HEIGHT_CACHE.get(key);
+      if (cached
+        && Math.abs(Number(cached.rowHeight || 0) - rowHeight) <= 0.5
+        && Math.abs(Number(cached.rowGap || 0) - rowGap) <= 0.5) {
+        return;
+      }
+      FEED_VIRTUAL_ROW_HEIGHT_CACHE.set(key, { rowHeight, rowGap });
+      this.feedVirtualRowHeightVersion += 1;
+    },
+    _maybeMeasureFeedVirtualRows() {
+      if (!this._pageActive || this.feedPaged) return;
+      const stamp = `${this.feedVirtualLayoutKey}|${this.feedVirtualStartRow}|${this.feedVirtualEndRow}`;
+      if (stamp === this.feedVirtualMeasuredStamp) return;
+      this.feedVirtualMeasuredStamp = stamp;
+      this._measureFeedVirtualRowHeight();
     },
     // Uploading galleries lives in the toolbox file manager, not on the feed, so
     // the empty-library state has to hand the user the path to it -- otherwise
@@ -1588,6 +1964,18 @@ export default {
       if (typeof this.updateViewportFlags === "function") {
         this.updateViewportFlags();
       }
+      // ZING-16: resize fires per pixel; coalesce the remeasure into one
+      // frame. The layout key's width bucket changes with the viewport, so
+      // the fresh measurement lands under a fresh cache signature.
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        if (this._feedVirtualMeasureRaf && typeof window.cancelAnimationFrame === "function") {
+          window.cancelAnimationFrame(this._feedVirtualMeasureRaf);
+        }
+        this._feedVirtualMeasureRaf = window.requestAnimationFrame(() => {
+          this._feedVirtualMeasureRaf = 0;
+          this._measureFeedVirtualLayout();
+        });
+      }
     },
     scopedTabQueryKey() {
       return "local_tab";
@@ -1748,6 +2136,10 @@ export default {
       const y = readFeedScroll(key);
       this._feedRestoreTarget = y;
       this._feedRestoreUntil = Date.now() + 350;
+      // ZING-16: the virtual window must describe the full list height at
+      // the target offset BEFORE the scrollTo lands, or the short document
+      // clamps the restore to the top.
+      this._syncFeedVirtualScroll(y);
       if (!y) return;
       const apply = () => {
         window.scrollTo({ top: y, left: 0, behavior: "auto" });
@@ -1788,6 +2180,9 @@ export default {
     _scrollFeedToTop() {
       if (typeof window === "undefined") return;
       this._feedRestoreUntil = Date.now() + 350;
+      // ZING-16: the window starts at the top with the new list, padding
+      // included -- switching tab/mode/search must show the top immediately.
+      this._syncFeedVirtualScroll(0);
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
       // The new page gets a fresh place, so nothing re-anchors to the old one.
       this._saveFeedScroll(this.homeTab);
@@ -1848,6 +2243,22 @@ export default {
       const viewportTop = rect && Number.isFinite(Number(rect.top)) ? Number(rect.top) : null;
       const scrollY = this._currentScrollY();
       const rowIds = this._feedLiveRowIds();
+      // ZING-16: the virtual window unmounts cards -- the GLOBAL list index
+      // plus the card's offset inside its row let a restore re-derive the
+      // target place from the row math alone, without the card's DOM.
+      // Captured at click time only (low frequency); old anchors without
+      // the fields keep the exact-offset fallback.
+      let itemIndex = -1;
+      let inRowOffset = null;
+      if (!this.feedPaged) {
+        itemIndex = this._feedItemIndexOf(item);
+        if (itemIndex >= 0 && viewportTop != null) {
+          const grid = this._feedVirtualGridAt(scrollY);
+          const rowTop = grid.rowTopForIndex(itemIndex);
+          const cardDocTop = scrollY + Number(viewportTop);
+          inRowOffset = Math.max(0, cardDocTop - rowTop);
+        }
+      }
       this._feedAnchor = {
         feedKey,
         rowKey,
@@ -1855,12 +2266,38 @@ export default {
         scrollY,
         viewportTop,
         rowIds,
+        itemIndex,
+        inRowOffset,
         capturedAt: Date.now(),
       };
       writeFeedScroll(feedKey, scrollY);
       if (!this._feedRowIdsByKey) this._feedRowIdsByKey = {};
       this._feedRowIdsByKey[feedKey] = rowIds;
       return this._feedAnchor;
+    },
+    // The global list position of a row -- the virtual slice carries it on
+    // every card, and the anchor needs it to survive an unmount.
+    _feedItemIndexOf(item) {
+      const rows = Array.isArray(this.filteredHomeItems) ? this.filteredHomeItems : [];
+      const key = this.previewItemKey(item);
+      if (!key) return -1;
+      const at = rows.findIndex((row) => this.previewItemKey(row) === key);
+      return at;
+    },
+    // Re-derive the anchor's scroll offset from the row math when the target
+    // card sits outside the mounted window: the row's document offset plus
+    // the card's offset inside its row, minus the viewport position it was
+    // captured at. Pure engine arithmetic -- no DOM required.
+    _feedVirtualAnchorY(anchor) {
+      if (!anchor || this.feedPaged) return null;
+      const idx = Number(anchor.itemIndex);
+      if (!Number.isFinite(idx) || idx < 0) return null;
+      const grid = this._feedVirtualGridAt(this._currentScrollY());
+      if (!grid || !Number.isFinite(Number(grid.rowStride))) return null;
+      const rowTop = grid.rowTopForIndex(idx);
+      const inRow = Number.isFinite(Number(anchor.inRowOffset)) ? Number(anchor.inRowOffset) : 0;
+      const vpTop = Number.isFinite(Number(anchor.viewportTop)) ? Number(anchor.viewportTop) : 0;
+      return Math.max(0, Math.round(rowTop + inRow - vpTop));
     },
     _captureFeedAnchorForPreview(item) {
       const rowKey = this.previewItemKey(item);
@@ -1878,6 +2315,9 @@ export default {
     // is actually on screen. `consume` retires the anchor that asked for this
     // -- but only if nobody captured a newer one in the meantime.
     _landFeedAnchor(key, anchor, y, consume) {
+      // ZING-16: mount the window around the anchor's row first, so the
+      // scrollTo lands on the full-height document instead of a clamp.
+      this._syncFeedVirtualScroll(y);
       window.scrollTo({ top: y, left: 0, behavior: "auto" });
       this._feedRestoreUntil = Date.now() + 350;
       writeFeedScroll(key, y);
@@ -1933,7 +2373,11 @@ export default {
       this._feedRestoreUntil = Date.now() + 350;
       if (!measurable) {
         if (cls === FEED_SCROLL_SAME) {
-          this._applyFeedAnchorScroll(key, anchor, anchor.scrollY, consume);
+          // ZING-16: with the card unmounted by the virtual window, the row
+          // math re-derives its place; the exact offset stays the fallback
+          // for paged mode and for anchors without an index.
+          const virtualY = this._feedVirtualAnchorY(anchor);
+          this._applyFeedAnchorScroll(key, anchor, virtualY == null ? anchor.scrollY : virtualY, consume);
           return true;
         }
         if (cls === FEED_SCROLL_STALE) {
@@ -2596,6 +3040,11 @@ export default {
             ? null
             : (Number.isFinite(Number(payloadAnchor.viewportTop)) ? Number(payloadAnchor.viewportTop) : null),
           rowIds: Array.isArray(payloadAnchor.rowIds) ? payloadAnchor.rowIds : [],
+          // Old payloads carry no index: -1 keeps the exact-offset path.
+          itemIndex: Number.isFinite(Number(payloadAnchor.itemIndex)) ? Number(payloadAnchor.itemIndex) : -1,
+          inRowOffset: payloadAnchor.inRowOffset == null
+            ? null
+            : (Number.isFinite(Number(payloadAnchor.inRowOffset)) ? Number(payloadAnchor.inRowOffset) : null),
           capturedAt: Number(payloadAnchor.at || payloadAnchor.capturedAt || Date.now()),
         };
       }
@@ -2654,6 +3103,10 @@ export default {
               scrollY: anchor.scrollY,
               viewportTop: anchor.viewportTop,
               rowIds: anchor.rowIds,
+              // ZING-16: the virtual-window fallback fields travel with the
+              // anchor, so a full reload re-derives the place too.
+              itemIndex: anchor.itemIndex,
+              inRowOffset: anchor.inRowOffset,
             }
             : null,
           tagExploreOpen: this.tagExploreOpen === true,

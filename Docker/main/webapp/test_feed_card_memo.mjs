@@ -28,27 +28,43 @@ const store = read("./src/stores/dashboardStore.js");
 const preview = read("./src/stores/previewProgressStore.js");
 
 test("the grid cards carry a strictly constrained v-memo", () => {
-  const m = /v-for="\(item, itemIndex\) in filteredHomeItems"[\s\S]{0,1600}?v-memo="\[([^\]]+)\]"/.exec(dash);
-  assert.ok(m, "the v-for grid cell declares a v-memo");
-  const deps = m[1].split(",").map((x) => x.trim());
+  // ZING-16: the page now has TWO presentation branches -- paged (the
+  // original full-list render) and the virtual window. Each branch's column
+  // memo stays minimal; the virtual one additionally carries `localIndex`,
+  // because the duo cell style's relative row derives from it and a window
+  // shift must refresh the geometry.
+  const paged = /v-for="\(item, itemIndex\) in filteredHomeItems"[\s\S]{0,1600}?v-memo="\[([^\]]+)\]"/.exec(dash);
+  assert.ok(paged, "the paged v-for grid cell declares a v-memo");
   assert.deepEqual(
-    deps,
+    paged[1].split(",").map((x) => x.trim()),
     ["item", "itemIndex", "homeViewMode", "dualScreenActive", "dualScreenActive && showMobilePreview"],
     "exactly the v-col's own props and loop locals -- ZING-15 narrowed the preview dep to the duo-only path that feeds `feedCellStyle`, so toggling the pane off-duo no longer invalidates every column; the card's own display reads track lang/config.*/categoryMap/progress keys inside FeedCard's render effect",
+  );
+  const virtual = /v-for="\(\{ item, itemIndex \}, localIndex\) in feedVirtualCards"[\s\S]{0,1600}?v-memo="\[([^\]]+)\]"/.exec(dash);
+  assert.ok(virtual, "the virtual v-for grid cell declares a v-memo");
+  assert.deepEqual(
+    virtual[1].split(",").map((x) => x.trim()),
+    ["item", "itemIndex", "localIndex", "homeViewMode", "dualScreenActive", "dualScreenActive && showMobilePreview"],
+    "the window-relative local index joins the deps: `feedCellStyle(itemIndex, localIndex)` derives the duo relative row from it, so a window shift must refresh the geometry",
   );
 });
 
 test("the extracted FeedCard carries its own minimal memo", () => {
-  const m = /<FeedCard\s+v-memo="\[([^\]]+)\]"/.exec(dash);
-  assert.ok(m, "the FeedCard vnode declares a v-memo");
-  const deps = m[1].split(",").map((x) => x.trim());
-  assert.deepEqual(
-    deps,
-    ["item", "itemIndex", "homeViewMode", "previewItemKey(item)"],
-    "only the card's own props and loop locals -- geometry toggles that re-render a column must not patch an unchanged card",
-  );
-  assert.ok(!/\bconfig\b|\bcategoryMap\b|ProgressVersion/.test(m[1]),
-    "no stable container or global counter in the card memo either");
+  // Both branches render the same card with the same minimal memo: the card's
+  // display does not depend on the window position, so no virtual-specific
+  // dep may creep in.
+  const cardMemos = [...dash.matchAll(/<FeedCard\s+v-memo="\[([^\]]+)\]"/g)].map((m) => m[1]);
+  assert.ok(cardMemos.length >= 2, "the paged and virtual branches each declare a card memo");
+  for (const raw of cardMemos) {
+    const deps = raw.split(",").map((x) => x.trim());
+    assert.deepEqual(
+      deps,
+      ["item", "itemIndex", "homeViewMode", "previewItemKey(item)"],
+      "only the card's own props and loop locals -- geometry toggles that re-render a column must not patch an unchanged card",
+    );
+    assert.ok(!/\bconfig\b|\bcategoryMap\b|ProgressVersion/.test(raw),
+      "no stable container or global counter in the card memo either");
+  }
 });
 
 test("no global counter and no stable container dep survives", () => {
@@ -58,9 +74,12 @@ test("no global counter and no stable container dep survives", () => {
     "the dashboard store surfaces no global progress counter");
   assert.doesNotMatch(dash, /feedProgressVersion|publishVersion/,
     "the template references neither counter");
-  const m = /v-memo="\[([^\]]+)\]"/.exec(dash);
-  assert.ok(m && !/\bconfig\b/.test(m[1]), "the identity-stable config proxy container is not a memo dep");
-  assert.ok(m && !/\bcategoryMap\b/.test(m[1]), "the category map is tracked by the slot's own effect, not a memo dep");
+  const memos = [...dash.matchAll(/v-memo="\[([^\]]+)\]"/g)].map((m) => m[1]);
+  assert.ok(memos.length >= 4, "every branch's column and card memo is present");
+  for (const memo of memos) {
+    assert.ok(!/\bconfig\b/.test(memo), "the identity-stable config proxy container is not a memo dep");
+    assert.ok(!/\bcategoryMap\b/.test(memo), "the category map is tracked by the slot's own effect, not a memo dep");
+  }
 });
 
 test("progress publishing stays on the per-key reactive Maps", () => {

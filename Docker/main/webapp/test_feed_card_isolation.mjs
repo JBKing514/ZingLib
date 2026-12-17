@@ -85,9 +85,11 @@ test("the card's display reads live in its own template, not precomputed by the 
   assert.match(card, /:ref="attachCard"/, "the root ref is a stable method, not an inline closure");
 });
 
-test("neither memo carries a container, map or counter dep", () => {
+test("no memo carries a container, map or counter dep", () => {
+  // ZING-16: both presentation branches (paged + virtual) carry the column
+  // and the card memo -- four in total, none relaxed by the duplication.
   const memos = [...dash.matchAll(/v-memo="\[([^\]]+)\]"/g)].map((m) => m[1]);
-  assert.equal(memos.length, 2, "the column and the card each carry exactly one memo");
+  assert.equal(memos.length, 4, "each branch's column and card each carry exactly one memo");
   for (const memo of memos) {
     assert.doesNotMatch(memo, /\bconfig\b|\bcategoryMap\b|ProgressVersion|publishVersion/,
       "no identity-stable container and no global counter as a dep");

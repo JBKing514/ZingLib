@@ -202,21 +202,27 @@ const deferLoadingActive = ref(false);
 // (a same-height static glyph row holds the layout meanwhile) -- the pane's
 // first frame keeps only cover, title, buttons and tags.
 const ratingReady = ref(false);
-let ratingPaintRaf = 0;
+let ratingPaintTimer = 0;
 
 function armRatingPaint() {
   ratingReady.value = false;
-  if (typeof requestAnimationFrame !== "function") {
+  if (ratingPaintTimer) {
+    clearTimeout(ratingPaintTimer);
+    ratingPaintTimer = 0;
+  }
+  if (typeof setTimeout !== "function" || Number(props.deferThumbLoadMs || 0) <= 0) {
+    // Desktop hover ghost / non-browser: no deferred pane and no transition
+    // frame to protect -- the widget paints with the card.
     ratingReady.value = true;
     return;
   }
-  if (ratingPaintRaf) cancelAnimationFrame(ratingPaintRaf);
-  ratingPaintRaf = requestAnimationFrame(() => {
-    ratingPaintRaf = requestAnimationFrame(() => {
-      ratingPaintRaf = 0;
-      ratingReady.value = true;
-    });
-  });
+  // Past the pane's enter transition and outside the open/close measurement's
+  // frame budget (review round 3, blocker #1): the 93-node rating widget
+  // mounts on a timer, never inside the rAF2 window.
+  ratingPaintTimer = setTimeout(() => {
+    ratingPaintTimer = 0;
+    ratingReady.value = true;
+  }, 180);
 }
 // The card is its own scroll container, so it survives the gallery switch that
 // swaps `item` -- and would otherwise keep the previous gallery's offset.
@@ -693,6 +699,10 @@ watch(
 // buttons: browser Back/Forward and any programmatic navigation too.
 onDeactivated(() => {
   cancelThumbLoad();
+  if (ratingPaintTimer) {
+    clearTimeout(ratingPaintTimer);
+    ratingPaintTimer = 0;
+  }
 });
 
 // Fires on mount too, but by then the immediate watcher above has already armed
@@ -705,8 +715,10 @@ onActivated(() => {
 
 onBeforeUnmount(() => {
   cancelThumbLoad();
-  if (ratingPaintRaf) cancelAnimationFrame(ratingPaintRaf);
-  ratingPaintRaf = 0;
+  if (ratingPaintTimer) {
+    clearTimeout(ratingPaintTimer);
+    ratingPaintTimer = 0;
+  }
 });
 </script>
 

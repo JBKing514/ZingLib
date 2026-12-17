@@ -1078,9 +1078,10 @@ export default {
       // Set when the presentation is switched from another route: the feed that is
       // waiting for us was rebuilt, so it wants the top rather than an old offset.
       _feedPendingTop: false,
-      // ZING-17 (review round 2): set during a preview landing -- the virtual
-      // window mounts only the viewport rows in the transition frame.
-      _feedPreviewOverscanPending: false,
+      // ZING-17 (review round 3): when a preview landing completed and on
+      // which tick kind -- the CDP measurement adds its rAF2 ticks from here
+      // instead of stacking an extra rAF. Bookkeeping only.
+      _feedPreviewLandMark: null,
       // Row ids captured alongside each remembered offset, so a restore can tell
       // "the same list" from "a different list that happens to be the same length".
       // Deliberately non-reactive-prefixed: it is bookkeeping, never rendered.
@@ -1376,9 +1377,6 @@ export default {
   deactivated() {
     this._pageActive = false;
     this._feedCoverWindow?.pause();
-    // ZING-17 (review round 2): a landing in flight retires with the page --
-    // its overscan restore belongs to the next landing on this page.
-    this._feedPreviewOverscanPending = false;
     // The feed is off screen (the reader owns the page): a background refresh
     // here would reset the appended pages behind someone not looking at them.
     // activate() restarts the timer.
@@ -1706,13 +1704,11 @@ export default {
     // base state mounted 28-32 cards and the close paid ~20 mounts in one
     // frame). Non-duo layouts keep the default buffer.
     _feedVirtualOverscanRows() {
-      if (!this.dualScreenActive) return FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS;
-      // ZING-17 (review round 2): the transition frame mounts ONLY the
-      // viewport rows -- every mounted card is layout work and the open/close
-      // frame is the rAF2 budget's ceiling. The buffer rows return one frame
-      // after the landing (the refine schedules the restore), so steady-state
-      // duo scrolling keeps its one-row buffer.
-      return this._feedPreviewOverscanPending ? 0 : 1;
+      // Stateless (review round 3, blocker #3): the transition-frame boolean
+      // leaked `true` through the refine=false exact branch and the Duo
+      // steady state lost its buffer row forever. Duo keeps one buffer row
+      // in steady state AND transition; non-duo keeps the default two.
+      return this.dualScreenActive ? 1 : FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS;
     },
     // rAF-coalesced scroll sync: one write per frame, only while this page
     // owns the window. Independent of onFeedScroll's memory gating -- a
@@ -2588,19 +2584,23 @@ export default {
       if (!anchor || !(Number(anchor.itemIndex) >= 0)) return;
       if (anchor.layoutKey === this.feedVirtualLayoutKey) {
         // No reflow at all (the phone's fixed overlay keeps the feed layout):
-        // mark the capture with the live geometry -- nothing to land.
+        // mark the capture with the live geometry -- nothing to land. The
+        // landing "completes" on the click tick itself (review round 3: the
+        // measurement adds its rAF2 ticks from here).
         this._markPreviewLanding(anchor);
+        this._feedPreviewLandMark = { at: performance.now(), kind: "microtask" };
         return;
       }
       // Seed the preview signature's row cache from the sibling duo entry
       // before the target math: an empty cache means the estimate lands and
       // the refine pays a second window remount in the first frame.
       this._primePreviewRowCache();
+      // Fresh measurement mark for this landing (review round 3).
+      this._feedPreviewLandMark = null;
       const targetY = this._feedPreviewOpenTargetY(anchor);
       if (!Number.isFinite(targetY)) return;
       const token = ++this._feedPreviewLandToken;
       this._feedPreviewLandingActive = true;
-      this._feedPreviewOverscanPending = true;
       // The close path and the reader origin read these -- stamp them FIRST.
       anchor.previewFlow = true;
       anchor.previewColumns = Number(this.feedVirtualColumns || 0) > 0 ? Number(this.feedVirtualColumns) : null;
@@ -2618,6 +2618,7 @@ export default {
         this._releaseVirtualViewportCovers();
         if (typeof window.requestAnimationFrame !== "function") {
           this._feedPreviewLandingActive = false;
+          this._feedPreviewLandMark = { at: performance.now(), kind: "microtask" };
           return;
         }
         window.requestAnimationFrame(() => {
@@ -2651,27 +2652,23 @@ export default {
     _refineFeedVirtualPreviewLanding(token, targetY, eff, onCorrect) {
       if (this._feedPreviewLandToken !== token) return;
       this._feedPreviewLandingActive = false;
-      // The buffer rows return one frame after the transition frame (review
-      // round 2): that frame mounted only the viewport rows, and this frame's
-      // restore flush lands after the measurement's rAF2 tick.
-      if (typeof window.requestAnimationFrame === "function") {
-        window.requestAnimationFrame(() => {
-          if (this._feedPreviewLandToken === token) this._feedPreviewOverscanPending = false;
-        });
-      } else {
-        this._feedPreviewOverscanPending = false;
-      }
+      // The measurement reads this mark: the landing completed on THIS rAF
+      // tick, so the true rAF2 is one tick further (review round 3, blocker
+      // #1 -- no rAF3 stacking).
+      this._feedPreviewLandMark = { at: performance.now(), kind: "raf" };
       if (!this._pageActive) return;
       if (String(this.$route?.name || "") !== "dashboard") return;
       this._updateFeedVirtualListOffsetTopOnce();
       this._measureFeedVirtualRowHeight();
       const grid = this._feedVirtualGridAt(this._currentScrollY());
       const targetY2 = feedVirtualAnchorTarget(grid, eff);
+      const corrected = Math.abs(targetY2 - targetY) > 0.5;
       let landed = targetY;
-      if (Math.abs(targetY2 - targetY) > 0.5) {
+      if (corrected) {
         if (typeof onCorrect === "function") onCorrect(targetY2);
+        // Sync the window FIRST, scrollTo on nextTick: the new window/padding
+        // patch commits before the scroll lands (review round 3, blocker #4).
         this._syncFeedVirtualScroll(targetY2);
-        window.scrollTo({ top: targetY2, left: 0, behavior: "auto" });
         landed = targetY2;
       }
       // One rect-based continuity check (ZING-17 review, non-blocking #2):
@@ -2681,26 +2678,33 @@ export default {
       // and a single bounded adjustment (<= 128px) close it.
       const finish = () => {
         if (this._feedPreviewLandToken !== token) return;
-        const targetItem = (this.filteredHomeItems || [])[Number(eff?.itemIndex)] || null;
-        const live = targetItem ? this._resolveFeedAnchorEl(this.previewItemKey(targetItem)) : null;
-        if (live && typeof live.getBoundingClientRect === "function") {
-          const rect = live.getBoundingClientRect();
-          const vpTop = Number(eff?.viewportTop);
-          if (rect && Number.isFinite(Number(rect.top)) && Number.isFinite(vpTop)) {
-            const err = Number(rect.top) - vpTop;
-            if (Math.abs(err) > 2 && Math.abs(err) <= 128) {
-              const y3 = Math.max(0, landed + err);
-              this._syncFeedVirtualScroll(y3);
-              window.scrollTo({ top: y3, left: 0, behavior: "auto" });
-              if (typeof onCorrect === "function") onCorrect(y3);
-              landed = y3;
+        if (corrected) window.scrollTo({ top: landed, left: 0, behavior: "auto" });
+        // The rect check reads the RE-SLICED window: one more tick, so the
+        // landed row's real node answers the measurement (review round 3,
+        // blocker #4 -- a stale pre-patch node mis-corrects by the drift it
+        // carries). The cover release rides the same tick.
+        this.$nextTick(() => {
+          if (this._feedPreviewLandToken !== token) return;
+          const targetItem = (this.filteredHomeItems || [])[Number(eff?.itemIndex)] || null;
+          const live = targetItem ? this._resolveFeedAnchorEl(this.previewItemKey(targetItem)) : null;
+          if (live && typeof live.getBoundingClientRect === "function") {
+            const rect = live.getBoundingClientRect();
+            const vpTop = Number(eff?.viewportTop);
+            if (rect && Number.isFinite(Number(rect.top)) && Number.isFinite(vpTop)) {
+              const err = Number(rect.top) - vpTop;
+              if (Math.abs(err) > 2 && Math.abs(err) <= 128) {
+                const y3 = Math.max(0, landed + err);
+                this._syncFeedVirtualScroll(y3);
+                window.scrollTo({ top: y3, left: 0, behavior: "auto" });
+                if (typeof onCorrect === "function") onCorrect(y3);
+              }
             }
           }
-        }
-        this._releaseVirtualViewportCovers();
+          this._releaseVirtualViewportCovers();
+        });
       };
       // The window re-slice after a correction commits on the next tick: the
-      // rect check and the cover release run there, on the landed window.
+      // corrected scroll runs there, the rect check one tick further.
       this.$nextTick(finish);
     },
     // One content-origin refresh for a preview landing: the duo header band
@@ -3007,10 +3011,23 @@ export default {
       const saved = Number(anchor.previewBrowseY);
       const liveY = this._currentScrollY();
       const tol = FEED_PREVIEW_BROWSE_TOLERANCE_PX;
-      const liveBrowsed = Number.isFinite(landing) && Math.abs(liveY - landing) > tol;
-      const savedBrowsed = Number.isFinite(landing) && Number.isFinite(saved) && Math.abs(saved - landing) > tol;
-      const browsed = liveBrowsed || savedBrowsed;
-      return { browsed, browseY: savedBrowsed ? saved : liveY };
+      // A payload anchor folded in from a reader origin carries its browse
+      // snapshot (`previewOriginFrozen`, one-shot): the destination page's
+      // window.scrollY says nothing about where the feed was left -- reading
+      // it would drop an unscrolled detour back to the top of the list and
+      // let a stale snapshot override a live scroll (ZING-17 review round 3,
+      // blocker #2). The restore landing that consumes the payload clears the
+      // flag; a live dashboard close reads the live scroll only.
+      if (anchor.previewOriginFrozen === true && Number.isFinite(saved)) {
+        return {
+          browsed: Number.isFinite(landing) && Math.abs(saved - landing) > tol,
+          browseY: saved,
+        };
+      }
+      return {
+        browsed: Number.isFinite(landing) && Math.abs(liveY - landing) > tol,
+        browseY: liveY,
+      };
     },
     _previewEffectiveAnchor(anchor) {
       if (!anchor || anchor.previewFlow !== true) return anchor;
@@ -3071,6 +3088,8 @@ export default {
     _restorePreviewVirtualAnchor(key, anchor, consume) {
       const { browsed, browseY } = this._previewBrowseState(anchor);
       const eff = browsed ? this._previewEffectiveAnchor(anchor) : anchor;
+      // Bookkeeping for the acceptance probe: the eff this landing used.
+      this._feedPreviewLastEff = { browsed, browseY, itemIndex: eff.itemIndex, viewportTop: eff.viewportTop };
       if (!browsed && anchor.layoutKey != null && anchor.layoutKey === this.feedVirtualLayoutKey
         && Number.isFinite(Number(anchor.scrollY))) {
         // The base layout is exactly where the capture was measured: the
@@ -3080,12 +3099,13 @@ export default {
           key, anchor, eff, consume, Math.max(0, Math.round(Number(anchor.scrollY))), false,
         );
       }
-      // The base layout's origin is predicted from the capture's signature
-      // (the live value is the preview layout's at this moment), so the first
-      // scrollTo lands exact and the refine verifies instead of correcting.
-      const grid = this._feedVirtualGridAt(browseY, Number.isFinite(Number(anchor.layoutOffsetTop))
-        ? { listOffsetTop: Number(anchor.layoutOffsetTop) }
-        : null);
+      // The base layout's origin is PREDICTED from the base signature's last
+      // measurement: the capture's own `layoutOffsetTop` may have been stamped
+      // inside the preview layout (a card switch re-captures there), and the
+      // close lands on the base grid (ZING-17 review round 3).
+      const grid = this._feedVirtualGridAt(browseY, {
+        listOffsetTop: this._feedVirtualPredictedOffsetTop(this.feedVirtualLayoutKey),
+      });
       const targetY = feedVirtualAnchorTarget(grid, eff);
       // A correction is only worth a frame when the open DID reflow: the
       // phone overlay's preview signature equals the base one.
@@ -3099,7 +3119,8 @@ export default {
     _landPreviewVirtualTarget(key, anchor, eff, consume, targetY, refine) {
       const token = ++this._feedPreviewLandToken;
       this._feedPreviewLandingActive = true;
-      this._feedPreviewOverscanPending = true;
+      // Fresh measurement mark for this landing (review round 3).
+      this._feedPreviewLandMark = null;
       this._syncFeedVirtualScroll(targetY);
       this.$nextTick(() => {
         if (this._feedPreviewLandToken !== token) return;
@@ -3111,13 +3132,19 @@ export default {
         if (!this._feedRowIdsByKey) this._feedRowIdsByKey = {};
         this._feedRowIdsByKey[key] = this._feedLiveRowIds();
         if (consume && this._feedAnchor === anchor) this._feedAnchor = null;
+        // The frozen origin is one-shot: this landing consumed the payload's
+        // browse snapshot (review round 3, blocker #2) -- later live scrolls
+        // read the live window scroll again.
+        if (anchor.previewOriginFrozen === true) anchor.previewOriginFrozen = false;
         this._releaseVirtualViewportCovers();
         if (!refine) {
           this._feedPreviewLandingActive = false;
+          this._feedPreviewLandMark = { at: performance.now(), kind: "microtask" };
           return;
         }
         if (typeof window.requestAnimationFrame !== "function") {
           this._feedPreviewLandingActive = false;
+          this._feedPreviewLandMark = { at: performance.now(), kind: "microtask" };
           return;
         }
         window.requestAnimationFrame(() => {
@@ -3784,6 +3811,11 @@ export default {
           previewBrowseY: payloadAnchor.previewBrowseY == null
             ? null
             : (Number.isFinite(Number(payloadAnchor.previewBrowseY)) ? Number(payloadAnchor.previewBrowseY) : null),
+          // One-shot origin marker (review round 3, blocker #2): the browse
+          // snapshot above is authoritative for THIS restore -- the landing
+          // that consumes the payload clears it, so later live scrolls read
+          // the live window scroll again.
+          previewOriginFrozen: payloadAnchor.previewBrowseY != null,
           capturedAt: Number(payloadAnchor.at || payloadAnchor.capturedAt || Date.now()),
         };
       }

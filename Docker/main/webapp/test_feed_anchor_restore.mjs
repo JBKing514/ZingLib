@@ -164,7 +164,7 @@ function makePage(options = {}) {
     FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
     FEED_VIRTUAL_MAX_RENDERED_ITEMS,
   };
-  const globals = { Number, Math, JSON, String, Object, Array, Map, Set, Promise, Date };
+  const globals = { Number, Math, JSON, String, Object, Array, Map, Set, Promise, Date, performance };
   const constants = autoRefreshConstants(SRC);
   const anchorEvents = anchorUserInputEvents(SRC);
   const tolerance = previewTolerance(SRC);
@@ -1936,4 +1936,148 @@ test("ZING-17 review #2: the rect continuity check closes the model drift", () =
   assert.deepEqual(state.scrolls, [4948, 5000], "grounding + one rect correction");
   assert.equal(readFeedScroll("local_gallery"), 5000, "and the memory follows the correction");
   assert.equal(ctx._feedAnchor, null, "consumed");
+});
+
+test("ZING-17 round 3: an unscrolled reader detour returns to the CLICKED card", () => {
+  const { ctx, state, env, methods, watchers } = makePage();
+  const items = Array.from({ length: 48 }, (_, i) => ({ source: "works", arcid: `r${i}`, id: i }));
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  ctx.feedVirtualListOffsetTop = 100;
+  ctx.feedVirtualViewportHeight = 756;
+  state.virtualSync = [];
+  ctx._syncFeedVirtualScroll = (y) => { state.virtualSync.push(y); ctx.feedVirtualScrollY = y; };
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[20], fakeCard(state, () => 1640));
+  state.y = 1540;
+  env.window.scrollY = 1540;
+  ctx.openDetailCard(items[20]);
+  ctx.showMobilePreview = true;
+  ctx.feedVirtualColumns = 2;
+  ctx.feedVirtualLayoutKey = "wide|2|duo-pv|w8";
+  watchers.showMobilePreview.call(ctx, true);
+  const landing = ctx._feedAnchor.previewLandingY;
+  assert.equal(landing, 3060, "rowTop_2col(20) 3140 + inRow 20 - viewportTop 100");
+  assert.equal(ctx._feedAnchor.previewBrowseY, landing, "no scroll: the browse place IS the landing");
+
+  // Start Reader WITHOUT scrolling: the stamp happens while the pane is open
+  // at the landing; the reader page's window scroll only matters afterwards.
+  ctx.startReader(items[20], 1);
+  const payload = JSON.parse(state.storage.get("zgl_reader_origin"));
+  assert.equal(payload.anchor.previewBrowseY, landing);
+  state.y = 0;
+  env.window.scrollY = 0;
+  ctx.showMobilePreview = true;
+  ctx.feedVirtualColumns = 2;
+  ctx.feedVirtualLayoutKey = "wide|2|duo-pv|w8";
+  state.scrolls.length = 0;
+  methods.activated.call(ctx);
+  // The frozen origin reads saved (== landing): browsed FALSE -> the clicked
+  // card, not the destination page's top-of-list (review round 3, #2).
+  assert.deepEqual(state.scrolls, [landing], "the unscrolled detour returns to the clicked card");
+  assert.equal(ctx._feedAnchor.previewOriginFrozen, false, "the landing consumed the frozen origin");
+  const el = ctx._feedAnchorEls.get("works:r20");
+  assert.ok(el && el.isConnected);
+
+  // Close: the live scroll equals the landing -> exact captured offset.
+  ctx.showMobilePreview = false;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  state.scrolls.length = 0;
+  watchers.showMobilePreview.call(ctx, false);
+  assert.deepEqual(state.scrolls, [1540], "the close returns to the base-layout original place");
+  assert.equal(ctx._feedAnchor, null, "consumed");
+});
+
+test("ZING-17 round 3: a scrolled detour that scrolls back lands the original on close", () => {
+  const { ctx, state, env, methods, watchers } = makePage();
+  const items = Array.from({ length: 48 }, (_, i) => ({ source: "works", arcid: `r${i}`, id: i }));
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  ctx.feedVirtualListOffsetTop = 100;
+  ctx.feedVirtualViewportHeight = 756;
+  state.virtualSync = [];
+  ctx._syncFeedVirtualScroll = (y) => { state.virtualSync.push(y); ctx.feedVirtualScrollY = y; };
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[20], fakeCard(state, () => 1640));
+  state.y = 1540;
+  env.window.scrollY = 1540;
+  ctx.openDetailCard(items[20]);
+  ctx.showMobilePreview = true;
+  ctx.feedVirtualColumns = 2;
+  ctx.feedVirtualLayoutKey = "wide|2|duo-pv|w8";
+  watchers.showMobilePreview.call(ctx, true);
+  const landing = ctx._feedAnchor.previewLandingY;
+
+  // Browse deep, then reader; the return lands on the browsed row.
+  state.y = 5000;
+  env.window.scrollY = 5000;
+  ctx.startReader(items[20], 1);
+  state.y = 0;
+  env.window.scrollY = 0;
+  methods.activated.call(ctx);
+  assert.equal(ctx._feedAnchor.previewOriginFrozen, false, "the landing consumed the frozen origin");
+  assert.ok(state.scrolls.includes(5000), "the return lands on the browsed row");
+
+  // Scroll back to the landing, then close: live == landing -> exact offset.
+  state.y = landing;
+  env.window.scrollY = landing;
+  ctx.showMobilePreview = false;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  state.scrolls.length = 0;
+  watchers.showMobilePreview.call(ctx, false);
+  assert.deepEqual(state.scrolls, [1540], "scrolling back un-browses: the close returns to the original");
+  assert.equal(ctx._feedAnchor, null, "consumed");
+});
+
+test("ZING-17 round 3: the duo overscan buffer is stateless across every exit", () => {
+  const { ctx, state, env, methods, watchers } = makePage();
+  const items = rows("a", "b", "c", "d", "e", "f", "g", "h");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  ctx.feedVirtualListOffsetTop = 100;
+  ctx.feedVirtualViewportHeight = 756;
+  ctx.dualScreenActive = true;
+  ctx._feedAnchorEls = new Map();
+  ctx._rememberFeedAnchorEl(items[5], fakeCard(state, () => 424));
+  state.y = 320;
+  env.window.scrollY = 320;
+  assert.equal(ctx._feedVirtualOverscanRows(), 1, "duo steady state keeps one buffer row");
+  ctx.openDetailCard(items[5]);
+  ctx.feedVirtualColumns = 2;
+  ctx.feedVirtualLayoutKey = "wide|2|duo-pv|w8";
+  watchers.showMobilePreview.call(ctx, true);
+  assert.equal(ctx._feedVirtualOverscanRows(), 1, "duo open keeps the buffer");
+  // Immediate close (the refine=false exact branch): the old boolean leaked.
+  ctx.showMobilePreview = false;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  watchers.showMobilePreview.call(ctx, false);
+  assert.equal(ctx._feedVirtualOverscanRows(), 1, "immediate close keeps the buffer");
+  // Browse close.
+  ctx.openDetailCard(items[5]);
+  ctx.feedVirtualColumns = 2;
+  ctx.feedVirtualLayoutKey = "wide|2|duo-pv|w8";
+  watchers.showMobilePreview.call(ctx, true);
+  state.y = 900;
+  env.window.scrollY = 900;
+  ctx.showMobilePreview = false;
+  ctx.feedVirtualColumns = 4;
+  ctx.feedVirtualLayoutKey = "wide|4|duo|w17";
+  watchers.showMobilePreview.call(ctx, false);
+  assert.equal(ctx._feedVirtualOverscanRows(), 1, "browse close keeps the buffer");
+  // Deactivation must not disturb the stateless constant.
+  methods.deactivated.call(ctx);
+  assert.equal(ctx._feedVirtualOverscanRows(), 1, "deactivated keeps the buffer");
+  // Non-duo keeps the default two rows.
+  ctx.dualScreenActive = false;
+  assert.equal(ctx._feedVirtualOverscanRows(), 2, "non-duo keeps the default buffer");
+  assert.ok(ctx._feedPreviewOverscanPending === undefined, "the transition boolean is gone");
 });

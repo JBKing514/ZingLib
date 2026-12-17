@@ -98,10 +98,17 @@ export function createFeedCoverWindow({
         return;
       }
       unregister(key);
-      const record = { key, node, item, near: false, deferred: Boolean(item._thumbDeferred) };
+      // Near-gated from the first frame: a fresh record starts deferred
+      // (placeholder) and the window's own observer releases it as soon as
+      // the card is reported near the viewport. Starting loaded made every
+      // appended page fire ~24 cover fetches at once -- that burst queued
+      // the next feed request behind it (the ZING-14 wall-clock tail);
+      // `loading="lazy"` alone does not gate them, because the browser's
+      // lazy margin is wider than this window's.
+      const record = { key, node, item, near: false, deferred: true };
       records.set(key, record);
       byNode.set(node, record);
-      defer(record, record.deferred);
+      defer(record, true);
       if (active) observer.observe(node);
       else defer(record, true);
     },

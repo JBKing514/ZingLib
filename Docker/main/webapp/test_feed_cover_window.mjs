@@ -97,6 +97,13 @@ function harness() {
 test("distant covers release after the grace period without synchronous layout reads", () => {
   const h = harness();
   const { node, item } = h.add("a");
+  // A fresh record is near-gated from the first frame: it stays deferred
+  // (placeholder) until the window's observer reports the card near.
+  assert.equal(Boolean(item._thumbDeferred), true);
+  h.emit(node, true);
+  assert.equal(Boolean(item._thumbDeferred), false);
+  // Once loaded, a card that drifts far gets the 400ms grace period before
+  // its release -- and returns to loading at once when it comes back near.
   h.emit(node, false);
   h.advance(399);
   assert.equal(Boolean(item._thumbDeferred), false);
@@ -120,14 +127,18 @@ test("returning to the preload margin cancels a stale release even before the ca
 test("a thousand releases share one timer and preserve individual deadlines", () => {
   const h = harness();
   const rows = Array.from({ length: 1000 }, (_, i) => h.add(String(i)));
+  // Near-gated fresh records only queue a release after they have loaded;
+  // a thousand such releases still share ONE timer.
+  rows.forEach(({ node }) => h.emit(node, true));
   rows.forEach(({ node }) => h.emit(node, false));
   assert.equal(h.timers.size, 1);
   h.advance(200);
   const later = h.add("later");
+  h.emit(later.node, true);
   h.emit(later.node, false);
   h.advance(200);
   assert.ok(rows.every(({ item }) => item._thumbDeferred));
-  assert.equal(Boolean(later.item._thumbDeferred), false);
+  assert.equal(Boolean(later.item._thumbDeferred), false, "a release still inside its own grace period stays loaded");
   assert.equal(h.timers.size, 1);
   h.advance(200);
   assert.equal(later.item._thumbDeferred, true);
@@ -137,6 +148,9 @@ test("a thousand releases share one timer and preserve individual deadlines", ()
 test("null refs unobserve removed cards and cancel their queued releases", () => {
   const h = harness();
   const { node, item } = h.add("a");
+  // Load it, queue its release, then remove the card: the queued release is
+  // cancelled and the loaded state survives.
+  h.emit(node, true);
   h.emit(node, false);
   h.window.register("a", null, item);
   assert.equal(h.observed.size, 0);
@@ -167,6 +181,8 @@ test("replacing a node prevents old observer entries from affecting the new card
   const next = h.add("a");
   h.emit(old.node, false);
   h.advance(1000);
+  assert.equal(Boolean(next.item._thumbDeferred), true, "a fresh record stays near-gated until its own node is reported near");
+  h.emit(next.node, true);
   assert.equal(Boolean(next.item._thumbDeferred), false);
   assert.deepEqual([...h.observed], [next.node]);
 });

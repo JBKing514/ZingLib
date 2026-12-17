@@ -792,39 +792,61 @@ test("ZING-16: an unmounted anchor card is re-derived from the row math", () => 
   ctx._captureFeedAnchor(items[5]);
   assert.equal(ctx._feedAnchor.itemIndex, 5, "the anchor carries the GLOBAL index");
   assert.equal(ctx._feedAnchor.inRowOffset, 50, "and the card's offset inside its row");
+  assert.equal(ctx._feedAnchor.layoutKey, ctx.feedVirtualLayoutKey, "and the layout signature");
   assert.equal(ctx._feedAnchor.scrollY, 638);
 
   // The virtual window scrolls the card away: the ref tears down, so the
-  // anchor can no longer be measured -- it must survive via the row math.
+  // anchor can no longer be measured -- it must survive via the anchor.
   ctx.registerFeedCard(null, items[5]);
   assert.equal(ctx._resolveFeedAnchorEl("works:f"), null, "the card is gone");
 
+  // SAME layout signature: the exact offset carries zero error and wins.
   assert.equal(ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
-  // rowTop 708 + inRow 50 - viewportTop 120 = 638: back exactly where it was.
   assert.deepEqual(state.scrolls, [638]);
   assert.equal(ctx._feedAnchor, null, "consumed");
 
+  // CHANGED layout signature (a new key AND a moved content origin): the
+  // row math re-derives the place from the CURRENT geometry -- row 2 now
+  // starts at 200 + 2*304 = 808, so the landing is 808 + 50 - 120 = 738.
+  const p2 = makePage();
+  const items2 = rows("a", "b", "c", "d", "e", "f", "g", "h");
+  p2.ctx.activeHomeState = { items: items2, loading: false, error: "", hasMore: true };
+  p2.ctx.filteredHomeItems = items2;
+  p2.ctx.feedVirtualColumns = 2;
+  p2.ctx.feedVirtualListOffsetTop = 100;
+  p2.ctx._feedVirtualRowEstimate = () => ({ rowHeight: 280, rowGap: 24 });
+  p2.state.y = 638;
+  p2.env.window.scrollY = 638;
+  p2.ctx._feedAnchorEls = new Map();
+  p2.ctx._rememberFeedAnchorEl(items2[5], fakeCard(p2.state, () => 758));
+  p2.ctx._captureFeedAnchor(items2[5]);
+  p2.ctx.feedVirtualLayoutKey = "vm-test-moved";
+  p2.ctx.feedVirtualListOffsetTop = 200;
+  p2.ctx.registerFeedCard(null, items2[5]);
+  assert.equal(p2.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  assert.deepEqual(p2.state.scrolls, [738], "the row math follows the new geometry");
+
   // An anchor without an index (an old payload, or paged mode) keeps the
   // exact-offset fallback untouched.
-  const p2 = makePage();
-  p2.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
-  p2.ctx.filteredHomeItems = items;
-  p2.ctx._feedAnchor = {
-    feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900,
-    viewportTop: 220, rowIds: items.map((r) => ctx._feedRowId(r)), itemIndex: -1,
-    inRowOffset: null, capturedAt: 1,
-  };
-  assert.equal(p2.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
-  assert.deepEqual(p2.state.scrolls, [900], "no index -> the exact captured offset");
-
-  // Paged mode never enters the row math.
   const p3 = makePage();
-  p3.ctx.feedPaged = true;
+  p3.ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  p3.ctx.filteredHomeItems = items;
   p3.ctx._feedAnchor = {
     feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900,
-    viewportTop: 220, rowIds: [], itemIndex: 5, inRowOffset: 50, capturedAt: 1,
+    viewportTop: 220, rowIds: items.map((r) => ctx._feedRowId(r)), itemIndex: -1,
+    inRowOffset: null, layoutKey: null, capturedAt: 1,
   };
-  assert.equal(p3.ctx._feedVirtualAnchorY(p3.ctx._feedAnchor), null, "paged mode has no virtual window");
+  assert.equal(p3.ctx._restoreFeedAnchor("local_gallery", { consume: true }), true);
+  assert.deepEqual(p3.state.scrolls, [900], "no index -> the exact captured offset");
+
+  // Paged mode never enters the row math.
+  const p4 = makePage();
+  p4.ctx.feedPaged = true;
+  p4.ctx._feedAnchor = {
+    feedKey: "local_gallery", rowKey: "works:a", arcid: "a", scrollY: 900,
+    viewportTop: 220, rowIds: [], itemIndex: 5, inRowOffset: 50, layoutKey: "k", capturedAt: 1,
+  };
+  assert.equal(p4.ctx._feedVirtualAnchorY(p4.ctx._feedAnchor), null, "paged mode has no virtual window");
 });
 
 test("the restore window swallows the landing's own scroll noise", () => {

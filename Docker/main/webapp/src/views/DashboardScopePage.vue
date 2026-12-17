@@ -2268,6 +2268,9 @@ export default {
         rowIds,
         itemIndex,
         inRowOffset,
+        // The layout signature the offset was measured on: when it is still
+        // current at restore time, the exact offset carries zero error.
+        layoutKey: this.feedVirtualLayoutKey,
         capturedAt: Date.now(),
       };
       writeFeedScroll(feedKey, scrollY);
@@ -2284,14 +2287,21 @@ export default {
       const at = rows.findIndex((row) => this.previewItemKey(row) === key);
       return at;
     },
-    // Re-derive the anchor's scroll offset from the row math when the target
-    // card sits outside the mounted window: the row's document offset plus
-    // the card's offset inside its row, minus the viewport position it was
-    // captured at. Pure engine arithmetic -- no DOM required.
+    // Re-derive the anchor's scroll offset when the target card sits outside
+    // the mounted window. The SAME layout signature means the document is
+    // still the one the captured offset was measured on: the exact offset
+    // carries zero error and wins. A changed signature falls back to the row
+    // math (row offset + the card's offset inside its row, minus the
+    // viewport position it was captured at) -- pure engine arithmetic, no
+    // DOM required.
     _feedVirtualAnchorY(anchor) {
       if (!anchor || this.feedPaged) return null;
       const idx = Number(anchor.itemIndex);
       if (!Number.isFinite(idx) || idx < 0) return null;
+      if (anchor.layoutKey != null && anchor.layoutKey === this.feedVirtualLayoutKey
+        && Number.isFinite(Number(anchor.scrollY))) {
+        return Math.max(0, Math.round(Number(anchor.scrollY)));
+      }
       const grid = this._feedVirtualGridAt(this._currentScrollY());
       if (!grid || !Number.isFinite(Number(grid.rowStride))) return null;
       const rowTop = grid.rowTopForIndex(idx);
@@ -2327,11 +2337,17 @@ export default {
       return y;
     },
     // The exact-offset landing: same rows, no card left to measure -- the
-    // captured offset itself is the answer.
+    // captured offset itself is the answer. `y == null` means "derive it in
+    // the deferred landing": by that frame the layout-signature remeasure
+    // has run, so the virtual fallback sees the fresh geometry (ZING-16).
     _applyFeedAnchorScroll(key, anchor, y, consume) {
       this.$nextTick(() => {
         window.requestAnimationFrame(() => {
-          this._landFeedAnchor(key, anchor, y, consume);
+          const target = y == null
+            ? (this._feedVirtualAnchorY(anchor) ?? anchor.scrollY)
+            : y;
+          this._landFeedAnchor(key, anchor, target, consume);
+          this._scheduleFeedAnchorRetry(anchor, key, target, consume);
         });
       });
     },
@@ -2393,11 +2409,12 @@ export default {
       this._feedRestoreUntil = Date.now() + 350;
       if (!measurable) {
         if (cls === FEED_SCROLL_SAME) {
-          // ZING-16: with the card unmounted by the virtual window, the row
-          // math re-derives its place; the exact offset stays the fallback
-          // for paged mode and for anchors without an index.
-          const virtualY = this._feedVirtualAnchorY(anchor);
-          this._applyFeedAnchorScroll(key, anchor, virtualY == null ? anchor.scrollY : virtualY, consume);
+          // ZING-16: with the card unmounted by the virtual window, the
+          // deferred landing re-derives the place from the anchor (exact
+          // offset when the layout signature still matches, row math when
+          // it changed); paged mode and anchors without an index keep the
+          // exact-offset fallback.
+          this._applyFeedAnchorScroll(key, anchor, null, consume);
           return true;
         }
         if (cls === FEED_SCROLL_STALE) {
@@ -3065,6 +3082,7 @@ export default {
           inRowOffset: payloadAnchor.inRowOffset == null
             ? null
             : (Number.isFinite(Number(payloadAnchor.inRowOffset)) ? Number(payloadAnchor.inRowOffset) : null),
+          layoutKey: payloadAnchor.layoutKey != null ? String(payloadAnchor.layoutKey) : null,
           capturedAt: Number(payloadAnchor.at || payloadAnchor.capturedAt || Date.now()),
         };
       }
@@ -3127,6 +3145,7 @@ export default {
               // anchor, so a full reload re-derives the place too.
               itemIndex: anchor.itemIndex,
               inRowOffset: anchor.inRowOffset,
+              layoutKey: anchor.layoutKey,
             }
             : null,
           tagExploreOpen: this.tagExploreOpen === true,

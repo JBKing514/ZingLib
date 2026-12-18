@@ -217,7 +217,11 @@ function makePage(options = {}) {
     $router: {
       push: (to) => { state.routerCalls.push(["push", to]); return Promise.resolve(); },
       replace: (to) => { state.routerCalls.push(["replace", to]); return Promise.resolve(); },
-      back: () => { state.routerCalls.push(["back"]); return Promise.resolve(); },
+      // ZING-19 review B1: vue-router 5's `back()` returns VOID (its `go`
+      // queues history.go(-1) and answers undefined) -- the mock mirrors the
+      // real API, so a `.catch` chained onto the return value throws here
+      // exactly like it does in the delivered bundle.
+      back: () => { state.routerCalls.push(["back"]); return undefined; },
     },
     $nextTick: (cb) => cb(),
     config: {},
@@ -2258,4 +2262,72 @@ test("ZING-19: the route watcher drops ownership when the dashboard loses its pv
   reader.ctx._previewHistoryPushed = true;
   reader.ctx.syncMobilePreviewFromRoute();
   assert.equal(reader.ctx._previewHistoryPushed, true, "the reader detour keeps ownership");
+});
+
+// --- ZING-19 review B1: the void-return `back()` path ------------------------
+
+const popstateListeners = (state) => state.listeners.filter(([evt]) => evt === "popstate").map(([, fn]) => fn);
+
+test("B1: an owned close survives a void-returning back() and arms BOTH the landing watcher and the bounded fallback", () => {
+  const { ctx, state } = makePage();
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  ctx._previewHistoryPushed = true;
+  // The mock's back() returns undefined (vue-router 5): the old
+  // `.catch(() => null)` chain threw a TypeError right here and skipped the
+  // fallback registration. No exception may escape, and BOTH guards must be
+  // armed: the one-shot popstate listener AND the bounded 120ms timer.
+  ctx.closeMobilePreview();
+  assert.deepEqual(plainCalls(state.routerCalls), [["back"]], "the pop is queued exactly once");
+  assert.equal(state.timers.length, 1, "the bounded fallback timer is registered");
+  assert.equal(popstateListeners(state).length, 1, "the popstate landing watcher is registered");
+  assert.equal(ctx._previewHistoryPushed, false, "ownership is consumed by the close");
+});
+
+test("B1: a landed pop consumes the fallback -- no extra replace, no duplicate cleanup", () => {
+  const { ctx, state } = makePage();
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  ctx._previewHistoryPushed = true;
+  ctx.closeMobilePreview();
+  // The back lands: the router has already updated the route when the
+  // one-shot popstate listener runs (the router's own handler is registered
+  // first at router init).
+  ctx.$route = { name: "dashboard", query: {} };
+  for (const fn of popstateListeners(state)) fn();
+  assert.deepEqual(plainCalls(state.routerCalls), [["back"]], "a landed pop needs no replace");
+  // The timer fires afterwards: `settled` retires it -- no second cleanup.
+  for (const cb of state.timers) if (cb) cb();
+  assert.deepEqual(plainCalls(state.routerCalls), [["back"]], "the stale fallback stands down");
+});
+
+test("B1: a pop that never lands gets the bounded replace instead", () => {
+  const { ctx, state } = makePage();
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  ctx._previewHistoryPushed = true;
+  ctx.closeMobilePreview();
+  // No popstate ever arrives (no entry below / concurrent navigation): the
+  // 120ms fallback must rewrite the stale pv entry.
+  for (const cb of state.timers) if (cb) cb();
+  assert.deepEqual(plainCalls(state.routerCalls), [
+    ["back"],
+    ["replace", { query: {} }],
+  ], "the fallback rewrites the stale pv entry");
+});
+
+test("B1: closeAllOverlayPanels runs its own cleanup after the teardown (no skipped tail)", () => {
+  const { ctx, state } = makePage();
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  ctx._previewHistoryPushed = true;
+  // The TypeError used to propagate out of closeAllOverlayPanels BEFORE its
+  // trailing `restoreLeftTabletPreviewRailMode(true)`. The harness stub is a
+  // recorder; assert the teardown path itself no longer throws and the
+  // close-all branch reaches its tail.
+  let threw = null;
+  try {
+    ctx.closeAllOverlayPanels();
+  } catch (e) {
+    threw = e;
+  }
+  assert.equal(threw, null, `closeAllOverlayPanels must not throw: ${threw}`);
+  assert.deepEqual(plainCalls(state.routerCalls), [["back"]]);
+  assert.equal(state.timers.length, 1, "the bounded fallback is armed");
 });

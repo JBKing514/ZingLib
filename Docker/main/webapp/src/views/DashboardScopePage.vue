@@ -4203,8 +4203,18 @@ export default {
         && String(this.$route?.name || "") === "dashboard";
       this._previewHistoryPushed = false;
       if (ownedPush) {
-        this.$router.back().catch(() => null);
-        const fallback = () => {
+        // ZING-19 review B1: vue-router 5's `back()` returns VOID (its
+        // `go` queues `history.go(-1)` and answers undefined) -- chaining
+        // `.catch` onto the return value threw a TypeError and skipped
+        // everything after it. The pop is queued regardless of the return,
+        // so the landing is watched by a one-shot `popstate` listener (the
+        // router's own popstate handler runs first -- it is registered at
+        // router init -- so the route is already updated when this fires),
+        // with the bounded 120ms `replace` fallback covering a pop that
+        // never lands (no entry below, a concurrent navigation). Exactly
+        // one of the two paths finishes the cleanup; `_previewCloseSeq`
+        // retires both when a newer close took over.
+        const finish = () => {
           if (Number(this._previewCloseSeq || 0) !== seq) return;
           const stillPv = String(this.$route?.query?.pv || "").trim();
           if (stillPv) {
@@ -4215,11 +4225,35 @@ export default {
           }
           this.restoreLeftTabletPreviewRailMode(true);
         };
-        if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
-          window.setTimeout(fallback, PREVIEW_BACK_FALLBACK_MS);
-        } else {
-          fallback();
+        let settled = false;
+        const settle = () => {
+          if (settled) return;
+          settled = true;
+          if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+            window.removeEventListener("popstate", onPop);
+          }
+          finish();
+        };
+        const onPop = () => settle();
+        const canWatchPop = typeof window !== "undefined" && typeof window.addEventListener === "function";
+        if (canWatchPop) window.addEventListener("popstate", onPop, { once: true });
+        try {
+          // `?.catch?.()`: a promise-returning router (vue-router 4) is
+          // drained, the void return of vue-router 5 is a no-op -- and a
+          // throwing `go` still left its pop queued for the fallback.
+          this.$router.back()?.catch?.(() => null);
+        } catch {
+          // The bounded fallback below covers a back that never lands.
         }
+        if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
+          window.setTimeout(settle, PREVIEW_BACK_FALLBACK_MS);
+        } else if (!canWatchPop) {
+          // Neither a timer nor a listener: finish synchronously (the old
+          // stub-environment path).
+          finish();
+        }
+        // A watcher without a timer: the one-shot popstate listener owns the
+        // landing -- no synchronous finish to race it.
         return true;
       }
       const q = { ...(this.$route?.query || {}) };

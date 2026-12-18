@@ -733,13 +733,39 @@ function continuousInWindow(page) {
   return continuousPageInWindow(page, continuousLoadRange.value);
 }
 function continuousSrc(page) {
-  if (!manifestReady.value) return "";
+  // ZING-19 review B2: `null` (Vue REMOVES the src attribute) instead of
+  // `""` -- an empty-string src still fires a synthetic `error` event in the
+  // browser, which used to flip every out-of-window page into the retry
+  // overlay (and storm hundreds of whole-state replacements). A removed src
+  // fires nothing: the page stays in its neutral state until it re-enters
+  // the window and gets a real URL.
+  if (!manifestReady.value) return null;
   const p = Number(page || 0);
   if (continuousInWindow(p)) return continuousRenderUrl(p);
   const state = continuousImageState.value?.[p];
   const loaded = Boolean(state) && state.loading !== true && state.error !== true;
-  return loaded ? continuousRenderUrl(p) : "";
+  return loaded ? continuousRenderUrl(p) : null;
 }
+
+// ZING-19 review B2: a page re-entering the load window gets its real src
+// again -- a previous REAL error must not keep the retry overlay painted
+// while the new load is in flight. Reset those pages to the loading state;
+// a page that fails again flips back to the error state on its own.
+function resetContinuousWindowErrors(range) {
+  if (!range || !manifestReady.value) return;
+  const state = continuousImageState.value || {};
+  let touched = false;
+  const next = { ...state };
+  for (let p = range.start; p <= range.end; p += 1) {
+    const s = state[p];
+    if (s && s.error === true) {
+      next[p] = { loading: true, error: false };
+      touched = true;
+    }
+  }
+  if (touched) continuousImageState.value = next;
+}
+watch(continuousLoadRange, resetContinuousWindowErrors);
 
 function pageThumbUrl(page) {
   return wheelThumbUrl(page);
@@ -1449,7 +1475,11 @@ function onContinuousImageLoad(page) {
 
 function onContinuousImageError(page) {
   const p = Number(page || 1);
-  if (!manifestReady.value || !String(continuousRenderUrl(p) || "").trim()) {
+  // ZING-19 review B2: a page WITHOUT a real src (outside the load window --
+  // the attribute removed, or a load aborted when it left mid-flight) can
+  // still answer a synthetic error; it never ran a real fetch, so it keeps
+  // the neutral loading state instead of flipping into the retry overlay.
+  if (!manifestReady.value || !continuousInWindow(p) || !String(continuousRenderUrl(p) || "").trim()) {
     continuousImageState.value = { ...continuousImageState.value, [p]: { loading: true, error: false } };
     return;
   }

@@ -390,3 +390,29 @@ test("ZING-18: stats() is a read-only census of the closure-private maps", () =>
   assert.equal(stats.disposed, true);
   assert.equal(stats.hasTimer, false);
 });
+
+test("ZING-19 review S2: the keep-alive census stays bounded across long trips and unmounts", () => {
+  const h = harness();
+  const rows = Array.from({ length: 64 }, (_, i) => h.add(String(i)));
+  rows.forEach(({ node }) => h.emit(node, true));
+  // A long KeepAlive session: pause/resume cycles stop the machinery but
+  // never grow the census (records keep their loaded state, no timers).
+  for (let trip = 0; trip < 5; trip += 1) {
+    h.window.pause();
+    h.window.resume();
+  }
+  let stats = h.window.stats();
+  assert.equal(stats.records, 64);
+  assert.equal(stats.byNode, 64);
+  assert.equal(stats.pending, 0);
+  assert.equal(stats.hasTimer, false);
+  // The virtual window's real release path: null refs retire every record.
+  for (const { key, item } of rows) h.window.register(key, null, item);
+  stats = h.window.stats();
+  assert.equal(stats.records, 0, "unmounted cards leave no record behind");
+  assert.equal(stats.byNode, 0);
+  assert.equal(stats.pending, 0);
+  h.window.dispose();
+  stats = h.window.stats();
+  assert.equal(stats.disposed, true);
+});

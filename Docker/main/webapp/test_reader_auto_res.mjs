@@ -104,6 +104,10 @@ test("the server-side contract: auto is a mode, downsampling only above the hint
   assert.match(router, /def _reader_derivative_cache_path\(source: ReaderPageSource, safe_mode: str, res_key: str, quality: int, max_edge: int\) -> Path \| None:/);
   assert.match(router, /source\.arcid,\s*\n\s*source\.page_path,\s*\n\s*source\.mtime_ns,\s*\n\s*source\.size,/);
   // The revision-gated URLs get the immutable header; unversioned ones
-  // revalidate. Both still answer conditional requests.
-  assert.match(router, /READER_VERSIONED_CACHE_CONTROL if str\(v or ""\)\.strip\(\) else READER_REVALIDATE_CACHE_CONTROL/);
+  // revalidate. Both still answer conditional requests. ZING-19 review: the
+  // token is validated against the CURRENT manifest revision -- a stale token
+  // falls back to the revalidating header.
+  assert.match(router, /current_revision = str\(entry\.get\("revision"\) or ""\)\.strip\(\)/);
+  assert.match(router, /versioned = str\(v or ""\)\.strip\(\) != "" and str\(v\)\.strip\(\) == current_revision/);
+  assert.match(router, /READER_VERSIONED_CACHE_CONTROL if versioned else READER_REVALIDATE_CACHE_CONTROL/);
 });

@@ -258,6 +258,36 @@ class HomePageSizeCountTest(unittest.TestCase):
         gamma_row = query_rows("SELECT raw FROM works WHERE arcid = %s", (self.arcid_gamma,))
         self.assertEqual(int(gamma_row[0]["raw"]["page_count"]), 6)
 
+    def test_scan_recovers_a_missing_gallery_whose_directory_exists(self):
+        # ZING-19: a row a previous scan marked 'missing' (its directory was
+        # not visible to that scan -- e.g. a container restart against a
+        # freshly mounted volume) must come back on the NEXT scan: the
+        # tracked-directory skip only protects rows the scan already serves
+        # as 'local', so the missing row's directory is re-upserted and the
+        # `recovered` counter reports it. Before the fix the tracked set
+        # included missing rows, the walk skipped their directories and the
+        # row stayed missing forever -- an empty feed after a remount.
+        query_rows("UPDATE works SET source = 'missing' WHERE arcid = %s", (self.arcid_alpha,))
+        result = local_lib_service.scan_local_lib()
+        self.assertGreaterEqual(int(result.get("recovered") or 0), 1, "the missing gallery recovers")
+        row = query_rows("SELECT source FROM works WHERE arcid = %s", (self.arcid_alpha,))
+        self.assertEqual(str((row[0] or {}).get("source") or ""), "local")
+        # And a truly absent directory still marks its row missing.
+        query_rows("UPDATE works SET source = 'missing' WHERE arcid = %s", (self.arcid_beta,))
+        (self.lib / "beta.zip").unlink(missing_ok=True)
+        gone = local_lib_service.scan_local_lib()
+        self.assertEqual(int(gone.get("upserts") or 0), 0, "an absent directory upserts nothing")
+        beta_row = query_rows("SELECT source FROM works WHERE arcid = %s", (self.arcid_beta,))
+        self.assertEqual(str((beta_row[0] or {}).get("source") or ""), "missing")
+        # Restore the fixture for the tests that run after this one.
+        with zipfile.ZipFile(self.lib / "beta.zip", "w") as zf:
+            for i in range(3):
+                zf.writestr(f"p{i + 1}.png", b"")
+            zf.writestr("__MACOSX/", b"")
+        local_lib_service.scan_local_lib(path_hint="beta.zip")
+        beta_restored = query_rows("SELECT source FROM works WHERE arcid = %s", (self.arcid_beta,))
+        self.assertEqual(str((beta_restored[0] or {}).get("source") or ""), "local")
+
     def test_enrich_merge_keeps_page_count(self):
         res = local_lib_service.enrich_local_work_metadata(self.arcid_alpha, force=True)
         self.assertTrue(bool(res.get("ok")))

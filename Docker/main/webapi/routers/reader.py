@@ -1390,7 +1390,13 @@ async def reader_page(
     # clients, session URLs) the response revalidates instead. The revision
     # never gates correctness -- the server answers from the real source and
     # derivative keys either way; `v` only picks the cache header.
-    cache_control = READER_VERSIONED_CACHE_CONTROL if str(v or "").strip() else READER_REVALIDATE_CACHE_CONTROL
+    # ZING-19 review: the token is VALIDATED against the current manifest
+    # entry -- a stale `v` (a feed row built before a gallery update / cache
+    # clear still strong-caching its old bytes) falls back to the revalidating
+    # header instead of pinning a year of stale imagery.
+    current_revision = str(entry.get("revision") or "").strip()
+    versioned = str(v or "").strip() != "" and str(v).strip() == current_revision
+    cache_control = READER_VERSIONED_CACHE_CONTROL if versioned else READER_REVALIDATE_CACHE_CONTROL
     # Same wheel strip as the session route, for the case where the reader has no
     # session id yet: served from the shared wheel cache so the two routes agree.
     if safe_mode == "thumb":

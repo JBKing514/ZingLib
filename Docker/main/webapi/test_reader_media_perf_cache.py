@@ -271,9 +271,18 @@ class TestReaderPageCaching(PerfCacheBase, unittest.TestCase):
             self.assertEqual(first.headers["x-reader-derivative-cache"], "MISS")
 
             # The revision-gated URL picks the immutable header instead.
-            versioned = client.get(f"/api/reader/{self.DIR_KEY}/page/1?mode=high&v=rev1")
+            # ZING-19 review: the token is validated against the CURRENT
+            # manifest revision -- the current token strong-caches, a stale
+            # token (a feed row built before a gallery update) revalidates.
+            revision = str(client.get(f"/api/reader/{self.DIR_KEY}/manifest").json().get("revision") or "")
+            self.assertTrue(revision)
+            versioned = client.get(f"/api/reader/{self.DIR_KEY}/page/1?mode=high&v={revision}")
             self.assertEqual(versioned.headers["cache-control"], "private, max-age=31536000, immutable")
             self.assertEqual(versioned.headers["etag"], etag)
+            stale_token = client.get(f"/api/reader/{self.DIR_KEY}/page/1?mode=high&v=old-rev-token")
+            self.assertEqual(stale_token.status_code, 200)
+            self.assertEqual(stale_token.headers["cache-control"], "private, max-age=0, must-revalidate")
+            self.assertEqual(stale_token.headers["etag"], etag, "the bytes are unchanged -- only the header picks")
 
             # A derivative hit serves the cached bytes: no source read, no encode.
             reads = {"n": 0}
@@ -649,13 +658,16 @@ class TestCoverWarm(PerfCacheBase, unittest.TestCase):
         tracked_rel = "Zing8Dir"
         tracked_arcid = lib.local_arcid_from_dir(tracked_rel)
         fake_rows = [
-            {"arcid": tracked_arcid, "local_dir": tracked_rel},
-            {"arcid": "stale", "local_dir": "Gone"},
+            # ZING-19: the tracked-directory query now carries `source` --
+            # only rows the scan serves as 'local' are tracked (a 'missing'
+            # row is re-upserted by the next scan).
+            {"arcid": tracked_arcid, "local_dir": tracked_rel, "source": "local"},
+            {"arcid": "stale", "local_dir": "Gone", "source": "local"},
         ]
 
         def fake(sql, params=()):
             text = str(sql)
-            if "SELECT arcid, local_dir FROM works" in text:
+            if "SELECT arcid, local_dir" in text:
                 return [dict(r) for r in fake_rows]
             if text.startswith("SELECT source FROM works"):
                 return []
@@ -786,6 +798,54 @@ class TestThumbVersionFingerprint(PerfCacheBase, unittest.TestCase):
         self.assertNotEqual(page_count_index.gallery_revision(self.DIR_KEY), revision)
         stable = page_count_index.gallery_revision(self.DIR2_KEY)
         self.assertEqual(page_count_index.gallery_revision(self.DIR2_KEY), stable)
+
+    def test_preview_strip_shares_the_wheel_thumb_cache_key(self):
+        # ZING-19 review: the PreviewCard strip and the reader wheel pin the
+        # SAME revision token -- the mode=thumb URL of the shared token picks
+        # the immutable header and the wheel-thumb route, and a stale token
+        # (an old feed row surviving a gallery update) revalidates instead of
+        # strong-caching year-old imagery.
+        with self.client() as client:
+            # The CURRENT manifest entry's token -- the very token the route
+            # validates against (a row built from it pins the same key).
+            revision = str(client.get(f"/api/reader/{self.DIR_KEY}/manifest").json().get("revision") or "")
+            self.assertTrue(revision)
+            current = client.get(f"/api/reader/{self.DIR_KEY}/page/2?mode=thumb&v={revision}")
+            self.assertEqual(current.status_code, 200)
+            self.assertEqual(current.headers["cache-control"], "private, max-age=31536000, immutable")
+            self.assertEqual(current.headers["x-reader-session-cache"], "THUMB")
+            stale = client.get(f"/api/reader/{self.DIR_KEY}/page/2?mode=thumb&v=old-row-token")
+            self.assertEqual(stale.status_code, 200)
+            self.assertEqual(stale.headers["cache-control"], "private, max-age=0, must-revalidate")
+            self.assertEqual(stale.headers["x-reader-session-cache"], "THUMB")
+
+
+class TestDsnRoundTrip(unittest.TestCase):
+    """ZING-19 review: parse -> build is the identity for any credential."""
+
+    def test_round_trip_special_characters(self):
+        from webapi.services.db_service import _build_dsn, _parse_dsn_components
+        # `*_build_dsn` strips the credential first (pre-existing): the space
+        # case uses an INTERNAL space -- `unquote_plus` (not `unquote`) is the
+        # inverse that turns the DSN's `+` back into it.
+        for password in ("postgres", "p@ss*w%rd", "a b c", "100%%", "*@%", "x y*z%w@q", "日本語"):
+            values = {
+                "POSTGRES_HOST": "db.example",
+                "POSTGRES_DB": "zinglib_test",
+                "POSTGRES_USER": "zinguser",
+                "POSTGRES_PASSWORD": password,
+                "POSTGRES_PORT": "5432",
+                "POSTGRES_SSLMODE": "prefer",
+            }
+            dsn = _build_dsn(values)
+            parsed = _parse_dsn_components(dsn)
+            self.assertEqual(parsed.get("POSTGRES_PASSWORD"), password, f"password round trip: {password!r} -> {dsn}")
+            self.assertEqual(parsed.get("POSTGRES_USER"), "zinguser")
+            self.assertEqual(parsed.get("POSTGRES_HOST"), "db.example")
+            self.assertEqual(parsed.get("POSTGRES_DB"), "zinglib_test")
+            # And the cycle is stable: a second parse -> build adds no layer.
+            rebuilt = _build_dsn({**values, **parsed})
+            self.assertEqual(rebuilt, dsn, "parse -> build must be idempotent")
 
 
 if __name__ == "__main__":

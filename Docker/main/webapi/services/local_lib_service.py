@@ -1180,9 +1180,20 @@ def scan_local_lib(path_hint: str = "") -> dict[str, Any]:
     if not scan_root.exists() or not scan_root.is_dir():
         raise FileNotFoundError(f"scan root not found: {scan_root}")
 
-    existing_rows = query_rows("SELECT arcid, local_dir FROM works WHERE COALESCE(local_dir, '') <> ''")
+    existing_rows = query_rows(
+        "SELECT arcid, local_dir, source FROM works WHERE COALESCE(local_dir, '') <> ''"
+    )
     tracked_dirs: dict[str, str] = {}
     for row in existing_rows:
+        # ZING-19: only rows the scan already SERVES as 'local' are tracked.
+        # A row a previous scan marked 'missing' (its directory was not
+        # visible to that scan -- a container restart against a freshly
+        # mounted volume, a remount race) must be re-upserted by the NEXT
+        # scan once its directory exists again: tracking those rows made the
+        # `recovered` path unreachable, because the walk skipped every
+        # directory they claimed and they stayed missing forever.
+        if str(row.get("source") or "").strip().lower() != "local":
+            continue
         local_dir = str(row.get("local_dir") or "").strip().replace("\\", "/").strip("/")
         arcid = str(row.get("arcid") or "").strip()
         if not local_dir or not arcid:

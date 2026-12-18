@@ -5,11 +5,16 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from PIL import UnidentifiedImageError
 
 from ..services.config_service import resolve_config
-from ..services.http_cache import THUMB_CACHE_CONTROL, conditional_cache_response
+from ..services.http_cache import (
+    THUMB_CACHE_CONTROL,
+    THUMB_VERSIONED_CACHE_CONTROL,
+    conditional_cache_response,
+)
 from ..services.local_lib_service import first_local_gallery_image, get_work_source_local_dir
 from ..services.thumb_service import (
     build_thumb_cache as _build_work_thumb_cache,
     normalize_thumb_preset as _normalize_thumb_preset,
+    work_thumb_version as _work_thumb_version,
     work_thumb_cache_file as _work_thumb_cache_file,
 )
 
@@ -48,7 +53,12 @@ def _build_local_thumb_sync(local_dir: str, cache_file, safe_preset: str) -> byt
     return _build_work_thumb_cache(local_thumb, cache_file, safe_preset)
 
 
-def _thumb_hit_response(request: Request, cache_file, safe_preset: str) -> Response | None:
+def _thumb_hit_response(
+    request: Request,
+    cache_file,
+    safe_preset: str,
+    cache_control: str = THUMB_CACHE_CONTROL,
+) -> Response | None:
     """Conditional response over an existing cache file, or None to rebuild."""
     try:
         stat = cache_file.stat()
@@ -62,23 +72,36 @@ def _thumb_hit_response(request: Request, cache_file, safe_preset: str) -> Respo
         content=cached,
         media_type="image/webp",
         mtime_ns=stat.st_mtime_ns,
-        cache_control=THUMB_CACHE_CONTROL,
+        cache_control=cache_control,
         extra_headers={"X-Thumb-Cache": "HIT", "X-Thumb-Preset": safe_preset},
     )
 
 
 @router.get("/api/thumb/work/{arcid}")
-async def thumb_work(arcid: str, preset: str = Query(default=""), request: Request = None) -> Response:
+async def thumb_work(
+    arcid: str,
+    preset: str = Query(default=""),
+    v: str = Query(default=""),
+    request: Request = None,
+) -> Response:
     safe_arcid = str(arcid or "").strip()
     if not safe_arcid:
         raise HTTPException(status_code=400, detail="arcid required")
     cfg, _ = resolve_config()
     safe_preset = _normalize_thumb_preset(preset, cfg)
 
+    # ZING-19: a `v` that equals the CURRENT cover fingerprint makes the URL a
+    # content-versioned cache key -> `immutable` strong caching (200 AND 304
+    # alike, the 304 keeps the headers). A missing / stale / mismatched `v`
+    # keeps the revalidating `no-cache` semantics, so an old feed row can never
+    # strong-cache the previous gallery's cover bytes.
+    versioned = str(v or "").strip() != "" and str(v).strip() == _work_thumb_version(safe_arcid, safe_preset)
+    cache_control = THUMB_VERSIONED_CACHE_CONTROL if versioned else THUMB_CACHE_CONTROL
+
     cache_file = _work_thumb_cache_file(safe_arcid, safe_preset)
     # Cache hit: read + stat in a thread, then the shared conditional helper
     # decides 200 vs 304. The source image is never touched on this path.
-    hit = await asyncio.to_thread(_thumb_hit_response, request, cache_file, safe_preset)
+    hit = await asyncio.to_thread(_thumb_hit_response, request, cache_file, safe_preset, cache_control)
     if hit is not None:
         return hit
 
@@ -103,7 +126,7 @@ async def thumb_work(arcid: str, preset: str = Query(default=""), request: Reque
                 content=data,
                 media_type="image/webp",
                 mtime_ns=mtime_ns,
-                cache_control=THUMB_CACHE_CONTROL,
+                cache_control=cache_control,
                 extra_headers={"X-Thumb-Cache": "MISS", "X-Thumb-Preset": safe_preset},
             )
     if source_kind == "local":

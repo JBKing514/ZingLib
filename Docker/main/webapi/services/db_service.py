@@ -1,7 +1,7 @@
 import threading
 import time
 from typing import Any
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, unquote, urlparse
 
 import psycopg
 from psycopg.rows import dict_row
@@ -81,8 +81,13 @@ def _parse_dsn_components(dsn: str) -> dict[str, str]:
     out["POSTGRES_HOST"] = (u.hostname or "").strip()
     out["POSTGRES_PORT"] = str(u.port or 5432)
     out["POSTGRES_DB"] = (u.path or "").lstrip("/").strip()
-    out["POSTGRES_USER"] = (u.username or "").strip()
-    out["POSTGRES_PASSWORD"] = (u.password or "").strip()
+    # ZING-19: the components come back from `urlparse` still percent-encoded,
+    # while `_build_dsn` quotes them again on every resolve -- a password with
+    # one special character (`*` -> `%2A`) would therefore gain one `%25` per
+    # config round trip until the DSN stopped matching the server. Decode once
+    # here so parse -> build is the identity for any password.
+    out["POSTGRES_USER"] = unquote((u.username or "").strip())
+    out["POSTGRES_PASSWORD"] = unquote((u.password or "").strip())
     q = (u.query or "").strip()
     if "sslmode=" in q:
         for item in q.split("&"):

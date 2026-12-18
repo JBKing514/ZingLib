@@ -41,7 +41,15 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from webapi.routers import media, reader
-from webapi.services import http_cache, local_lib_service as lib, thumb_service, thumb_warm
+from webapi.routers import local_lib as local_lib_router
+from webapi.services import (
+    http_cache,
+    local_lib_service as lib,
+    page_count_index,
+    search_service,
+    thumb_service,
+    thumb_warm,
+)
 
 APP_DIR = Path(os.environ["DATA_UI_LOCAL_LIB_DIR"])
 
@@ -675,6 +683,109 @@ class TestWebpMethodDowngrade(unittest.TestCase):
         thumb_source = (Path(__file__).parent / "services" / "thumb_service.py").read_text(encoding="utf-8")
         self.assertNotIn("method=6", thumb_source)
         self.assertIn("method=WEBP_ENCODE_METHOD", thumb_source)
+
+
+class TestThumbVersionFingerprint(PerfCacheBase, unittest.TestCase):
+    """ZING-19: cover fingerprint strong caching + the shared gallery revision.
+
+    A thumb URL carrying the CURRENT cover fingerprint (`v=`) is a
+    content-versioned cache key -> `immutable` strong caching on both the 200
+    and the 304; a missing / stale fingerprint keeps the revalidating
+    `no-cache` semantics. The fingerprint rotates with every cover
+    invalidation (overwrite, global sweep, explicit thumb-cache clear), and
+    the feed row pins it while also carrying the gallery's SHARED revision
+    token -- the same one the reader manifest stamps, so the PreviewCard's
+    `mode=thumb` strip and the reader wheel share one browser cache key.
+    """
+
+    def test_versioned_thumb_url_gets_immutable_strong_cache(self):
+        with self.client() as client:
+            version = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+            self.assertTrue(version)
+            self.assertEqual(
+                version,
+                thumb_service.work_thumb_version(self.DIR_KEY, "mid"),
+                "the fingerprint must be stable across calls within one version",
+            )
+            first = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={version}")
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.headers["cache-control"], "private, max-age=86400, immutable")
+            etag = first.headers["etag"]
+            # The 304 keeps the strong-cache headers AND the ETag alike.
+            again = client.get(
+                f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={version}",
+                headers={"If-None-Match": etag},
+            )
+            self.assertEqual(again.status_code, 304)
+            self.assertEqual(again.headers["cache-control"], "private, max-age=86400, immutable")
+            self.assertEqual(again.headers["etag"], etag)
+
+    def test_missing_or_stale_v_keeps_revalidating_semantics(self):
+        with self.client() as client:
+            version = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+            plain = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid")
+            self.assertEqual(plain.status_code, 200)
+            self.assertEqual(plain.headers["cache-control"], "private, no-cache")
+            # An old / wrong fingerprint serves the CURRENT bytes but revalidates.
+            stale = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v=old-token")
+            self.assertEqual(stale.status_code, 200)
+            self.assertEqual(stale.headers["cache-control"], "private, no-cache")
+            self.assertEqual(stale.headers["x-thumb-cache"], "HIT")
+            self.assertTrue(version)
+
+    def test_fingerprint_rotates_on_invalidation_and_global_clear(self):
+        with self.client() as client:
+            before = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+            client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={before}")
+            thumb_service.invalidate_work_thumb_cache(self.DIR_KEY)
+            after = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+            self.assertNotEqual(after, before, "invalidation must mint a new fingerprint")
+            # The old versioned URL degrades to revalidation (no stale strong
+            # cache can keep the previous gallery's cover).
+            old = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={before}")
+            self.assertEqual(old.headers["cache-control"], "private, no-cache")
+            fresh = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={after}")
+            self.assertEqual(fresh.headers["cache-control"], "private, max-age=86400, immutable")
+            # A global sweep rotates every gallery's fingerprints.
+            other_before = thumb_service.work_thumb_version(self.DIR2_KEY, "mid")
+            thumb_service.invalidate_work_thumb_cache("")
+            self.assertNotEqual(thumb_service.work_thumb_version(self.DIR2_KEY, "mid"), other_before)
+
+    def test_clear_local_thumb_cache_rotates_fingerprints(self):
+        before = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+        result = local_lib_router.clear_local_thumb_cache()
+        self.assertTrue(result.get("ok"))
+        self.assertNotEqual(
+            thumb_service.work_thumb_version(self.DIR_KEY, "mid"),
+            before,
+            "the explicit thumb-cache clear must also drop the fingerprints",
+        )
+
+    def test_item_from_work_pins_thumb_version_and_shared_revision(self):
+        row = {
+            "arcid": self.DIR_KEY,
+            "source": "local",
+            "local_dir": self.dir_rel,
+            "title": "Zing8 Dir",
+            "raw": {},
+        }
+        item = search_service._item_from_work(row, {})
+        version = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+        self.assertIn(f"&v={version}", item["thumb_url"])
+        revision = page_count_index.gallery_revision(self.DIR_KEY)
+        self.assertTrue(revision)
+        self.assertEqual(item["revision"], revision, "the feed row carries the shared token")
+        # The reader manifest stamps the SAME token: preview strip and wheel
+        # then pin one identical cache-version URL.
+        with self.client() as client:
+            manifest = client.get(f"/api/reader/{self.DIR_KEY}/manifest")
+            self.assertEqual(manifest.json().get("revision"), revision)
+        # Invalidating the gallery rotates the revision (feed and manifest with
+        # it); an untouched gallery keeps its token.
+        page_count_index.invalidate_page_count_cache(self.DIR_KEY)
+        self.assertNotEqual(page_count_index.gallery_revision(self.DIR_KEY), revision)
+        stable = page_count_index.gallery_revision(self.DIR2_KEY)
+        self.assertEqual(page_count_index.gallery_revision(self.DIR2_KEY), stable)
 
 
 if __name__ == "__main__":

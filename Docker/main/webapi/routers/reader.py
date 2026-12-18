@@ -30,7 +30,11 @@ from ..services.http_cache import (
     conditional_cache_response,
 )
 from ..services.local_lib_service import first_local_gallery_image, get_work_source_local_dir, list_local_gallery_pages, _safe_join_local_dir
-from ..services.page_count_index import invalidate_page_count_cache, remember_page_count
+from ..services.page_count_index import (
+    gallery_revision,
+    invalidate_page_count_cache,
+    remember_page_count,
+)
 from ..services.rec_service_local import similar_items_for_gallery
 from ..services.thumb_service import WEBP_ENCODE_METHOD, invalidate_work_thumb_cache
 
@@ -777,9 +781,12 @@ def _process_read_event_sync(req_obj: dict[str, Any]) -> None:
 async def _reader_manifest_entry(arcid: str, *, force: bool = False) -> dict[str, Any]:
     """The cached manifest entry: pages, local_dir hint and a stable revision.
 
-    The revision is an opaque token generated once per cache entry; it changes
-    when the entry is invalidated (or the process restarts), which is exactly
-    when the reader's versioned image URLs must change. Within one entry it
+    The revision is the gallery's SHARED content token (ZING-19, the same one
+    the feed rows carry as `revision`): it changes when the entry is
+    invalidated (or the process restarts), which is exactly when the reader's
+    versioned image URLs must change -- and it lets the PreviewCard's
+    `mode=thumb` strip pin the very same cache-version token the wheel uses,
+    so both hit one browser disk-cache key. Within one gallery generation it
     is stable, so browser strong caching survives reader reloads.
     """
     key = str(arcid or "").strip()
@@ -805,7 +812,7 @@ async def _reader_manifest_entry(arcid: str, *, force: bool = False) -> dict[str
         "pages": list(local_pages),
         "mode": "local",
         "local_dir": str(local_dir or ""),
-        "revision": secrets.token_urlsafe(8),
+        "revision": gallery_revision(key),
     }
     async with _reader_manifest_lock:
         _reader_manifest_cache[key] = entry

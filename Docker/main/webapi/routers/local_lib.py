@@ -41,6 +41,7 @@ from ..services.local_upload_service import (
 from ..services.page_count_index import hydrate_page_counts, remember_page_count
 from ..services.thumb_service import (
     build_thumb_cache as _build_work_thumb_cache,
+    invalidate_work_thumb_cache,
     normalize_thumb_preset as _normalize_thumb_preset,
 )
 from ..services.thumb_warm import enqueue_work_thumb_warm
@@ -2241,6 +2242,10 @@ def clear_local_thumb_cache() -> dict[str, Any]:
                     pass
         shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True, exist_ok=True)
+    # ZING-19: the directory wipe also drops every cover version fingerprint,
+    # so the next feed rows pin fresh `v=` tokens and the browser strong cache
+    # cannot keep serving covers whose cache files were just deleted.
+    invalidate_work_thumb_cache("")
     return {
         "ok": True,
         "removed_files": int(files),

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import secrets
 import threading
 from typing import Any
 
@@ -51,6 +52,41 @@ _warm_seen: set[str] = set()
 _warm_lock = threading.Lock()
 _warm_worker: threading.Thread | None = None
 _warm_stop = threading.Event()
+
+# ZING-19: a shared per-gallery CONTENT REVISION token. The reader manifest
+# and the feed rows both stamp it as their cache-version (`v=`), so a preview
+# card's `mode=thumb` URL and the reader wheel's URL are the SAME cache key
+# and share the browser disk cache plus the backend wheel-thumb cache. One
+# lazy token per arcid, stable until invalidation: every gallery mutation
+# already funnels through ``invalidate_reader_caches`` ->
+# ``invalidate_page_count_cache``, which drops the token here (and on restart
+# the in-memory map is empty, so every token mints fresh -- the same contract
+# the manifest revision had before).
+_gallery_revision_lock = threading.Lock()
+_gallery_revisions: dict[str, str] = {}
+
+
+def gallery_revision(arcid: str) -> str:
+    """Stable opaque content token for one gallery; "" for a blank arcid."""
+    key = str(arcid or "").strip()
+    if not key:
+        return ""
+    with _gallery_revision_lock:
+        token = _gallery_revisions.get(key)
+        if token is None:
+            token = secrets.token_urlsafe(8)
+            _gallery_revisions[key] = token
+        return token
+
+
+def invalidate_gallery_revisions(arcid: str = "") -> None:
+    """Drop one gallery's revision token, or all of them when arcid is ""."""
+    key = str(arcid or "").strip()
+    with _gallery_revision_lock:
+        if key:
+            _gallery_revisions.pop(key, None)
+        else:
+            _gallery_revisions.clear()
 
 
 def _positive_int(value: Any) -> int:
@@ -147,6 +183,10 @@ def invalidate_page_count_cache(arcid: str = "") -> None:
             _page_count_cache.pop(key, None)
         else:
             _page_count_cache.clear()
+    # The shared content revision rotates with the page count: whatever changes
+    # a gallery's files or row must also change the `v=` stamp on its cached
+    # images, or strong-cached URLs would keep serving the previous gallery.
+    invalidate_gallery_revisions(key)
     # The warm-queue dedup set must forget the arcid too, otherwise a
     # re-uploaded gallery could never be re-warmed (seen set keeps it out).
     with _warm_lock:

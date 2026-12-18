@@ -15,11 +15,13 @@ from .db_service import query_rows
 from .page_count_index import (
     cached_page_count,
     enqueue_page_count_warm,
+    gallery_revision,
     has_cached_page_count,
     hydrate_page_counts,
     raw_page_count,
 )
 from .vision_service import _embed_image_siglip, _embed_text_siglip, _model_status
+from .thumb_service import work_thumb_version
 
 
 # The EH-era `thumb_cache` directory and the four helpers that read, wrote and
@@ -249,6 +251,13 @@ def _item_from_work(row: dict[str, Any], cfg: dict[str, Any] | None = None) -> d
 
     display_title = user_title or official_title
     thumb_preset = str(cfg_use.get("LOCAL_THUMB_PRESET") or "mid").strip().lower() or "mid"
+    arcid_text = str(row.get("arcid") or "")
+    # ZING-19: pin the cover URL with the current cover fingerprint so the
+    # browser strong-caches it (immutable), and carry the gallery's shared
+    # content revision so the PreviewCard's `mode=thumb` strip can pin ITS url
+    # with the very same token the reader wheel uses -- one disk-cache key for
+    # both, no manifest round trip (O(1) in-memory tokens, see ZING-19).
+    thumb_version = work_thumb_version(arcid_text, thumb_preset)
     return {
         "id": f"work:{str(row.get('arcid') or '')}",
         "source": "works",
@@ -263,10 +272,11 @@ def _item_from_work(row: dict[str, Any], cfg: dict[str, Any] | None = None) -> d
         "tags_translated": [],
         "link_url": "",
         "category": category,
-        "thumb_url": f"/api/thumb/work/{quote(str(row.get('arcid') or ''), safe='')}?preset={quote(thumb_preset, safe='')}",
+        "thumb_url": f"/api/thumb/work/{quote(arcid_text, safe='')}?preset={quote(thumb_preset, safe='')}&v={quote(thumb_version, safe='')}",
         "reader_url": "",
         "score": float(row.get("score") or 0.0),
         "page_count": int(page_count),
+        "revision": gallery_revision(arcid_text),
         "meta": {
             "read_time": _norm_epoch(row.get("read_time")),
             "eh_posted": _norm_epoch(row.get("eh_posted")),

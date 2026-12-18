@@ -116,7 +116,9 @@ export default {
     // mount -- the old inline arrow re-registered on every card re-render for
     // nothing (the registration is idempotent per node).
     attachCard(el) {
-      this.$emit("register-card", el, this.item);
+      // ZING-19: carry the global item index so the dashboard's virtual-window
+      // branch can admit in-viewport cards to their real cover immediately.
+      this.$emit("register-card", el, this.item, this.itemIndex);
     },
     onTouchStart(event) {
       this.$emit("card-touch-start", this.item, this.itemIndex, event);

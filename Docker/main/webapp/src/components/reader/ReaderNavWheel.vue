@@ -27,7 +27,10 @@
           <div class="wheel-thumb-placeholder" aria-hidden="true">
             <v-icon size="24">mdi-image-outline</v-icon>
           </div>
-          <img v-if="!canUseSprite(entry)" :src="String(entry.src || '')" alt="thumb" class="wheel-thumb" loading="lazy" />
+          <!-- ZING-19: no `loading="lazy"` here -- the reader's look-ahead /
+               strip preload layer already owns the fetches; the lazy margin
+               double-queued them behind the preload and delayed the strip. -->
+          <img v-if="!canUseSprite(entry)" :src="String(entry.src || '')" alt="thumb" class="wheel-thumb" />
           <div v-else class="wheel-thumb wheel-thumb-sprite" :style="wheelSpriteStyle(entry)" />
           <div class="wheel-mask" />
           <div class="wheel-label-wrap">

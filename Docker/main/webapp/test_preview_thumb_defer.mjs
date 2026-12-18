@@ -62,7 +62,9 @@ function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: 
     props,
     ...refs,
     placeholderCount: 20,
-    THUMB_PAGE_QUALITY: "low",
+    // ZING-19: the strip moved to the reader wheel's cheap thumb mode -- the
+    // harness mirrors the component constant so the URL shape below is real.
+    THUMB_PAGE_QUALITY: "thumb",
     AbortController,
     getReaderManifest: async (arcid, config) => {
       state.manifestCalls.push(arcid);
@@ -360,4 +362,49 @@ test("Vue runs the pane's unmount hooks at the v-if flip; the leave transition o
   assert.ok(findByClass(rootEl, "pane-child"), "the leave transition keeps the DOM until it ends");
   await new Promise((r) => setTimeout(r, 400)); // the 240ms leave completes
   assert.equal(findByClass(rootEl, "pane-child"), null, "the DOM removal lands at leave end");
+});
+
+// --- ZING-19: the strip shares the reader wheel's thumb cache ----------------
+
+test("ZING-19: the strip builds on the wheel's thumb mode and pins the revision", async () => {
+  // (a) A feed row carries the shared gallery revision: every built URL pins
+  // it, so the strip and the reader wheel hit ONE browser cache key.
+  const h = makeHarness({ deferThumbLoadMs: 240, item: { source: "works", arcid: "d4", page_count: 3, revision: "rev-4" } });
+  h.fns.armThumbLoad.call(null);
+  h.state.timers[0].cb();
+  await tick();
+  const items = h.refs.thumbItems.value;
+  assert.equal(items.length, 3);
+  for (const entry of items) {
+    assert.match(entry.src, /\?mode=thumb(&|$)/, "the wheel's cheap mode, shared with ReaderNavWheel");
+    assert.ok(entry.src.endsWith("&v=rev-4"), "the row revision pins the cache key");
+  }
+
+  // (b) The manifest fallback carries the manifest's revision too.
+  const h2 = makeHarness({ deferThumbLoadMs: 240, item: { source: "works", arcid: "e5", page_count: 0 } });
+  h2.state.manifestImpl = () => ({ page_count: 2, revision: "rev-5" });
+  h2.fns.armThumbLoad.call(null);
+  h2.state.timers[0].cb();
+  await tick();
+  assert.equal(h2.refs.thumbItems.value.length, 2);
+  assert.ok(h2.refs.thumbItems.value[0].src.endsWith("&v=rev-5"), "the manifest revision pins the fallback URLs");
+
+  // (c) No revision (an old row / old manifest): the revalidating shape --
+  // the version never gates correctness, only the cache header.
+  const h3 = makeHarness({ deferThumbLoadMs: 240, item: { source: "works", arcid: "f6", page_count: 2 } });
+  h3.fns.armThumbLoad.call(null);
+  h3.state.timers[0].cb();
+  await tick();
+  assert.doesNotMatch(h3.refs.thumbItems.value[0].src, /&v=/);
+});
+
+test("ZING-19: the preview card constant moved to the wheel's thumb tier", () => {
+  assert.match(SRC, /const THUMB_PAGE_QUALITY = "thumb";/);
+  assert.doesNotMatch(SRC, /const THUMB_PAGE_QUALITY = "low";/);
+  // buildThumbItems takes the revision and appends the versioned query.
+  assert.match(SRC, /function buildThumbItems\(n, revision = ""\) \{[\s\S]*?const revQuery = revision \? `&v=\$\{encodeURIComponent\(revision\)\}` : "";[\s\S]*?\$\{revQuery\}/);
+  // loadThumbs feeds it from the row OR the manifest fallback.
+  assert.match(SRC, /let revision = String\(it\.revision \|\| ""\)\.trim\(\);/);
+  assert.match(SRC, /revision = String\(m\?\.revision \|\| ""\)\.trim\(\);/);
+  assert.match(SRC, /buildThumbItems\(n, revision\);/);
 });

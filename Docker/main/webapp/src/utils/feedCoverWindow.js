@@ -8,7 +8,12 @@ export function createFeedCoverWindow({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   now = () => Date.now(),
-  releaseDelay = 400,
+  // ZING-19: the off-screen release grace period. A fast swipe-back must find
+  // its covers still loaded inside the window -- 400ms released a cover the
+  // instant a card left the viewport, so a return swipe re-queued every cover
+  // behind a fresh round trip. The wider window keeps the release cheap
+  // (still ONE shared timer) without the empty-wait bounce.
+  releaseDelay = 800,
   onDeferredChange = () => {},
 } = {}) {
   const records = new Map();
@@ -81,7 +86,13 @@ export function createFeedCoverWindow({
   });
 
   return {
-    register(key, node, item) {
+    // `immediate` (ZING-19) admits a record ALREADY near the viewport: the
+    // virtual window knows its own row geometry, so a card inside the visible
+    // row range shows its real `thumb_url` from the first frame instead of
+    // waiting for the observer's async report (the placeholder-then-swap flash
+    // on fast scroll-back / return-to-top). The record still observes, so a
+    // later离屏 release follows the same grace-period path as any other card.
+    register(key, node, item, { immediate = false } = {}) {
       if (disposed) return;
       if (!node || node.nodeType !== 1 || !item?.thumb_url) {
         unregister(key);
@@ -105,12 +116,12 @@ export function createFeedCoverWindow({
       // the next feed request behind it (the ZING-14 wall-clock tail);
       // `loading="lazy"` alone does not gate them, because the browser's
       // lazy margin is wider than this window's.
-      const record = { key, node, item, near: false, deferred: true };
+      const record = { key, node, item, near: immediate === true, deferred: immediate === true };
       records.set(key, record);
       byNode.set(node, record);
-      defer(record, true);
+      defer(record, immediate === true ? false : true);
       if (active) observer.observe(node);
-      else defer(record, true);
+      else defer(record, immediate === true ? false : true);
     },
     // ZING-17: bounded near-release for a freshly mounted virtual window --
     // the rows INSIDE the viewport must show their real covers at the
@@ -132,13 +143,19 @@ export function createFeedCoverWindow({
       for (const key of keys) this.markNear(key);
     },
     pause() {
+      // ZING-19: pause STOPS the machinery (observer, release timer, pending
+      // queue) but keeps every record's current loaded/deferred state: a
+      // KeepAlive trip through the reader must not blank the current screen
+      // into placeholders and reload it on return. The real releases still
+      // happen through unregister / dispose / the grace-period timer while
+      // active; a record that drifted off screen WHILE paused simply keeps
+      // its cover until it is unregistered or the page disposes.
       if (disposed) return;
       active = false;
       observer?.disconnect();
       if (timer !== null) clearTimer(timer);
       timer = null;
       pending.clear();
-      for (const record of records.values()) defer(record, true);
     },
     resume() {
       if (disposed || active) return;

@@ -893,7 +893,16 @@ export const useDashboardStore = defineStore("dashboard", () => {
 
   function scrollToTop() {
     if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      // ZING-19: a long-distance return to top must not sweep the whole feed
+      // per frame -- a `smooth` scroll past hundreds of rows fires a cover
+      // request for every card it passes and fills the 6-connection pool with
+      // covers nobody sees. Beyond two viewport heights jump synchronously
+      // (`auto`); a short distance keeps the smooth animation. The virtual
+      // window's own scroll sync remounts the top rows the moment it lands.
+      const y = Number(window.scrollY || 0);
+      const vh = Number(window.innerHeight || 0);
+      const far = vh > 0 && y > 2 * vh;
+      window.scrollTo({ top: 0, behavior: far ? "auto" : "smooth" });
     }
   }
 

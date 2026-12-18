@@ -655,3 +655,32 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
   // The phone overlay does NOT reflow: the signature is unchanged.
   assert.equal(key({ showMobilePreview: true }), baseKey, "the phone overlay keeps the base signature");
 });
+
+test("ZING-19: homeGridColumns mirrors Vuetify 4's 600/840/1145 breakpoints", () => {
+  // The feed's `:sm/:md/:lg` col bindings switch at Vuetify 4's OWN
+  // breakpoints (600 / 840 / 1145 / 1545 / 2138 -- not the old
+  // 600/960/1280/1904): wide renders 2 / 3 / 4 per row, compact 3 / 4 / 6.
+  // The virtual window's row math reads this count -- a disagreement with the
+  // painted grid drifts a whole row (the ZING-19 tablet probe measured the
+  // preview close landing 308px off at a 1180px viewport).
+  const body = sliceMethod(dash, "homeGridColumns");
+  const run = (ctx) => runInNewContext(
+    `(({ ${body} }).homeGridColumns).call(${JSON.stringify(ctx)})`,
+    { window: { innerWidth: ctx.viewportWidth }, Number, String },
+  );
+  // Wide mode: the DOM tiers.
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 599 }), 1);
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 600 }), 2);
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 839 }), 2);
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 840 }), 3);
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 1144 }), 3);
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 1145 }), 4, "the lg tier starts at 1145 (Vuetify 4), not 1280");
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 1180 }), 4, "the tablet probe's viewport: the painted grid is 4-wide");
+  // Compact mode: the same tiers with the compact bindings.
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "compact", viewportWidth: 600 }), 3);
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "compact", viewportWidth: 840 }), 4);
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "compact", viewportWidth: 1145 }), 6);
+  // The duo grid keeps its own explicit geometry.
+  assert.equal(run({ dualScreenActive: true, showMobilePreview: false, homeViewMode: "wide", viewportWidth: 1180 }), 4);
+  assert.equal(run({ dualScreenActive: true, showMobilePreview: true, homeViewMode: "wide", viewportWidth: 1180 }), 2);
+});

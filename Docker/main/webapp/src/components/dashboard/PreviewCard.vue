@@ -230,10 +230,14 @@ const cardEl = ref(null);
 let warmLoadTimer = null;
 
 // A preview only ever shows its page images in ~140px grid cells, while the
-// reader renders full quality (1080px / q85 WEBP) -- about 9x the pixels. The
-// page endpoint takes the quality per request and keeps no cache, so asking for
-// "low" (360px / q60) here cannot degrade or poison what the reader serves.
-const THUMB_PAGE_QUALITY = "low";
+// reader renders full quality (1080px / q85 WEBP). ZING-19 moved the strip to
+// the reader wheel's OWN cheap mode (`thumb`, 200px / q55): the wheel strip
+// already preloads those URLs for the same galleries, so a preview open hits
+// the browser disk cache AND the backend `_reader_wheel_thumb_cache` /
+// derivative disk cache instead of re-encoding a third size. `low` (360px)
+// stayed reachable for callers that need more detail; nothing in the preview
+// shows a strip cell larger than the thumb tier.
+const THUMB_PAGE_QUALITY = "thumb";
 // Bumped by every cancel. Async thumbnail work re-checks it before touching
 // state, so a manifest that lands after the user already left cannot refill the
 // grid behind their back.
@@ -503,6 +507,10 @@ async function loadThumbs(generation) {
     // instead of a manifest round trip per preview open; the manifest stays
     // the fallback for rows without a count.
     let n = Math.max(0, Number(it.page_count || 0));
+    // ZING-19: the feed row carries the gallery's shared revision token; the
+    // manifest fallback carries the same one. Both pin the strip URLs with
+    // `v=` so they share one cache key with the reader wheel (see below).
+    let revision = String(it.revision || "").trim();
     if (n <= 0) {
       // ZING-18: carry an abort signal so `cancelThumbLoad` (close / switch /
       // deactivate / unmount) retires the in-flight request, not just its
@@ -515,8 +523,9 @@ async function loadThumbs(generation) {
       // <img> is how the browser is told to drop its queued page requests.
       if (generation !== loadGeneration) return;
       n = Math.max(0, Number(m?.page_count || 0));
+      revision = String(m?.revision || "").trim();
     }
-    buildThumbItems(n);
+    buildThumbItems(n, revision);
   } catch {
     if (generation === loadGeneration) thumbItems.value = [];
   } finally {
@@ -529,12 +538,19 @@ async function loadThumbs(generation) {
 
 // The strip's rows, built from a page count: lazy, low-priority <img> targets
 // (the grid mounts them behind `renderedCount`, a bounded first batch).
-function buildThumbItems(n) {
+// ZING-19: when the row (or the manifest fallback) carries the gallery
+// revision token, every strip URL pins it with `v=` -- the SAME token the
+// reader wheel's `mode=thumb` URLs carry, so both hit one browser disk-cache
+// key and the backend's shared wheel-thumb / derivative caches. A row without
+// a revision keeps the revalidating URL shape (the version never gates
+// correctness, only the cache header).
+function buildThumbItems(n, revision = "") {
   const arcid = String(props.item?.arcid || "").trim();
+  const revQuery = revision ? `&v=${encodeURIComponent(revision)}` : "";
   thumbItems.value = Array.from({ length: n }).map((_, i) => ({
     page: i + 1,
     mode: "image",
-    src: `/api/reader/${encodeURIComponent(arcid)}/page/${i + 1}?mode=${THUMB_PAGE_QUALITY}`,
+    src: `/api/reader/${encodeURIComponent(arcid)}/page/${i + 1}?mode=${THUMB_PAGE_QUALITY}${revQuery}`,
   }));
 }
 
@@ -635,7 +651,11 @@ async function warmLoadInBackground() {
     // ZING-17: the feed row already carries `page_count` -- no manifest round
     // trip and no skeleton frame: build the strip and mount a bounded first
     // batch directly (the rest follows on the card's own scroll).
-    buildThumbItems(inlineCount);
+    // ZING-19: the row's shared revision token pins the strip URLs, so the
+    // preview strip and the reader wheel hit one browser cache key (see
+    // buildThumbItems). A row without a revision keeps the old shape.
+    const inlineRevision = String(props.item?.revision || "").trim();
+    buildThumbItems(inlineCount, inlineRevision);
     await Promise.resolve();
     if (generation !== loadGeneration) return;
     renderedCount.value = Math.min(18, thumbItems.value.length);

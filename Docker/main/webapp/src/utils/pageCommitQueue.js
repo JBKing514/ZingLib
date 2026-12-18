@@ -20,6 +20,15 @@
  *
  * A load that fails, or one that never settles, still commits: showing a broken
  * page beats freezing on the previous one forever.
+ *
+ * ZING-19 adds CANCELLATION on top of the token drop: every request owns an
+ * ``AbortController`` and a superseding request (or a ``reset()``) aborts the
+ * previous in-flight one BEFORE the token bookkeeping runs, and hands the
+ * signal to ``load(url, { signal })``. A loader that honours the signal frees
+ * the browser connection the skipped page was holding (the reader's
+ * ``preloadPageImage`` clears ``src`` on abort), so the finally-stopped page
+ * gets the bandwidth first. Loaders that ignore the second argument keep the
+ * old behaviour exactly; the token still drops late results either way.
  */
 export function createPageCommitQueue({
   load,
@@ -31,12 +40,27 @@ export function createPageCommitQueue({
   let token = 0;
   let committed = null;
   let timer = null;
+  // ZING-19: the in-flight request's cancellation handle. Null when the
+  // environment has no AbortController (the load then simply ignores the
+  // optional second argument and runs to completion, as before).
+  let inFlight = null;
 
   function clearTimer() {
     if (timer !== null) {
       cancel(timer);
       timer = null;
     }
+  }
+
+  function abortInFlight() {
+    if (inFlight && typeof inFlight.abort === "function") {
+      try {
+        inFlight.abort();
+      } catch {
+        // A loader that already settled: nothing to cancel.
+      }
+    }
+    inFlight = null;
   }
 
   /**
@@ -48,9 +72,17 @@ export function createPageCommitQueue({
   function request(key, urls = []) {
     const mine = ++token;
     clearTimer();
+    // ZING-19: the superseded request's loads are cancelled first -- their
+    // browser connections free up for the new target instead of finishing
+    // behind it.
+    abortInFlight();
 
     // Asking for what is already on screen is a no-op rather than a reload.
     if (key === committed) return Promise.resolve(false);
+
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    inFlight = controller;
+    const loadOptions = controller ? { signal: controller.signal } : {};
 
     const settle = (ready) => {
       if (mine !== token) return false;
@@ -63,7 +95,7 @@ export function createPageCommitQueue({
 
     const loads = Promise.all(
       urls.map((url) => Promise.resolve()
-        .then(() => load(url))
+        .then(() => load(url, loadOptions))
         .then((ok) => Boolean(ok))
         .catch(() => false))
     ).then((results) => settle(results.every(Boolean)));
@@ -83,11 +115,12 @@ export function createPageCommitQueue({
     token += 1;
     committed = key;
     clearTimer();
+    abortInFlight();
   }
 
   function getCommitted() {
     return committed;
   }
 
-  return { request, reset, getCommitted };
+  return { request, reset, getCommitted, getInFlight: () => inFlight };
 }

@@ -103,6 +103,14 @@ function previewTolerance(source) {
   return source.slice(start, end);
 }
 
+/** The ZING-19 preview-back fallback window, straight out of the scope. */
+function previewBackFallbackConstant(source) {
+  const start = source.indexOf("const PREVIEW_BACK_FALLBACK_MS");
+  const end = source.indexOf("\n", start);
+  if (start < 0 || end <= start) throw new Error("preview back fallback constant missing");
+  return source.slice(start, end);
+}
+
 const METHOD_NAMES = [
   // feed scroll memory (existing + anchor-aware)
   "_feedScrollKeyFor", "_feedRowId", "_feedSavedRowIds", "_feedLiveRowIds",
@@ -121,6 +129,9 @@ const METHOD_NAMES = [
   "_refineFeedVirtualPreviewLanding", "_updateFeedVirtualListOffsetTopOnce",
   "_releaseVirtualViewportCovers", "_previewEffectiveAnchor",
   "_restorePreviewVirtualAnchor", "_landPreviewVirtualTarget",
+  // ZING-19: the shared viewport row-range gate and the preview-history
+  // teardown the close paths funnel through.
+  "_feedViewportRowRange", "_teardownPreviewRoute",
   // ZING-17 review fixes: landing prediction / cache seeding / browse state
   "_primePreviewRowCache", "_feedVirtualPredictedOffsetTop",
   "_stampFeedVirtualOffsetTop", "_previewBrowseState", "_feedVirtualOverscanRows",
@@ -130,7 +141,7 @@ const METHOD_NAMES = [
   // entry points
   "registerFeedCard", "openDetailCard", "closeMobilePreview", "startReader",
   "syncMobilePreviewFromRoute", "applyReaderOriginRestore", "previewItemKey",
-  "findPreviewItemByKey", "onHomeSearchSubmit",
+  "findPreviewItemByKey", "onHomeSearchSubmit", "closeAllOverlayPanels",
   // lifecycle hooks
   "mounted", "activated", "deactivated", "beforeUnmount",
 ];
@@ -168,8 +179,9 @@ function makePage(options = {}) {
   const constants = autoRefreshConstants(SRC);
   const anchorEvents = anchorUserInputEvents(SRC);
   const tolerance = previewTolerance(SRC);
+  const backFallback = previewBackFallbackConstant(SRC);
   const methods = runInNewContext(
-    `(() => { ${constants}\n${anchorEvents}\n${tolerance}\n return ({ ${METHOD_NAMES.map((n) => extractCallable(SRC, n)).join(",\n")} }); })()`,
+    `(() => { ${constants}\n${anchorEvents}\n${tolerance}\n${backFallback}\n return ({ ${METHOD_NAMES.map((n) => extractCallable(SRC, n)).join(",\n")} }); })()`,
     globals,
   );
   const watchers = runInNewContext(
@@ -231,6 +243,9 @@ function makePage(options = {}) {
     _feedPendingTop: false,
     _feedCoverWindow: null,
     _previewCloseSeq: 0,
+    // ZING-19: preview-history ownership -- the close pops the entry only
+    // while this flag is true (the page pushed it on first open).
+    _previewHistoryPushed: false,
     _pressedCardEl: null,
     _longPressTimer: null,
     _longPressActive: false,
@@ -1559,7 +1574,13 @@ test("the preview-close paths all funnel through the anchor restore", () => {
   const close = between("closeMobilePreview() {", "openHomeItem(item) {");
   assert.match(close, /this\._feedAnchorForCurrentFeed\(\)/, "the early exit checks a standing anchor");
   assert.match(close, /this\._restoreFeedAnchor\(this\.homeTab, \{ consume: true \}\);/, "and consumes it there");
-  assert.doesNotMatch(close, /setTimeout\(/, "no fixed delay: the watcher/landing owns the timing");
+  // ZING-19: both close paths funnel through `_teardownPreviewRoute` -- the
+  // entry this page pushed pops with a bounded `back` (fallback timer kept
+  // short and sequence-guarded), every other entry is rewritten. The old
+  // 320ms close timer stays gone: the watcher/landing still owns the timing.
+  assert.match(close, /this\._teardownPreviewRoute\(\);/, "the close funnels through the shared teardown");
+  assert.match(close, /PREVIEW_BACK_FALLBACK_MS/, "the back fallback is bounded");
+  assert.match(close, /_previewCloseSeq/, "closes are sequenced");
 
   // The reader origin is built from the locked anchor, never the live scroll.
   assert.match(SRC, /scrollY: anchor\?\.scrollY \?\? this\._currentScrollY\(\),/);
@@ -2080,4 +2101,161 @@ test("ZING-17 round 3: the duo overscan buffer is stateless across every exit", 
   ctx.dualScreenActive = false;
   assert.equal(ctx._feedVirtualOverscanRows(), 2, "non-duo keeps the default buffer");
   assert.ok(ctx._feedPreviewOverscanPending === undefined, "the transition boolean is gone");
+});
+
+// --- ZING-19: the preview return stack ---------------------------------------
+
+/** Router calls as plain JSON (the VM realm's objects fail deepStrictEqual's
+ *  prototype check against this realm's literals). */
+const plainCalls = (calls) => calls.map(([kind, to]) => (to === undefined ? [kind] : [kind, JSON.parse(JSON.stringify(to))]));
+
+test("ZING-19: the first open pushes, panel-internal switches replace", () => {
+  const { ctx, state } = makePage();
+  const items = rows("a", "b", "c");
+  ctx.activeHomeState = { items, loading: false, error: "", hasMore: true };
+  ctx.filteredHomeItems = items;
+  ctx.$route = { name: "dashboard", query: {} };
+
+  ctx.openDetailCard(items[0]);
+  assert.equal(ctx._previewHistoryPushed, true, "the first open owns a pushed entry");
+  assert.deepEqual(plainCalls(state.routerCalls), [["push", { query: { pv: "works:a" } }]]);
+
+  // A -> B -> C inside the open pane: ONE history entry, replaced each time.
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  ctx.openDetailCard(items[1]);
+  ctx.$route = { name: "dashboard", query: { pv: "works:b" } };
+  ctx.openDetailCard(items[2]);
+  const calls = plainCalls(state.routerCalls);
+  assert.equal(calls.filter(([kind]) => kind === "push").length, 1, "only the first open pushed");
+  assert.deepEqual(calls.slice(1), [
+    ["replace", { query: { pv: "works:b" } }],
+    ["replace", { query: { pv: "works:c" } }],
+  ], "switches replace the single preview entry");
+
+  // Re-opening the same card navigates nothing.
+  const before = state.routerCalls.length;
+  ctx.$route = { name: "dashboard", query: { pv: "works:c" } };
+  ctx.openDetailCard(items[2]);
+  assert.equal(state.routerCalls.length, before);
+});
+
+test("ZING-19: closing pops the owned entry -- once, with a bounded fallback", () => {
+  // (a) The back lands: no rewrite follows, ownership is consumed.
+  const a = makePage();
+  a.ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  a.ctx._previewHistoryPushed = true;
+  a.ctx.closeMobilePreview();
+  assert.deepEqual(plainCalls(a.state.routerCalls), [["back"]], "one Back pops the single preview entry");
+  assert.equal(a.ctx._previewHistoryPushed, false, "ownership is consumed by the close");
+  assert.equal(a.ctx._previewCloseSeq, 1);
+  // The back DID land: simulate the route settling on the clean entry, then
+  // run the bounded fallback -- it must not rewrite anything.
+  a.ctx.$route = { name: "dashboard", query: {} };
+  for (const cb of a.state.timers) if (cb) cb();
+  assert.deepEqual(plainCalls(a.state.routerCalls), [["back"]], "a landed back needs no replace");
+
+  // (b) The back does NOT land (no entry below / concurrent navigation): the
+  // bounded fallback rewrites the query instead of leaving the pane visible.
+  const b = makePage();
+  b.ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  b.ctx._previewHistoryPushed = true;
+  b.ctx.closeMobilePreview();
+  assert.deepEqual(plainCalls(b.state.routerCalls), [["back"]]);
+  for (const cb of b.state.timers) if (cb) cb();
+  assert.deepEqual(plainCalls(b.state.routerCalls), [
+    ["back"],
+    ["replace", { query: {} }],
+  ], "the fallback rewrites the stale pv entry");
+
+  // (c) A newer close retires the older close's fallback.
+  const c = makePage();
+  c.ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  c.ctx._previewHistoryPushed = true;
+  c.ctx.closeMobilePreview();
+  c.ctx._previewCloseSeq += 1; // a newer close took over
+  for (const cb of c.state.timers) if (cb) cb();
+  assert.deepEqual(plainCalls(c.state.routerCalls), [["back"]], "the stale fallback stands down");
+});
+
+test("ZING-19: a close without ownership rewrites, and closeAllOverlayPanels shares the teardown", () => {
+  // Deep link / reload / origin-reopen entries were never pushed: replace.
+  const { ctx, state } = makePage();
+  ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  ctx._previewHistoryPushed = false;
+  ctx.closeMobilePreview();
+  assert.deepEqual(plainCalls(state.routerCalls), [["replace", { query: {} }]]);
+
+  // The overlay-close button funnels through the SAME teardown: an owned
+  // entry pops, an unowned one rewrites -- no duplicate history record.
+  const owned = makePage();
+  owned.ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  owned.ctx._previewHistoryPushed = true;
+  owned.ctx.closeAllOverlayPanels();
+  assert.deepEqual(plainCalls(owned.state.routerCalls), [["back"]]);
+
+  const unowned = makePage();
+  unowned.ctx.$route = { name: "dashboard", query: { pv: "works:a" } };
+  unowned.ctx.closeAllOverlayPanels();
+  assert.equal(unowned.state.routerCalls.length, 1);
+  assert.equal(unowned.state.routerCalls[0][0], "replace");
+  assert.ok(!("pv" in unowned.state.routerCalls[0][1].query), "the rewrite drops pv");
+});
+
+test("ZING-19: a card-switch re-capture still refines on close (and the phone does not)", () => {
+  const { ctx } = makePage();
+  ctx.feedVirtualLayoutKey = "wide|4|single|w17"; // the BASE signature after close
+  const previewKey = "wide|4|single-pv|w17";      // the pane-open signature
+  let refined = null;
+  ctx._landPreviewVirtualTarget = (key, anchor, eff, consume, targetY, refine) => {
+    refined = refine;
+    return true;
+  };
+  ctx._feedVirtualGridAt = () => ({ rowStride: 304, columns: 4, rowTopForIndex: () => 400 });
+  ctx._feedVirtualPredictedOffsetTop = () => 100;
+
+  const landing = 1200;
+  ctx._feedPreviewLastEff = null;
+  // The switch INSIDE the pane re-captured: layoutKey itself carries the
+  // preview signature. The close reflows back to the base signature, so the
+  // landing MUST run its post-paint refine + rect check.
+  const switchAnchor = {
+    feedKey: "local_gallery",
+    rowKey: "works:a",
+    previewFlow: true,
+    layoutKey: previewKey,
+    previewLayoutKey: previewKey,
+    previewColumns: 4,
+    previewListOffsetTop: 100,
+    previewLandingY: landing,
+    previewBrowseY: landing,
+    itemIndex: 2,
+    inRowOffset: 0,
+    viewportTop: 100,
+    scrollY: landing,
+  };
+  ctx._restorePreviewVirtualAnchor("local_gallery", switchAnchor, true);
+  assert.equal(refined, true, "switch-then-close refines against the live base key");
+
+  // The phone overlay: preview signature == base signature -- no reflow, no
+  // extra rAF. (layoutKey differs so the exact-offset branch is not taken.)
+  refined = null;
+  const phoneAnchor = { ...switchAnchor, layoutKey: "wide|4|single-old|w9", previewLayoutKey: "wide|4|single|w17" };
+  ctx._restorePreviewVirtualAnchor("local_gallery", phoneAnchor, true);
+  assert.equal(refined, false, "the no-reflow overlay skips the correction");
+});
+
+test("ZING-19: the route watcher drops ownership when the dashboard loses its pv", () => {
+  const { ctx } = makePage();
+  ctx.$route = { name: "dashboard", query: {} };
+  ctx._previewHistoryPushed = true;
+  ctx.syncMobilePreviewFromRoute();
+  assert.equal(ctx._previewHistoryPushed, false, "an Android Back onto the clean entry releases ownership");
+
+  // A trip through the reader is NOT the dashboard: ownership survives, so a
+  // Back onto `?pv=` can still pop the entry this page pushed.
+  const reader = makePage();
+  reader.ctx.$route = { name: "reader", query: {} };
+  reader.ctx._previewHistoryPushed = true;
+  reader.ctx.syncMobilePreviewFromRoute();
+  assert.equal(reader.ctx._previewHistoryPushed, true, "the reader detour keeps ownership");
 });

@@ -109,10 +109,12 @@ test("distant covers release after the grace period without synchronous layout r
   assert.equal(Boolean(item._thumbDeferred), true);
   h.emit(node, true);
   assert.equal(Boolean(item._thumbDeferred), false);
-  // Once loaded, a card that drifts far gets the 400ms grace period before
-  // its release -- and returns to loading at once when it comes back near.
+  // Once loaded, a card that drifts far gets the grace period before its
+  // release -- and returns to loading at once when it comes back near.
+  // ZING-19 widened the grace to 800ms: a fast swipe-back must find the
+  // covers it just passed still loaded, not re-queued behind a round trip.
   h.emit(node, false);
-  h.advance(399);
+  h.advance(799);
   assert.equal(Boolean(item._thumbDeferred), false);
   h.advance(1);
   assert.equal(item._thumbDeferred, true);
@@ -143,11 +145,15 @@ test("a thousand releases share one timer and preserve individual deadlines", ()
   const later = h.add("later");
   h.emit(later.node, true);
   h.emit(later.node, false);
-  h.advance(200);
-  assert.ok(rows.every(({ item }) => item._thumbDeferred));
-  assert.equal(Boolean(later.item._thumbDeferred), false, "a release still inside its own grace period stays loaded");
+  h.advance(599); // t=799: inside the 800ms grace -- nothing released yet
+  assert.ok(rows.every(({ item }) => !item._thumbDeferred));
+  assert.ok(!later.item._thumbDeferred, "a release still inside its own grace period stays loaded");
   assert.equal(h.timers.size, 1);
-  h.advance(200);
+  h.advance(1); // t=800: the first batch's deadline hits
+  assert.ok(rows.every(({ item }) => item._thumbDeferred));
+  assert.ok(!later.item._thumbDeferred, "the later deadline is still pending");
+  assert.equal(h.timers.size, 1);
+  h.advance(200); // t=1000: the later deadline hits
   assert.equal(later.item._thumbDeferred, true);
   assert.equal(h.timers.size, 0);
 });
@@ -211,6 +217,77 @@ test("KeepAlive pause releases covers and resume restores only near cards", () =
   h.emit(first.node, true);
   assert.equal(first.item._thumbDeferred, false);
   assert.equal(second.item._thumbDeferred, true);
+});
+
+test("ZING-19: pause keeps the loaded screen and resume never flashes placeholders", () => {
+  const h = harness();
+  const first = h.add("a");
+  const second = h.add("b");
+  // Load both, then let ONE of them drift off screen (a queued release).
+  h.emit(first.node, true);
+  h.emit(second.node, true);
+  h.emit(second.node, false);
+  h.advance(200); // second's release is pending inside its grace period
+  assert.equal(h.timers.size, 1);
+  // The KeepAlive trip through the reader: pause stops the machinery but
+  // keeps BOTH covers -- the current screen must not blank into placeholders.
+  h.window.pause();
+  assert.equal(h.observed.size, 0);
+  assert.equal(h.timers.size, 0, "the release timer dies with the pause");
+  assert.equal(Boolean(first.item._thumbDeferred), false, "the loaded cover survives the pause");
+  assert.equal(Boolean(second.item._thumbDeferred), false, "even a pending release does not fire while paused");
+  // Resume re-observes; the covers stay loaded -- no flash, no re-queue.
+  h.window.resume();
+  assert.equal(h.observed.size, 2);
+  assert.equal(Boolean(first.item._thumbDeferred), false);
+  assert.equal(Boolean(second.item._thumbDeferred), false);
+  h.window.dispose();
+});
+
+test("ZING-19: an immediate registration shows the real cover from the first frame", () => {
+  const changes = [];
+  let time = 0;
+  let sequence = 0;
+  let receive;
+  const timers = new Map();
+  const observed = new Set();
+  const window = createFeedCoverWindow({
+    createObserver(callback) {
+      receive = callback;
+      return {
+        observe(node) { observed.add(node); },
+        unobserve: (node) => observed.delete(node),
+        disconnect: () => observed.clear(),
+      };
+    },
+    now: () => time,
+    setTimer(callback, delay) { const id = ++sequence; timers.set(id, { callback, at: time + delay }); return id; },
+    clearTimer: (id) => timers.delete(id),
+    onDeferredChange: (key, deferred) => changes.push([key, deferred]),
+  });
+  const node = { nodeType: 1, isConnected: true };
+  const item = { thumb_url: "/thumb/a" };
+  // A virtual-window card inside the visible row range: registered immediate,
+  // it starts LOADED (no placeholder frame) and still observes, so a later
+  // off-screen report releases it through the same grace-period path.
+  window.register("a", node, item, { immediate: true });
+  assert.equal(Boolean(item._thumbDeferred), false);
+  assert.deepEqual(changes, [["a", false]], "the immediate admit reports the released state");
+  assert.equal(observed.has(node), true, "the record still observes for later releases");
+  receive([{ target: node, isIntersecting: false }]);
+  time += 800;
+  for (let guard = 0; guard < 5; guard += 1) {
+    const due = [...timers.entries()].filter(([, t]) => t.at <= time);
+    if (!due.length) break;
+    for (const [id] of due) timers.delete(id);
+    for (const [, t] of due) t.callback();
+  }
+  assert.equal(item._thumbDeferred, true, "an immediate card releases like any other once it drifts off");
+  // The default registration keeps the near-gated first-frame behaviour.
+  const gated = { thumb_url: "/thumb/b" };
+  window.register("b", { nodeType: 1, isConnected: true }, gated);
+  assert.equal(Boolean(gated._thumbDeferred), true);
+  window.dispose();
 });
 
 test("disposal clears observers and timers and cannot be revived by late callbacks", () => {
@@ -294,10 +371,10 @@ test("ZING-18: stats() is a read-only census of the closure-private maps", () =>
   h.emit(b.node, true);
   h.emit(a.node, false);
   h.emit(b.node, false);
-  h.advance(200); // inside the 400ms grace period: both releases pending
+  h.advance(200); // inside the 800ms grace period: both releases pending
   stats = h.window.stats();
   assert.equal(stats.pending, 2);
-  h.advance(400);
+  h.advance(800);
   assert.equal(h.window.stats().pending, 0, "the flush drains pending");
   // The null-ref unmount path retires the record from every map.
   h.window.register("a", null, a.item);

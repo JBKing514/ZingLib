@@ -144,10 +144,18 @@ test("closing the preview pane never resurrects the previous gallery's card", ()
   assert.ok(clearAt > -1 && routeAt > -1, "both steps must exist");
   assert.ok(clearAt < routeAt, "clear the pane before touching the route");
 
-  // `back` assumes every open pushed a history entry; a reload or a deep link
-  // breaks that, and back then lands on a route that still carries a `pv`.
-  assert.doesNotMatch(close, /\$router\.back\(\)/, "going back is the bug, not the fix");
-  assert.doesNotMatch(close, /setTimeout\(/, "a fixed delay both races the watcher and keeps the pane up");
+  // ZING-19: the close funnels through `_teardownPreviewRoute`. The entry
+  // THIS page pushed on first open is POPPED (one Back closes the pane
+  // without replaying every preview card); entries nobody pushed (reload,
+  // deep link, origin-reopen) are REWRITTEN -- back then would land on a
+  // route that still carries a `pv`.
+  assert.match(close, /this\._teardownPreviewRoute\(\);/, "the close funnels through the shared teardown");
+  assert.match(close, /this\._previewHistoryPushed === true/, "back pops only the page-owned entry");
+  assert.match(close, /\$router\.back\(\)/, "the owned entry is popped, not replayed card by card");
+  assert.match(close, /this\._previewHistoryPushed = false;/, "ownership is consumed by the close");
+  // The bounded back fallback stays short and sequence-guarded; the historic
+  // 320ms pane timer is gone.
+  assert.match(close, /PREVIEW_BACK_FALLBACK_MS/);
 
   // A slower earlier close must not cancel a later one's cleanup.
   assert.match(close, /_previewCloseSeq/, "closes are sequenced");

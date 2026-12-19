@@ -19,9 +19,11 @@ consumers and (later) the OPDS feed. Three rules shape this module:
   without knowing which of the three failed, and the list endpoint reports
   the state so the UI can show it.
 
-`last_used_at` is written from a throttled background touch: one UPDATE per
-key per minute at most, off the request's hot path, so a busy OPDS-style
-consumer cannot turn every read into a write.
+`last_used_at` is written by a throttled touch: one UPDATE per key per
+minute at most, so a busy OPDS-style consumer cannot turn every read into a
+write. The write is best-effort (a failed touch never fails the request);
+the throttle map is the only shared state and its lock is held for the
+timestamp comparison alone.
 """
 
 from __future__ import annotations
@@ -366,9 +368,11 @@ def resolve_api_key(dsn: str, raw_key: str) -> dict[str, Any] | None:
 def touch_api_key_last_used(dsn: str, key_id: str) -> None:
     """Record usage, throttled: at most one write per key per minute.
 
-    The write runs in a daemon thread so the request path never waits for it;
-    the throttle map is the only shared state and the lock is held for the
-    timestamp comparison alone.
+    Synchronous on purpose: a background thread made the write observable
+    only "eventually", which a CI runner under load could miss entirely
+    inside the test's window. One UPDATE per key per minute is cheap enough
+    to run inside the request, and the throttle keeps the hot path free of
+    it for every later request in the window.
     """
     key_id_s = str(key_id or "").strip()
     if not key_id_s:
@@ -384,18 +388,14 @@ def touch_api_key_last_used(dsn: str, key_id: str) -> None:
             cutoff = now - LAST_USED_TOUCH_INTERVAL_S * 4
             for stale in [k for k, ts in _LAST_TOUCH.items() if ts < cutoff]:
                 _LAST_TOUCH.pop(stale, None)
-
-    def _write() -> None:
-        try:
-            with psycopg.connect(dsn) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "UPDATE api_keys SET last_used_at = now() WHERE key_id = %s::uuid",
-                        (key_id_s,),
-                    )
-                conn.commit()
-        except Exception:
-            # Best effort: a missed touch must never fail the request.
-            pass
-
-    threading.Thread(target=_write, name=f"api-key-touch-{key_id_s[:8]}", daemon=True).start()
+    try:
+        with psycopg.connect(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE api_keys SET last_used_at = now() WHERE key_id = %s::uuid",
+                    (key_id_s,),
+                )
+            conn.commit()
+    except Exception:
+        # Best effort: a missed touch must never fail the request.
+        pass

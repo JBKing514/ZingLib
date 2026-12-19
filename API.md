@@ -152,10 +152,10 @@ curl -u "jbking:********"   http://<host>:8501/opds     # 账号密码
 | `GET /opds/folders` / `/opds/folders/{path}` | 本地文件夹浏览，支持多级子目录导航 |
 | `GET /opds/search?q=...` | 标题 + 标签检索（分页） |
 | `GET /opds/opensearch.xml` | OpenSearch 描述文档（模板 `/opds/search?q={searchTerms}`） |
-| `GET /opds/books/{arcid}/page/{n}` | OPDS-PSE 流式读页（ETag / Cache-Control / 304，复用阅读器异步读页） |
+| `GET /opds/books/{arcid}/page/{n}` | OPDS-PSE 流式读页：PSE 1.0 页号从 **0** 开始（0..N-1，越界 404），统一输出 `image/jpeg`（PSE 规范允许的 MIME 且与条目链接 `type` 一致；非 JPEG 源页经派生缓存一次性转码），ETag / Cache-Control / 304，复用阅读器异步读页 |
 | `GET /opds/books/{arcid}/cover` / `.../thumbnail` | 封面与缩略图（复用缩略图服务与条件缓存） |
 | `GET /opds/books/{arcid}/download` | `.cbz` 下载：归档分块流式直出；文件夹画廊按需动态打包为 `.cbz`（逐页写入临时文件，内存有上界） |
 
-分页约定：所有 feed 支持 `page`（默认 1）/ `size`（默认 20，上限 100），输出 `rel="self"` / `"first"` / `"previous"` / `"next"` 链接（无下页时不输出 `next`），链接保留其余查询参数。
+分页约定：**所有 feed（含导航 feed：根目录、分类、标签、文件夹）** 支持 `page`（默认 1）/ `size`（默认 20，上限 100），输出 `rel="self"` / `"first"` / `"previous"` / `"next"` 链接（无下页时不输出 `next`），链接基于请求路径生成（`/opds/v1.2` 的 self 即 `/opds/v1.2`）并保留其余查询参数。文件夹 feed 的子目录导航条目与直属作品按同一分页流排列（导航条目不会跨页重复）。
 
-每个作品条目携带：封面链接（`http://opds-spec.org/image`、`image/thumbnail`）、下载链接（`http://opds-spec.org/acquisition`）与 PSE 流链接模板（`http://vaemendis.net/opds-pse/stream`，`pse:count` 为准确页数）。注意：标准 OPDS 1.2 **不包含客户端到服务端的双向阅读进度回写**，进度只保存在各客户端本地。
+每个作品条目携带：封面链接（`http://opds-spec.org/image`、`image/thumbnail`，复用缩略图服务，输出 WebP——Tachiyomi / Mihon / Panels 及新版 Moon+ / KyBook 均支持；OPDS 1.2 建议的 GIF/JPEG/PNG 之外这是唯一的格式差异）、下载链接（`http://opds-spec.org/acquisition`）与 PSE 流链接模板（`http://vaemendis.net/opds-pse/stream`，`pse:count` 为准确页数，`type` 为 `image/jpeg`）。文件夹浏览（`/opds/folders` 及各子目录）与文件管理器一致：子目录导航条目与当前目录的直属画廊（含根级文件夹画廊与 `.cbz`/`.zip` 归档）同列。标签 / 分类 / arcid 允许含 `/`（路由按 path 段接收）。注意：标准 OPDS 1.2 **不包含客户端到服务端的双向阅读进度回写**，进度只保存在各客户端本地。

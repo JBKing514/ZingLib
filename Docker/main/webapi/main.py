@@ -156,18 +156,26 @@ REQUEST_ID_HEADER = "X-Request-Id"
 
 
 class _StripQueryFromAccessLog(logging.Filter):
-    """Access logs record the path without its query string.
+    """Access logs record the masked, query-free path.
 
-    The query can carry a credential or a marker value; path plus request id
-    is what the access log needs in order to correlate a line with a request.
+    The query can carry a credential or a marker value, and so can the path
+    segment itself (an API Key id is part of the URL). Both are dropped or
+    masked here, matching the application log lines: path plus request id is
+    what the access log needs in order to correlate a line with a request.
+    Review round 2 left the path unmasked when the request had no query at
+    all; the mask now applies unconditionally.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             parts = list(args)
-            parts[2] = args[2].split("?", 1)[0]
+            parts[2] = redact_text(args[2].split("?", 1)[0])
             record.args = tuple(parts)
+        elif not args and isinstance(record.msg, str):
+            # A bare-message record (no positional args) still carries the
+            # line; mask it the same way.
+            record.msg = redact_text(record.msg)
         return True
 
 

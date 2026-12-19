@@ -739,6 +739,112 @@ else:
             str(access_record.args[2]),
         )
 
+        # Review round 2, item 3 (second half): the synthetic record proves
+        # the filter; this proves the wiring -- a real uvicorn server whose
+        # uvicorn.access AND zinglib.http lines are captured and asserted.
+        import socket as _socket
+
+        import requests as _requests
+        import uvicorn as _uvicorn
+
+        with _socket.socket() as _probe_sock:
+            _probe_sock.bind(("127.0.0.1", 0))
+            live_port = _probe_sock.getsockname()[1]
+        live_server = _uvicorn.Server(_uvicorn.Config(app, host="127.0.0.1", port=live_port))
+        live_thread = threading.Thread(target=live_server.run, daemon=True)
+        live_thread.start()
+        live_base = f"http://127.0.0.1:{live_port}"
+        live_ready = False
+        for _ in range(80):
+            try:
+                if _requests.get(live_base + "/version.json", timeout=2).status_code == 200:
+                    live_ready = True
+                    break
+            except Exception:
+                time.sleep(0.25)
+        check(live_ready, "the live log server comes up", live_base)
+
+        live_access_lines: list[str] = []
+        live_http_lines: list[str] = []
+
+        class _LiveCap(_logging.Handler):
+            def __init__(self, sink: list[str]) -> None:
+                super().__init__()
+                self._sink = sink
+
+            def emit(self, record: _logging.LogRecord) -> None:
+                self._sink.append(record.getMessage())
+
+        access_logger = _logging.getLogger("uvicorn.access")
+        zing_logger_live = _logging.getLogger("zinglib.http")
+        access_cap = _LiveCap(live_access_lines)
+        http_cap = _LiveCap(live_http_lines)
+        access_logger.addHandler(access_cap)
+        zing_logger_live.addHandler(http_cap)
+        try:
+            r = _requests.get(
+                live_base + "/api/home/local",
+                params={"limit": "zgl_live_qmarker"},
+                cookies=cookies,
+                headers=csrf_headers,
+                timeout=15,
+            )
+            body = r.json() if r.status_code == 422 else {}
+            check(
+                r.status_code == 422
+                and bool(body.get("request_id"))
+                and str(body.get("request_id")) == str(r.headers.get("x-request-id")),
+                "the live 422 keeps {detail, request_id} matching the header",
+                f"status={r.status_code}",
+            )
+            check("zgl_live_qmarker" not in r.text, "the live 422 body redacts the echoed input", r.text[:120])
+            r = _requests.delete(
+                live_base + "/api/api-keys/zgl_live_pmarker?purge=1",
+                cookies=cookies,
+                headers=csrf_headers,
+                timeout=15,
+            )
+            check(r.status_code == 400, "the live 400 carries query + path marker", f"status={r.status_code}")
+            r = _requests.delete(
+                live_base + "/api/api-keys/zgl_live_pmarker2",
+                cookies=cookies,
+                headers=csrf_headers,
+                timeout=15,
+            )
+            check(r.status_code == 400, "the live 400 carries a path marker and no query", f"status={r.status_code}")
+        finally:
+            access_logger.removeHandler(access_cap)
+            zing_logger_live.removeHandler(http_cap)
+            live_server.should_exit = True
+            live_thread.join(timeout=10)
+
+        live_all_lines = list(live_access_lines) + list(live_http_lines)
+        check(
+            bool([m for m in live_access_lines if "DELETE /api/api-keys" in m]),
+            "uvicorn.access captured the live requests",
+            live_access_lines[-1][:100] if live_access_lines else "",
+        )
+        check(
+            bool(live_http_lines),
+            "zinglib.http captured the live error lines",
+            str(len(live_http_lines)),
+        )
+        check(
+            all("zgl_live_" not in m for m in live_all_lines),
+            "no live log line keeps a raw zgl_live_ marker",
+            next((m[:120] for m in live_all_lines if "zgl_live_" in m), ""),
+        )
+        check(
+            all("?" not in m for m in live_access_lines),
+            "no live access line keeps a query string",
+            next((m[:120] for m in live_access_lines if "?" in m), ""),
+        )
+        check(
+            any("/api/api-keys/zgl_***" in m for m in live_access_lines),
+            "the access log path is masked like the application log",
+            next((m[:120] for m in live_access_lines if "api-keys" in m), ""),
+        )
+
         # last_used_at: the throttled touch lands shortly after a keyed request.
         deadline = time.time() + 5.0
         touched = False

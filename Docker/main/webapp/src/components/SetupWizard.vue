@@ -235,7 +235,6 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 import { completeSetup, downloadLocalMetadataRestoreLog, getAuthBootstrap, getProviderModels, getSetupStatus, registerAdmin, restoreLocalMetadata, setCsrfToken, validateSetupDb } from "../api";
 import { useAppStore } from "../stores/appStore";
 import { useLayoutStore } from "../stores/layoutStore";
@@ -249,7 +248,6 @@ const brandLogo = "/ico/ZingLibLogo_128.png";
 const { t } = defineProps({ t: { type: Function, required: true } });
 
 const app = useAppStore();
-const router = useRouter();
 const layout = useLayoutStore();
 const settings = useSettingsStore();
 const uploadDialog = useUploadDialogStore();

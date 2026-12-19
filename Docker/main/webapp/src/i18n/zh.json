@@ -127,7 +127,7 @@
   "tools.upload.pick": "上传到当前目录",
   "tools.upload.dest_hint": "文件将上传到：{path}",
   "tools.upload.dest_line": "上传目录：{path}",
-  "tools.upload.drop_hint": "拖拽压缩包、散图或文件夹到此处，也可点击上方按钮选择",
+  "tools.upload.drop_hint": "拖拽压缩包、散图或文件夹到此处，或点击此处 / 上方按钮选择",
   "tools.upload.drop_subhint": "将上传到 {path}，可多次拖入追加",
   "tools.upload.staging": "正在暂存文件…",
   "tools.upload.detected": "识别到 {count} 个画廊，请确认后上传。",
@@ -1051,5 +1051,6 @@
   "tools.upload.ignored.reason.unreadable": "文件无法读取（浏览器权限限制）",
   "tools.upload.remove": "移除此行",
   "tools.upload.clear_all": "清空清单",
-  "tools.upload.busy_close_hint": "上传进行中，暂不能关闭窗口"
+  "tools.upload.busy_close_hint": "上传进行中，暂不能关闭窗口",
+  "tools.upload.name.whitespace": "名称不能以空白开头或结尾"
 }

@@ -11,16 +11,29 @@ const MAX_NAME_BYTES = 255;
 
 const DEFAULT_LOOSE_NAME = "Imported_Gallery";
 
+/** One canonical spelling for every name that becomes a library path. */
+export function normalizeGalleryName(raw) {
+  return String(raw ?? "").trim();
+}
+
 /**
  * Validate a user-edited gallery name before it is used as a destination path.
  *
  * The backend also rejects these names, but asking here avoids a useless
  * round trip and lets the dialog show the reason next to the input. Returns an
  * empty string when the name is acceptable, otherwise a stable reason code.
+ *
+ * Leading/trailing whitespace is rejected rather than silently trimmed: the
+ * backend strips the whole submitted string but not its individual segments,
+ * so a name like `" fine "` would stage into `fine ` and then commit from
+ * `fine` -- a guaranteed 404. Every path segment produced here is normalised
+ * the same way, so what the user sees is exactly what gets uploaded.
  */
 export function validateGalleryName(raw) {
-  const name = String(raw ?? "").trim();
+  const original = String(raw ?? "");
+  const name = normalizeGalleryName(original);
   if (!name) return "empty";
+  if (original !== name) return "whitespace";
   if (name === "." || name === "..") return "dot";
   if (name.includes("/") || name.includes("\\")) return "separator";
   // eslint-disable-next-line no-control-regex
@@ -40,12 +53,26 @@ export function validateGalleryName(raw) {
 function normalizeEntry(input) {
   if (!input) return null;
   if (input.file && typeof input.path === "string") {
-    return { file: input.file, path: input.path.replace(/\\/g, "/") };
+    return { file: input.file, path: normalizeRelativePath(input.path) };
   }
   const file = input;
   const name = String(file?.name || "");
   const raw = String(file?.webkitRelativePath || "").replace(/\\/g, "/");
-  return { file, path: raw || name };
+  return { file, path: normalizeRelativePath(raw || name) };
+}
+
+/**
+ * Trim every segment of a picked relative path. The backend's
+ * `_safe_rel_file_path` strips only the whole string, so inner segments with
+ * stray spaces would stage under one name and be committed under another.
+ */
+function normalizeRelativePath(raw) {
+  return String(raw || "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .join("/");
 }
 
 /**
@@ -64,7 +91,8 @@ function normalizeEntry(input) {
  *    this but it will not be uploaded" instead of silently dropping it.
  */
 export function describeLocalFiles(entries, options = {}) {
-  const looseName = String(options.looseName ?? DEFAULT_LOOSE_NAME);
+  const rawLooseName = String(options.looseName ?? DEFAULT_LOOSE_NAME);
+  const looseName = normalizeGalleryName(rawLooseName);
   const ignored = [];
   const folders = new Map();
 
@@ -149,8 +177,13 @@ export function describeLocalFiles(entries, options = {}) {
 
   const looseImages = folders.get("")?.filter((e) => imagePattern.test(e.name)) || [];
   if (looseImages.length) {
-    const invalid = validateGalleryName(looseName);
-    if (invalid) {
+    // Validate the raw user input: padded names are rejected instead of being
+    // quietly trimmed into a different destination than the one shown.
+    const invalid = validateGalleryName(rawLooseName);
+    // A duplicate path would give two Vue rows the same key and make the
+    // checkbox state cascade between unrelated galleries. Reject it here.
+    const clash = rows.some((row) => row.path === looseName);
+    if (invalid || clash) {
       for (const e of looseImages) note(e.path, "invalid_loose_name");
     } else {
       rows.push({
@@ -286,4 +319,40 @@ export function uploadChunks(entries, count = 200, bytes = 32 * 1024 * 1024) {
   }
   if (chunk.length) chunks.push(chunk);
   return chunks;
+}
+
+/**
+ * Stable identity for a review row's selection state.
+ *
+ * A folder/archive row is identified by its path, but the loose-image row's
+ * path changes whenever the user edits its name. Treating it as a new row on
+ * every keystroke would silently re-check galleries the user had unchecked.
+ */
+export function uploadRowKey(row) {
+  return row?.loose ? "__loose__" : `path:${row?.path || ""}`;
+}
+
+/**
+ * Carry selection across a recompute (append, rename, remove).
+ *
+ * Only a row that did not exist before is default-selected. An existing row
+ * keeps exactly the user's current choice, including "unchecked"; rows that
+ * cannot be uploaded are never selected.
+ */
+export function mergeUploadSelection(previous, rows) {
+  const next = new Map();
+  for (const row of rows || []) {
+    const key = uploadRowKey(row);
+    const selectable = !!row.ingestable && !row.over_limit;
+    const hadPrevious = previous instanceof Map && previous.has(key);
+    next.set(key, selectable && (hadPrevious ? !!previous.get(key) : true));
+  }
+  return next;
+}
+
+/** Paths of the currently selected rows, in review order. */
+export function selectedPathsFrom(selection, rows) {
+  return (rows || [])
+    .filter((row) => !!selection?.get(uploadRowKey(row)))
+    .map((row) => row.path);
 }

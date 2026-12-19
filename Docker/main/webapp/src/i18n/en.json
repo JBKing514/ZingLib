@@ -129,7 +129,7 @@
   "tools.upload.pick": "Upload into this folder",
   "tools.upload.dest_hint": "Files will be uploaded to: {path}",
   "tools.upload.dest_line": "Upload folder: {path}",
-  "tools.upload.drop_hint": "Drop archives, loose images or folders here, or use the buttons above",
+  "tools.upload.drop_hint": "Drop archives, loose images or folders here, or click here / the buttons above",
   "tools.upload.drop_subhint": "Uploading into {path}; drop again to add more",
   "tools.upload.staging": "Staging files…",
   "tools.upload.detected": "Found {count} galleries. Confirm to upload.",
@@ -1051,5 +1051,6 @@
   "tools.upload.ignored.reason.unreadable": "File could not be read (browser permission)",
   "tools.upload.remove": "Remove this row",
   "tools.upload.clear_all": "Clear list",
-  "tools.upload.busy_close_hint": "Upload in progress — this dialog cannot be closed yet"
+  "tools.upload.busy_close_hint": "Upload in progress — this dialog cannot be closed yet",
+  "tools.upload.name.whitespace": "Name cannot start or end with whitespace"
 }

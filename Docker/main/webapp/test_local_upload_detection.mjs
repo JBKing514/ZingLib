@@ -3,8 +3,12 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import {
   describeLocalFiles,
+  mergeUploadSelection,
+  normalizeGalleryName,
   readDataTransferEntries,
+  selectedPathsFrom,
   uploadChunks,
+  uploadRowKey,
   validateGalleryName,
 } from "./src/utils/localUpload.js";
 
@@ -91,7 +95,10 @@ test("invalid loose name is refused and reported instead of silently uploading",
 });
 
 test("gallery-name validation rejects traversal, control characters and overlong names", () => {
-  assert.equal(validateGalleryName(" fine "), "");
+  assert.equal(validateGalleryName(" fine "), "whitespace");
+  assert.equal(validateGalleryName("fine\t"), "whitespace");
+  assert.equal(validateGalleryName("fine"), "");
+  assert.equal(normalizeGalleryName("  fine  "), "fine");
   assert.equal(validateGalleryName(""), "empty");
   assert.equal(validateGalleryName("   "), "empty");
   assert.equal(validateGalleryName("."), "dot");
@@ -101,6 +108,69 @@ test("gallery-name validation rejects traversal, control characters and overlong
   assert.equal(validateGalleryName("bad\u0000name"), "control");
   assert.equal(validateGalleryName("x".repeat(256)), "too_long");
   assert.equal(validateGalleryName("漫".repeat(86)), "too_long");
+});
+
+test("whitespace-padded loose names never reach a path or relative_paths", () => {
+  for (const padded of [" fine ", "fine\t", "\tfine"]) {
+    const result = describeLocalFiles([file("a.jpg")], { looseName: padded });
+    assert.equal(result.rows.length, 0, `padded name ${JSON.stringify(padded)} must be refused`);
+    assert.deepEqual(reasons(result), ["invalid_loose_name"]);
+  }
+  const clean = describeLocalFiles([file("a.jpg")], { looseName: "fine" });
+  assert.equal(clean.rows[0].path, "fine");
+  assert.equal(clean.rows[0].name, "fine");
+  assert.deepEqual(clean.rows[0].files.map((e) => e.path), ["fine/a.jpg"]);
+});
+
+test("path segments from directory traversal are normalised consistently", () => {
+  const result = describeLocalFiles([
+    { file: { name: "001.jpg", size: 1 }, path: " Series / Vol 1 / 001.jpg " },
+  ]);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].path, "Series/Vol 1");
+  assert.equal(result.rows[0].name, "Vol 1");
+  assert.deepEqual(result.rows[0].files.map((e) => e.path), ["Series/Vol 1/001.jpg"]);
+});
+
+test("a loose gallery name clashing with an existing folder is refused", () => {
+  const result = describeLocalFiles([file("Folder/001.jpg"), file("loose.jpg")], { looseName: "Folder" });
+  assert.deepEqual(result.rows.map((r) => r.path), ["Folder"]);
+  assert.ok(result.ignored.some((x) => x.path === "loose.jpg" && x.reason === "invalid_loose_name"));
+});
+
+// --- Selection state across recompute (review round 1 blocker) ---------------
+
+test("selection keys keep the loose row stable across a rename", () => {
+  const loose = { path: "Imported_1", name: "Imported_1", kind: "folder", loose: true, ingestable: true };
+  const folder = { path: "Album", name: "Album", kind: "folder", ingestable: true };
+  const archive = { path: "Book.cbz", name: "Book", kind: "archive", ingestable: true };
+  assert.equal(uploadRowKey(loose), "__loose__");
+  assert.equal(uploadRowKey(folder), "path:Album");
+
+  let selection = mergeUploadSelection(new Map(), [loose, folder, archive]);
+  assert.deepEqual(selectedPathsFrom(selection, [loose, folder, archive]), ["Imported_1", "Album", "Book.cbz"]);
+
+  // The user unchecks the folder, then appends a new archive.
+  selection.set("path:Album", false);
+  const nextArchive = { path: "New.cbz", name: "New", kind: "archive", ingestable: true };
+  const appended = [loose, folder, archive, nextArchive];
+  selection = mergeUploadSelection(selection, appended);
+  assert.deepEqual(selectedPathsFrom(selection, appended), ["Imported_1", "Book.cbz", "New.cbz"]);
+
+  // Renaming the loose row keeps its key, so its checked state must survive.
+  const renamed = { ...loose, path: "My Album", name: "My Album" };
+  selection = mergeUploadSelection(selection, [renamed, folder, archive, nextArchive]);
+  assert.deepEqual(selectedPathsFrom(selection, [renamed, folder, archive, nextArchive]), ["My Album", "Book.cbz", "New.cbz"]);
+});
+
+test("mergeUploadSelection never selects un-ingestable or over-limit rows", () => {
+  const rows = [
+    { path: "Bad.cbr", kind: "archive", ingestable: false },
+    { path: "Huge", kind: "folder", ingestable: true, over_limit: true },
+    { path: "Good", kind: "folder", ingestable: true },
+  ];
+  const selection = mergeUploadSelection(new Map(), rows);
+  assert.deepEqual(selectedPathsFrom(selection, rows), ["Good"]);
 });
 
 test("nested directories produce leaf-gallery rows and explain skipped parent images", () => {
@@ -247,6 +317,11 @@ test("the reusable upload dialog exposes drag, dual buttons and close protection
     "detail?.code === \"no_recognizable_images\"",
     "detailText.includes(\"gallery has no readable images\")",
     "validateGalleryName",
+    "mergeUploadSelection",
+    "selectedPathsFrom",
+    "uploadRowKey",
+    "@keydown.enter.prevent=\"onDropzoneClick\"",
+    "@keydown.space.prevent=\"onDropzoneClick\"",
   ]) {
     assert.ok(dlg.includes(needle), `missing dialog contract: ${needle}`);
   }
@@ -270,6 +345,14 @@ test("all upload entry points open the dialog", () => {
   assert.match(wizard, /openDialog\(""\)/);
   const app = read("./src/App.vue");
   assert.match(app, /LocalUploadDialog/);
+});
+
+test("the dialog cannot append after the upload has finished", () => {
+  const dlg = read("./src/components/tools/LocalUploadDialog.vue");
+  const body = dlg.slice(dlg.indexOf("function appendEntries"), dlg.indexOf("function onFilesPicked"));
+  assert.match(body, /if \(uploadFinished\.value\) return/);
+  const drop = dlg.slice(dlg.indexOf("async function onDrop"), dlg.indexOf("function toggle"));
+  assert.match(drop, /uploadFinished\.value/);
 });
 
 test("zh and en share the same upload i18n keys", () => {

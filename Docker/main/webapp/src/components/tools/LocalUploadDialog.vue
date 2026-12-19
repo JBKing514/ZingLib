@@ -74,11 +74,17 @@
              child element. -->
         <div
           class="upload-dropzone"
-          :class="{ 'is-dragging': dragging, 'is-busy': busy }"
+          :class="{ 'is-dragging': dragging, 'is-busy': busy || uploadFinished }"
+          role="button"
+          tabindex="0"
+          :aria-label="t('tools.upload.pick_files')"
           @dragenter="onDragEnter"
           @dragover="onDragOver"
           @dragleave="onDragLeave"
           @drop="onDrop"
+          @click="onDropzoneClick"
+          @keydown.enter.prevent="onDropzoneClick"
+          @keydown.space.prevent="onDropzoneClick"
         >
           <v-icon size="30" color="primary">mdi-cloud-upload-outline</v-icon>
           <div class="text-body-2 mt-1">{{ t("tools.upload.drop_hint") }}</div>
@@ -243,7 +249,15 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { commitStagedGallery, discardStagedBatch, uploadLocalFolder } from "../../api";
-import { describeLocalFiles, readDataTransferEntries, uploadChunks, validateGalleryName } from "../../utils/localUpload";
+import {
+  describeLocalFiles,
+  mergeUploadSelection,
+  normalizeGalleryName,
+  readDataTransferEntries,
+  selectedPathsFrom,
+  uploadChunks,
+  validateGalleryName,
+} from "../../utils/localUpload";
 import { useLayoutStore } from "../../stores/layoutStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUploadDialogStore } from "../../stores/uploadDialogStore";
@@ -265,6 +279,7 @@ const ignoredExtra = ref([]);
 const ignored = ref([]);
 const rows = ref([]);
 const checkedPaths = ref([]);
+const selection = ref(new Map());
 const maxPages = ref(10000);
 const page = ref(1);
 const uploadFinished = ref(false);
@@ -305,7 +320,7 @@ const selectedCount = computed(() => checkedPaths.value.length);
 const hasLooseImages = computed(() => allEntries.value.some((e) => !e.path.includes("/") && imagePattern.test(e.file?.name || e.path)));
 const nameError = computed(() => {
   if (!hasLooseImages.value) return "";
-  if (rows.value.some((r) => !r.loose && r.path === looseName.value)) return "duplicate";
+  if (rows.value.some((r) => !r.loose && r.path === normalizeGalleryName(looseName.value))) return "duplicate";
   return validateGalleryName(looseName.value);
 });
 const nameErrorText = computed(() => (nameError.value ? t(`tools.upload.name.${nameError.value}`) : ""));
@@ -332,6 +347,7 @@ function resetSession() {
   ignored.value = [];
   rows.value = [];
   checkedPaths.value = [];
+  selection.value = new Map();
   looseName.value = defaultLooseName();
   busy.value = false;
   statusText.value = "";
@@ -342,20 +358,19 @@ function resetSession() {
 }
 
 function recompute() {
-  const prevChecked = new Set(checkedPaths.value);
   const result = describeLocalFiles(allEntries.value, { looseName: looseName.value });
   rows.value = result.rows;
   ignored.value = [...ignoredExtra.value, ...result.ignored];
-  const valid = new Set(result.rows.filter((r) => r.ingestable && !r.over_limit).map((r) => r.path));
-  checkedPaths.value = [...prevChecked].filter((p) => valid.has(p));
-  // Newly added rows are selected by default so a second drag can be uploaded
-  // without re-checking everything.
-  for (const row of result.rows) {
-    if (valid.has(row.path) && !checkedPaths.value.includes(row.path)) checkedPaths.value.push(row.path);
-  }
+  // Selection is keyed by row identity (not by path): the loose row keeps its
+  // state across a rename, and only genuinely new rows are default-selected.
+  selection.value = mergeUploadSelection(selection.value, result.rows);
+  checkedPaths.value = selectedPathsFrom(selection.value, result.rows);
 }
 
 function appendEntries(entries, extraIgnored = []) {
+  // Once the upload finished the action button is "Done"; silently accepting
+  // more files here would throw them away when the dialog closes.
+  if (uploadFinished.value) return;
   ignoredExtra.value = [...ignoredExtra.value, ...extraIgnored];
   const seen = new Set(allEntries.value.map((e) => e.path));
   for (const entry of entries || []) {
@@ -384,27 +399,34 @@ function onFilesPicked(event) {
 }
 
 function onDragEnter(event) {
-  if (busy.value) return;
+  if (busy.value || uploadFinished.value) return;
   event.preventDefault();
   dragDepth.value += 1;
 }
 
 function onDragOver(event) {
-  if (busy.value) return;
+  if (busy.value || uploadFinished.value) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
 }
 
 function onDragLeave(event) {
-  if (busy.value) return;
+  if (busy.value || uploadFinished.value) return;
   event.preventDefault();
   dragDepth.value = Math.max(0, dragDepth.value - 1);
+}
+
+function onDropzoneClick() {
+  // A keyboard/click equivalent of the drop target: it only opens the same
+  // file picker as the button above, never uploads by itself.
+  if (busy.value || uploadFinished.value) return;
+  fileInputRef.value?.click?.();
 }
 
 async function onDrop(event) {
   event.preventDefault();
   dragDepth.value = 0;
-  if (busy.value || !event.dataTransfer) return;
+  if (busy.value || uploadFinished.value || !event.dataTransfer) return;
   try {
     const { entries, ignored: dropIgnored } = await readDataTransferEntries(event.dataTransfer);
     appendEntries(entries, dropIgnored);
@@ -414,18 +436,29 @@ async function onDrop(event) {
 }
 
 function toggle(path) {
-  const set = new Set(checkedPaths.value);
-  if (set.has(path)) set.delete(path);
-  else set.add(path);
-  checkedPaths.value = Array.from(set);
+  const row = rows.value.find((r) => r.path === path);
+  if (!row) return;
+  const key = uploadRowKey(row);
+  const next = new Map(selection.value);
+  next.set(key, !next.get(key));
+  selection.value = next;
+  checkedPaths.value = selectedPathsFrom(next, rows.value);
 }
 
 function selectAll() {
-  checkedPaths.value = rows.value.filter((r) => r.ingestable && !r.over_limit).map((r) => r.path);
+  const next = new Map(selection.value);
+  for (const row of rows.value) {
+    if (row.ingestable && !row.over_limit) next.set(uploadRowKey(row), true);
+  }
+  selection.value = next;
+  checkedPaths.value = selectedPathsFrom(next, rows.value);
 }
 
 function selectNone() {
-  checkedPaths.value = [];
+  const next = new Map(selection.value);
+  for (const row of rows.value) next.set(uploadRowKey(row), false);
+  selection.value = next;
+  checkedPaths.value = selectedPathsFrom(next, rows.value);
 }
 
 function removeRow(row) {

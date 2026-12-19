@@ -1720,7 +1720,15 @@ export default {
     _feedVirtualContentWidth() {
       const vw = Number(this.viewportWidth || 0);
       if (this.dualScreenActive && this.showMobilePreview) {
-        return Math.max(0, Number(dualScreen.state.leftWidth || vw) - 48);
+        // ZING-21 (AB arbitration): in LEFT-handed duo the preview pane takes
+        // the LEFT screen and the feed lives on the RIGHT one, so the row
+        // geometry -- and therefore the content-width bucket -- follows the
+        // right panel; right-handed duo keeps the left panel. Same -48px
+        // container inset the CSS max-width rules assume.
+        const sideWidth = this.previewDrawerSide === "left"
+          ? Number(dualScreen.state.rightWidth || dualScreen.state.leftWidth || vw)
+          : Number(dualScreen.state.leftWidth || vw);
+        return Math.max(0, sideWidth - 48);
       }
       if (this.isTabletDrawerPreview && this.showMobilePreview) {
         return Math.max(0, vw - 440);
@@ -4848,6 +4856,36 @@ export default {
    a strip of feed visible beside it. */
 .duo-detail-right {
   --tablet-preview-pane-width: var(--duo-right-width, 50%);
+}
+
+/* ZING-21 (AB arbitration round 1): the LEFT-handed duo split. Under
+   `html.duo-active` the sidebar is a temporary overlay -- there is NO 56px
+   permanent rail -- so the tablet `.drawer-left` offset (`left: 56px`) plus
+   the duo width pushed the pane across the physical hinge and swallowed the
+   mirrored `[⌂]` button. Dock the pane to the left screen edge exactly and
+   size it to the left panel (0..537 on a symmetric duo, hinge at 537..564).
+   The existing `.drawer-left` / `.duo-detail-right` rules stay untouched: the
+   plain tablet drawer and the right-handed duo keep their geometry. */
+.mobile-preview-fullscreen.tablet-preview-drawer.drawer-left.duo-detail-right {
+  left: 0;
+  --tablet-preview-pane-width: var(--duo-left-width, 50%);
+}
+
+/* The left-handed duo shell gives up the WHOLE left screen plus the hinge
+   (`--duo-left-width + --duo-hinge`), not the tablet pane width (440px): with
+   the container's own 24px inset the right screen's content then lands 24px
+   clear of the hinge and of the right edge -- pixel-symmetric with the
+   right-handed mode. The whole descendant selector lives inside :global(...)
+   because the scoped compiler drops everything outside the parens. */
+:global(html.duo-active .dashboard-page-shell.tablet-preview-open-left) {
+  padding-left: calc(var(--duo-left-width, 50%) + var(--duo-hinge, 27px));
+}
+
+/* And in left-handed duo the feed row / load-more band live on the RIGHT
+   screen, so they narrow to the right panel instead of the left one. */
+:global(html.duo-active .dashboard-page-shell.tablet-preview-open-left .duo-feed-left),
+:global(html.duo-active .dashboard-page-shell.tablet-preview-open-left .duo-left-band) {
+  max-width: calc(var(--duo-right-width, 100%) - 48px);
 }
 
 /* Dual-screen feed grid: tracks, hinge slot and gaps come from

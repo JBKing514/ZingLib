@@ -169,6 +169,42 @@ test("the preview toolbar mirrors its control group for left hands", () => {
   assert.match(DASH, /icon="mdi-home-variant-outline"[^>]*@click="closeAllOverlayPanels"/);
 });
 
+test("duo left-handed split overrides dock pane and shell to their own screens", () => {
+  // The pane: left screen edge + left-panel width. Under html.duo-active the
+  // sidebar is a temporary overlay, so the tablet `.drawer-left` 56px rail
+  // offset must NOT reach it (AB arbitration round 1).
+  assert.match(
+    DASH,
+    /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left\.duo-detail-right \{\s*\n\s*left: 0;\s*\n\s*--tablet-preview-pane-width: var\(--duo-left-width, 50%\);\s*\n\}/,
+  );
+  // The shell gives up the whole left screen + hinge -- inside :global(...)
+  // because the scoped compiler drops selectors outside the parens.
+  assert.match(
+    DASH,
+    /:global\(html\.duo-active \.dashboard-page-shell\.tablet-preview-open-left\) \{\s*\n\s*padding-left: calc\(var\(--duo-left-width, 50%\) \+ var\(--duo-hinge, 27px\)\);\s*\n\}/,
+  );
+  assert.doesNotMatch(DASH, /:global\(html\.duo-active\) \.dashboard-page-shell/, "no selector outside the :global parens");
+  // The feed row / load-more band narrow to the RIGHT panel in left-handed duo.
+  assert.match(
+    DASH,
+    /:global\(html\.duo-active \.dashboard-page-shell\.tablet-preview-open-left \.duo-feed-left\),\s*\n:global\(html\.duo-active \.dashboard-page-shell\.tablet-preview-open-left \.duo-left-band\) \{\s*\n\s*max-width: calc\(var\(--duo-right-width, 100%\) - 48px\);\s*\n\}/,
+  );
+  // The pre-existing tablet / duo-right rules stay byte-identical (the plain
+  // tablet drawer and the right-handed duo keep their geometry).
+  assert.match(DASH, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{\s*\n\s*left: var\(--app-sidebar-rail-width\);/);
+  assert.match(DASH, /\.duo-detail-right \{\s*\n\s*--tablet-preview-pane-width: var\(--duo-right-width, 50%\);\s*\n\}/);
+  assert.match(DASH, /\.dashboard-page-shell\.tablet-preview-open-left \{\s*\n\s*padding-left: var\(--tablet-preview-pane-width\);\s*\n\s*\}/);
+});
+
+test("the virtual-grid content width follows the feed's screen in duo", () => {
+  // Left-handed duo: the pane takes the LEFT screen, so the feed's row-height
+  // bucket follows the RIGHT panel; right-handed keeps the left panel.
+  assert.match(
+    DASH,
+    /const sideWidth = this\.previewDrawerSide === "left"\s*\n\s*\? Number\(dualScreen\.state\.rightWidth \|\| dualScreen\.state\.leftWidth \|\| vw\)\s*\n\s*: Number\(dualScreen\.state\.leftWidth \|\| vw\);/,
+  );
+});
+
 test("embedders that pass neither prop keep the current appearance", () => {
   for (const [name, src] of [["TagExploreOverlay", TAG_OVERLAY], ["ReaderLongPressSearch", LONG_PRESS]]) {
     assert.doesNotMatch(src, /action-handedness|action-layout-context/, `${name} must not pass the new props`);

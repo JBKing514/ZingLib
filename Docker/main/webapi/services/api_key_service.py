@@ -1,14 +1,19 @@
-"""API Key credentials: generation, peppered hashing, CRUD and lookup.
+"""API Key credentials: generation, salted hashing, CRUD and lookup.
 
 ZING-9 gave the Web API a stateless credential for scripts, the OpenAPI
 consumers and (later) the OPDS feed. Three rules shape this module:
 
 * **The plaintext never persists.** Creation returns it exactly once; the
-  table keeps a short display prefix (`zgl_xxxx...`) and a peppered SHA-256
-  hash. A leaked database therefore leaks no usable credential.
+  table keeps a short display prefix (`zgl_xxxx...`) and a salted hash. A
+  leaked database therefore leaks no usable credential. The salt is a random
+  per-installation value persisted in `ui_meta`, layered with the optional
+  `DATA_UI_AUTH_PEPPER` -- so the stored hash is never the plaintext key's
+  bare SHA-256 even on a deployment that sets no pepper at all.
 * **Lookup is by hash.** `key_hash` is unique, so resolving a request's
   credential is one indexed read, never a scan and never a comparison of
   plaintexts.
+  The salt is resolved from `ui_meta` first, so every process and restart
+  derives the same hashes.
 * **Status is checked at resolve time.** A key that is revoked, expired, or
   owned by a disabled user resolves to `None` -- the middleware answers 401
   without knowing which of the three failed, and the list endpoint reports
@@ -54,33 +59,77 @@ LAST_USED_TOUCH_INTERVAL_S = 60.0
 
 _TOUCH_LOCK = threading.Lock()
 _LAST_TOUCH: dict[str, float] = {}
+_SALT_LOCK = threading.Lock()
+_SALT_CACHE: dict[str, str] = {}
+
+# The persisted per-installation salt lives in `ui_meta` (already an
+# application table, already snapshotted by the migration backup). It is
+# independent of the optional pepper env var: a deployment with no
+# `DATA_UI_AUTH_PEPPER` still hashes with salt, and `auth_pepper()` stays
+# untouched so existing password hashes keep verifying.
+SALT_META_KEY = "api_key_salt"
 
 
 def api_key_pepper() -> str:
-    """The pepper for key hashing -- the same process secret as sessions.
+    """The optional pepper for key hashing -- the same secret as sessions.
 
     Reusing `DATA_UI_AUTH_PEPPER` keeps one secret to rotate for the whole
-    credential layer; an unset pepper simply degrades to a plain SHA-256 of
-    the (high-entropy) key, which is still not reversible by dictionary.
+    credential layer. It layers ON TOP of the persisted installation salt,
+    never replaces it: an unset pepper still leaves a salted hash.
     """
     from .auth_service import auth_pepper
 
     return auth_pepper()
 
 
-def hash_api_key(raw_key: str, pepper: str | None = None) -> str:
+def installation_salt(dsn: str) -> str:
+    """The persisted, per-installation salt for key hashing.
+
+    Created on first use and cached per DSN for the life of the process: the
+    value is stable across restarts (so stored hashes keep resolving) and
+    random per installation (so two ZingLib instances never share hashes).
+    """
+    dsn_s = str(dsn or "").strip()
+    with _SALT_LOCK:
+        cached = _SALT_CACHE.get(dsn_s)
+        if cached:
+            return cached
+    with psycopg.connect(dsn_s, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT value FROM ui_meta WHERE key = %s LIMIT 1", (SALT_META_KEY,))
+            row = cur.fetchone() or {}
+            salt = str(row.get("value") or "").strip()
+            if not salt:
+                salt = secrets.token_hex(16)
+                cur.execute(
+                    "INSERT INTO ui_meta(key,value,updated_at) VALUES (%s,%s,now()) "
+                    "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()",
+                    (SALT_META_KEY, salt),
+                )
+            conn.commit()
+    with _SALT_LOCK:
+        _SALT_CACHE[dsn_s] = salt
+    return salt
+
+
+def hash_api_key(raw_key: str, salt: str = "", pepper: str | None = None) -> str:
     raw = str(raw_key or "").strip()
     p = api_key_pepper() if pepper is None else str(pepper or "")
+    material = f"{salt}|{raw}|{p}".encode("utf-8")
     if p:
-        return hmac.new(p.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        return hmac.new(p.encode("utf-8"), material, hashlib.sha256).hexdigest()
+    return hashlib.sha256(material).hexdigest()
 
 
-def generate_api_key() -> tuple[str, str, str]:
-    """Return (plaintext, display_prefix, hash) for a brand-new key."""
+def generate_api_key() -> tuple[str, str]:
+    """Return (plaintext, display_prefix) for a brand-new key.
+
+    The hash is computed by the caller: it needs the installation salt (and
+    the optional pepper), which only the DSN-carrying callers have.
+    """
     raw = API_KEY_PREFIX + secrets.token_urlsafe(API_KEY_RANDOM_BYTES)
     prefix = raw[:API_KEY_DISPLAY_PREFIX_CHARS]
-    return raw, prefix, hash_api_key(raw)
+    return raw, prefix
 
 
 def _iso(value: Any) -> str:
@@ -171,9 +220,10 @@ def create_api_key(
         expires_in_days = int(expires_in_days)
         if expires_in_days < 1 or expires_in_days > 3650:
             raise ValueError("expires_in_days must be between 1 and 3650")
-    raw, prefix, key_hash = generate_api_key()
-    if pepper:
-        key_hash = hash_api_key(raw, pepper=pepper)
+    raw, prefix = generate_api_key()
+    key_hash = hash_api_key(
+        raw, salt=installation_salt(dsn), pepper=pepper if pepper else api_key_pepper()
+    )
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -275,7 +325,7 @@ def resolve_api_key(dsn: str, raw_key: str) -> dict[str, Any] | None:
     raw = str(raw_key or "").strip()
     if not raw:
         return None
-    key_hash = hash_api_key(raw)
+    key_hash = hash_api_key(raw, salt=installation_salt(dsn))
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
             cur.execute(

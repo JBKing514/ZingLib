@@ -38,6 +38,7 @@ from webapi.core.middleware import (  # noqa: E402
     RECOVERY_ALLOWED_ENDPOINTS,
     SELF_SERVICE_PATHS,
     SETUP_OPEN_PATHS,
+    is_self_service_path,
 )
 from webapi.main import app  # noqa: E402
 from webapi.services.auth_service import create_session  # noqa: E402
@@ -175,7 +176,13 @@ def main() -> int:
     # Self-service endpoints act on the caller's own account only and are
     # deliberately open to every authenticated role, so "403 for a plain user"
     # is the wrong expectation for them; they get their own section below.
-    guarded = [(m, p) for (m, p) in routes if p not in OPEN_BEFORE_AUTH and p not in SELF_SERVICE_PATHS]
+    # The comparison goes through `is_self_service_path` so a parameterised
+    # self-service route (`/api/api-keys/<uuid>`) is exempted by its prefix
+    # rule too -- an exact-set match only ever saw the concrete probe path.
+    guarded = [
+        (m, p) for (m, p) in routes
+        if p not in OPEN_BEFORE_AUTH and not is_self_service_path(p)
+    ]
     print(f"of which {len(guarded)} sit behind the admin gate")
     print(f"({len(SELF_SERVICE_PATHS)} self-service path(s) are exempt by design)")
 

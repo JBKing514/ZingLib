@@ -16,7 +16,7 @@ ZingLib 的 Web API 由 FastAPI 提供，全部业务路由位于 `/api/*` 下�
 
 ### 1.2 API Key（无状态）
 
-在 **设置 → API Keys** 中创建（也可 `POST /api/api-keys`）。明文 Key **只在创建时返回一次**，库中只保存加盐哈希与展示前缀（`zgl_xxxx…`）。请求时二选一：
+在 **设置 → API Keys** 中创建（也可 `POST /api/api-keys`）。明文 Key **只在创建时返回一次**，库中只保存加盐哈希与展示前缀（`zgl_xxxx…`）：盐为每安装随机、持久化于 `ui_meta`，并叠加可选的 `DATA_UI_AUTH_PEPPER`，因此落库哈希在任何部署下都不是明文的裸 SHA-256。请求时二选一：
 
 ```bash
 curl -H "Authorization: Bearer zgl_xxxxxxxx" http://<host>:8501/api/health

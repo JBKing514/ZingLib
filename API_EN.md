@@ -16,7 +16,7 @@ The settings page and the frontend use the original session mechanism, unchanged
 
 ### 1.2 API Keys (stateless)
 
-Create one under **Settings → API Keys** (or `POST /api/api-keys`). The plaintext key is returned **exactly once** at creation; the database keeps only a peppered hash and a display prefix (`zgl_xxxx…`). Present it either way:
+Create one under **Settings → API Keys** (or `POST /api/api-keys`). The plaintext key is returned **exactly once** at creation; the database keeps only a salted hash and a display prefix (`zgl_xxxx…`). The salt is a random per-installation value persisted in `ui_meta`, layered with the optional `DATA_UI_AUTH_PEPPER`, so the stored hash is never the bare SHA-256 of the plaintext on any deployment. Present it either way:
 
 ```bash
 curl -H "Authorization: Bearer zgl_xxxxxxxx" http://<host>:8501/api/health

@@ -25,6 +25,7 @@ without it) and with the test extra for the TestClient stages:
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
 import sys
@@ -68,6 +69,7 @@ try:
         delete_api_key,
         get_api_key,
         hash_api_key,
+        installation_salt,
         list_api_keys,
         resolve_api_key,
         revoke_api_key,
@@ -336,7 +338,17 @@ try:
     stored_hash = str(stored.get("key_hash") or "")
     check(stored_hash and stored_hash != plaintext, "the hash is not the plaintext")
     check(len(stored_hash) == 64, "the hash is a SHA-256 hex digest", f"len={len(stored_hash)}")
-    check(stored_hash == hash_api_key(plaintext), "the stored hash equals hash_api_key(plaintext)")
+    # Review round 1: with no DATA_UI_AUTH_PEPPER in the environment the old
+    # code degraded to a bare sha256(plaintext). The persisted installation
+    # salt must keep the stored hash salted regardless.
+    check(
+        stored_hash != hashlib.sha256(plaintext.encode("utf-8")).hexdigest(),
+        "the stored hash is not the bare SHA-256 of the plaintext (default env)",
+    )
+    check(
+        stored_hash == hash_api_key(plaintext, salt=installation_salt(DSN)),
+        "the stored hash equals the salted hash_api_key(plaintext)",
+    )
     check(_parse_scopes(stored.get("scopes")) == ["read"], "the scopes persist as read", str(stored.get("scopes")))
 
     resolved = resolve_api_key(DSN, plaintext)
@@ -434,6 +446,7 @@ else:
     # Fresh credentials for the HTTP leg (the service leg cleaned itself up).
     http_admin_uid = str(uuid.uuid4())
     http_plain_uid = str(uuid.uuid4())
+    http_plain2_uid = ""
     with psycopg.connect(DSN) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -507,6 +520,41 @@ else:
         check(r.status_code == 403, "a plain user cannot create an admin-scope key", f"status={r.status_code}")
         r = plain_client.post("/api/api-keys", json={"name": "plain-own-key", "scopes": ["read"]}, cookies=plain_cookies, headers=plain_csrf)
         check(r.status_code == 200, "a plain user creates their own key", f"status={r.status_code}")
+        own_key_id = str((r.json() or {}).get("key", {}).get("key_id") or "") if r.status_code == 200 else ""
+
+        # Review round 1: the parameterised self-service path
+        # (`DELETE /api/api-keys/<uuid>`) must let an ordinary user manage
+        # their OWN keys -- and only those -- with CSRF and anonymity intact.
+        http_plain2_uid = str(uuid.uuid4())
+        with psycopg.connect(DSN) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO ui_users(uid, username, password_hash, role) VALUES (%s, %s, %s, 'user')",
+                    (http_plain2_uid, f"httpuser2_{uuid.uuid4().hex[:6]}", "x" * 32),
+                )
+            conn.commit()
+        plain2_client = new_client()
+        plain2_token, plain2_sess = create_session(DSN, http_plain2_uid, ttl_hours=1)
+        plain2_cookies = {AUTH_COOKIE_NAME: str(plain2_token), AUTH_CSRF_COOKIE_NAME: str(plain2_sess.get("csrf_token") or "")}
+        plain2_csrf = {"x-csrf-token": str(plain2_sess.get("csrf_token") or "")}
+        r = plain2_client.post("/api/api-keys", json={"name": "plain2-key", "scopes": ["read"]}, cookies=plain2_cookies, headers=plain2_csrf)
+        check(r.status_code == 200, "the second plain user creates their own key", f"status={r.status_code}")
+        other_key_id = str((r.json() or {}).get("key", {}).get("key_id") or "") if r.status_code == 200 else ""
+
+        r = plain_client.delete(f"/api/api-keys/{own_key_id}", cookies=plain_cookies, headers=plain_csrf)
+        check(r.status_code == 200, "a plain user revokes their own key (parameterised self-service path)", f"status={r.status_code}")
+        r = plain_client.delete(f"/api/api-keys/{other_key_id}", cookies=plain_cookies, headers=plain_csrf)
+        check(r.status_code == 403, "a plain user is refused another user's key", f"status={r.status_code}")
+        r = plain_client.delete(f"/api/api-keys/{own_key_id}", cookies=plain_cookies)
+        check(r.status_code == 403, "the self-service DELETE still enforces CSRF", f"status={r.status_code}")
+        r = new_client().delete(f"/api/api-keys/{other_key_id}")
+        check(r.status_code == 401, "an anonymous DELETE of a key is 401", f"status={r.status_code}")
+        r = plain_client.delete("/api/api-keys/not-a-uuid", cookies=plain_cookies, headers=plain_csrf)
+        check(r.status_code == 400, "a malformed key id answers 400, not 500", f"status={r.status_code}")
+        r = plain_client.delete(f"/api/api-keys/{own_key_id}?purge=1", cookies=plain_cookies, headers=plain_csrf)
+        check(r.status_code == 200 and bool((r.json() or {}).get("purged")), "a plain user purges their own key", f"status={r.status_code}")
+        r = plain2_client.delete(f"/api/api-keys/{other_key_id}", cookies=plain2_cookies, headers=plain2_csrf)
+        check(r.status_code == 200, "the owner revokes their own key", f"status={r.status_code}")
 
         # last_used_at: the throttled touch lands shortly after a keyed request.
         deadline = time.time() + 5.0
@@ -545,9 +593,10 @@ else:
     finally:
         with psycopg.connect(DSN) as conn:
             with conn.cursor() as cur:
-                cur.execute("DELETE FROM api_keys WHERE user_uid = ANY(%s::uuid[])", ([http_admin_uid, http_plain_uid],))
-                cur.execute("DELETE FROM ui_sessions WHERE uid = ANY(%s::uuid[])", ([http_admin_uid, http_plain_uid],))
-                cur.execute("DELETE FROM ui_users WHERE uid = ANY(%s::uuid[])", ([http_admin_uid, http_plain_uid],))
+                cleanup_http = [u for u in (http_admin_uid, http_plain_uid, http_plain2_uid) if u]
+                cur.execute("DELETE FROM api_keys WHERE user_uid = ANY(%s::uuid[])", (cleanup_http,))
+                cur.execute("DELETE FROM ui_sessions WHERE uid = ANY(%s::uuid[])", (cleanup_http,))
+                cur.execute("DELETE FROM ui_users WHERE uid = ANY(%s::uuid[])", (cleanup_http,))
             conn.commit()
 
 print("\n" + "=" * 78)

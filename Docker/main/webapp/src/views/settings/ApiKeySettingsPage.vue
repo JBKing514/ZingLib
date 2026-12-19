@@ -62,8 +62,11 @@
   </v-card>
 
   <!-- Documentation endpoints visibility: a config value, so it rides the
-       settings auto-saver like every other switch on this page. -->
-  <v-card class="pa-4 mb-4">
+       settings auto-saver like every other switch on this page. The switch
+       writes PUT /api/config, which the guard keeps administrator-only, so
+       the card shows for administrators only (review round 1: an ordinary
+       user toggling it would answer 403). -->
+  <v-card v-if="isAdmin" class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-1">{{ t('settings.api_keys.docs.title') }}</div>
     <div class="text-caption text-medium-emphasis mb-2">{{ t('settings.api_keys.docs.hint') }}</div>
     <v-switch

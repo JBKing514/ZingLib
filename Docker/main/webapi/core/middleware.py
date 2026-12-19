@@ -65,6 +65,23 @@ SELF_SERVICE_PATHS = {
     "/api/api-keys/{key_id}",
 }
 
+# Parameterised self-service entries match by the prefix up to their first
+# `{...}` parameter: a concrete request path carries the UUID, never the
+# template, so `/api/api-keys/{key_id}` stands for `/api/api-keys/...`.
+# Review round 1: the exact-string check made an ordinary user's
+# `DELETE /api/api-keys/<uuid>` answer 403 -- the template could never equal
+# the concrete path.
+SELF_SERVICE_PREFIXES = tuple(
+    p.split("{", 1)[0] for p in sorted(SELF_SERVICE_PATHS) if "{" in p
+)
+
+
+def is_self_service_path(path: str) -> bool:
+    """True when `path` is, or instantiates, a self-service route."""
+    return path in SELF_SERVICE_PATHS or any(
+        str(path or "").startswith(pre) for pre in SELF_SERVICE_PREFIXES
+    )
+
 # ---------------------------------------------------------------------------
 # ZING-9: API Key scope groups, centralized so the rule lives in one place.
 #
@@ -155,7 +172,7 @@ def api_key_scope_denial(scopes: Any, role: str, path: str, method: str) -> str:
             return "write scope required for this endpoint"
         # The cookie flow's admin gate applies to keys as well: writes stay
         # administrator-only except the self-service paths above.
-        if not is_admin and path not in SELF_SERVICE_PATHS:
+        if not is_admin and not is_self_service_path(path):
             return "administrator required"
         return ""
     if _path_in_prefixes(path, API_KEY_READ_STABLE_PREFIXES):
@@ -398,7 +415,7 @@ async def auth_guard(request: Request, call_next):
             if (
                 method in {"POST", "PUT", "PATCH", "DELETE"}
                 and user_role != "admin"
-                and p not in SELF_SERVICE_PATHS
+                and not is_self_service_path(p)
             ):
                 return _deny(request, 403, "administrator required")
 

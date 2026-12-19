@@ -13,6 +13,7 @@ prefix only.
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -138,6 +139,12 @@ def api_key_revoke(request: Request, key_id: str, purge: bool = Query(default=Fa
     dsn = _require_dsn()
     user = _caller(request)
     kid = str(key_id or "").strip()
+    try:
+        UUID(kid)
+    except ValueError:
+        # A malformed id is the client's mistake, not a lookup miss: the
+        # `%s::uuid` cast below would otherwise answer 500.
+        raise HTTPException(status_code=400, detail="invalid api key id")
     row = get_api_key(dsn, kid)
     if not row:
         raise HTTPException(status_code=404, detail="api key not found")

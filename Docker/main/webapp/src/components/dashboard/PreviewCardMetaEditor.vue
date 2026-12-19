@@ -42,7 +42,7 @@
       hide-details
       :label="t('home.preview.edit_category')"
       class="mb-2"
-      :z-index="3600"
+      :menu-props="{ zIndex: 3600 }"
     />
 
     <!-- Tags: every editable tag grouped by namespace, each removable on its
@@ -74,7 +74,7 @@
         hide-details
         :label="t('tools.metadata_editor.tag_namespace')"
         class="preview-meta-ns"
-        :z-index="3600"
+        :menu-props="{ zIndex: 3600 }"
         @update:model-value="onNamespaceChange"
       />
       <v-text-field

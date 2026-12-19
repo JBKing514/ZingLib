@@ -95,8 +95,9 @@ test("the edit variant keeps the desktop ghost open while the form is up", () =>
   assert.match(close, /this\.desktopGhostEditActive = false;/);
   // The editor's two selects (category + composer namespace) stack ABOVE the
   // preview pane (2500) and the reader long-press dialog (3500): without the
-  // lifted z-index the menus render BEHIND the pane and clicks never land.
-  assert.equal((EDITOR.match(/:z-index="3600"/g) || []).length, 2, "both editor selects carry the lifted z-index");
+  // lifted menu z-index the menus render BEHIND the pane and clicks never
+  // land. (v-select has no direct zIndex prop -- it goes through menuProps.)
+  assert.equal((EDITOR.match(/:menu-props="\{ zIndex: 3600 \}"/g) || []).length, 2, "both editor selects lift their menu z-index");
 });
 
 test("card switch, deactivation and unmount all leave the edit state", () => {

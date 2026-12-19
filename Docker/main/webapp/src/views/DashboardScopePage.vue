@@ -1346,28 +1346,6 @@ export default {
     // a card gets the dense rules; auto-mode breakpoints stay above the line
     // (the compact view's lg tier at 1545px lands ~225px), so the upgrade is
     // visually inert unless the user asks for density.
-    // ZING-24 review AB #3: the ONE card-width estimate the dense / ultra /
-    // cover rules share. The observed zone width already sits INSIDE the
-    // container's horizontal padding, so it carries no inset of its own --
-    // subtracting 48px from it twice mis-sized every cover (and mis-judged the
-    // dense threshold by a card-gap worth of pixels). Only the viewport-width
-    // fallback (the first frame, before the ResizeObserver lands) represents
-    // the shell rather than the content box, and only that path pays the 48px
-    // container inset.
-    _feedCardWidthEstimate() {
-      const d = this.feedGridDensity;
-      if (!d || !(Number(d.columns) > 0)) return 0;
-      let cw = Number(this.feedContentWidthPx || 0);
-      let pad = 0;
-      if (!(cw > 0)) {
-        cw = Number(this._feedVirtualContentWidth() || 0);
-        pad = 48;
-      }
-      if (!(cw > 0)) return 0;
-      const cols = Math.max(1, Number(d.columns) || 1);
-      const gap = Math.max(0, Number(d.gapPx || 0));
-      return (cw - pad - Math.max(0, cols - 1) * gap) / cols;
-    },
     feedGridDense() {
       const d = this.feedGridDensity;
       if (!d || !(Number(d.columns) > 0)) return false;
@@ -1928,6 +1906,28 @@ export default {
     // five-track inline geometry (`duoFeedGridStyle()` above); everything else
     // is an exact N-way split with the resolved gap -- the 12-span `v-col`
     // ladder is gone, so 5 columns really divide the row.
+    // ZING-24 review AB #3: the ONE card-width estimate the dense / ultra /
+    // cover rules share. The observed zone width already sits INSIDE the
+    // container's horizontal padding, so it carries no inset of its own --
+    // subtracting 48px from it twice mis-sized every cover (and mis-judged the
+    // dense threshold by a card-gap worth of pixels). Only the viewport-width
+    // fallback (the first frame, before the ResizeObserver lands) represents
+    // the shell rather than the content box, and only that path pays the 48px
+    // container inset.
+    _feedCardWidthEstimate() {
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return 0;
+      let cw = Number(this.feedContentWidthPx || 0);
+      let pad = 0;
+      if (!(cw > 0)) {
+        cw = Number(this._feedVirtualContentWidth() || 0);
+        pad = 48;
+      }
+      if (!(cw > 0)) return 0;
+      const cols = Math.max(1, Number(d.columns) || 1);
+      const gap = Math.max(0, Number(d.gapPx || 0));
+      return (cw - pad - Math.max(0, cols - 1) * gap) / cols;
+    },
     feedGridStyle() {
       if (this.dualScreenActive) return this.duoFeedGridStyle();
       const d = this.feedGridDensity;

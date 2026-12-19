@@ -279,13 +279,16 @@ def _basic_credentials(request: Request) -> tuple[str, str]:
 
 async def _opds_guard(request: Request, call_next):
     """Gate every /opds path: switch first, then the three credentials."""
+    # The switch comes FIRST: when OPDS is off, every /opds path answers 404
+    # whatever the method -- a client must see "the catalog is not there",
+    # not a method refusal against a catalog that does not exist.
+    if not _opds_enabled():
+        return _opds_denial(request, 404, "opds is disabled", challenge=False)
     method = str(request.method or "GET").upper()
     if method not in {"GET", "HEAD"}:
         # OPDS is strictly read-only; a write method is the client asking for
         # something the catalog never had.
         return _opds_denial(request, 405, "opds is read-only", challenge=False)
-    if not _opds_enabled():
-        return _opds_denial(request, 404, "opds is disabled", challenge=False)
     dsn = db_dsn()
     if not dsn:
         return _opds_denial(request, 503, "database is not configured", challenge=False)

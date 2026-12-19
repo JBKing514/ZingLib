@@ -480,6 +480,11 @@ function clearAll() {
   if (busy.value) return;
   allEntries.value = [];
   ignoredExtra.value = [];
+  // mergeUploadSelection keeps remembered keys, so an empty recompute would
+  // leave stale choices behind: re-adding a previously unchecked gallery
+  // (or a fresh loose image hitting the shared "__loose__" key) would come
+  // back unchecked. Explicitly forget the whole selection here.
+  selection.value = new Map();
   recompute();
   statusText.value = t("tools.upload.detected_none");
 }

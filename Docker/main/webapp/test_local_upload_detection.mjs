@@ -211,6 +211,58 @@ test("loose-row selection survives transient invalid name states (AB round 2)", 
   assert.deepEqual(selectedPathsFrom(selection, [cbrish]), []);
 });
 
+test("clearAll and resetSession both reset the selection explicitly (AB round 3)", () => {
+  // mergeUploadSelection keeps remembered keys, so clearAll must forget the
+  // whole selection itself; otherwise a cleared-and-re-added gallery keeps
+  // its old unchecked state (the "__loose__" key even pins every fresh loose
+  // image unchecked after a clear).
+  const script = sfcScript("./src/components/tools/LocalUploadDialog.vue");
+  for (const fn of ["clearAll", "resetSession"]) {
+    const body = script.match(new RegExp(`function ${fn}\\(\\)[^{]*\\{([\\s\\S]*?)\\n\\}`));
+    assert.ok(body, `${fn}() must exist in the dialog script`);
+    assert.match(body[1], /selection\.value = new Map\(\);/, `${fn}() must reset selection.value explicitly`);
+  }
+  const clearBody = script.match(/function clearAll\(\)[^{]*\{([\s\S]*?)\n\}/)[1];
+  assert.ok(
+    clearBody.indexOf("selection.value = new Map();") < clearBody.indexOf("recompute()"),
+    "clearAll must reset the selection before recompute() rebuilds it",
+  );
+});
+
+test("clear-all then re-add restores default selection for every row (AB round 3)", () => {
+  const entries = [file("Solo1.cbz"), file("loose.jpg")];
+  const first = describeLocalFiles(entries, { looseName: "Album" });
+  assert.deepEqual(first.rows.map((r) => r.path).sort(), ["Album", "Solo1.cbz"]);
+
+  let selection = mergeUploadSelection(new Map(), first.rows);
+  // The user unchecks the archive row AND the loose row.
+  selection.set(uploadRowKey(first.rows.find((r) => r.path === "Solo1.cbz")), false);
+  selection.set(uploadRowKey(first.rows.find((r) => r.loose)), false);
+  assert.deepEqual(selectedPathsFrom(selection, first.rows), []);
+
+  // clearAll(): forget everything, then the user re-adds the same archive and
+  // a brand-new loose image -- both must come back default-checked.
+  selection = new Map();
+  const again = describeLocalFiles([file("Solo1.cbz"), file("new_loose.jpg")], { looseName: "Album" });
+  selection = mergeUploadSelection(selection, again.rows);
+  assert.deepEqual(
+    selectedPathsFrom(selection, again.rows).sort(),
+    ["Album", "Solo1.cbz"],
+    "re-added rows must be default-selected after a clear-all",
+  );
+
+  // Contrast: keeping the map across the clear would pin the old choices.
+  const kept = mergeUploadSelection(new Map(), first.rows);
+  kept.set(uploadRowKey(first.rows.find((r) => r.path === "Solo1.cbz")), false);
+  kept.set(uploadRowKey(first.rows.find((r) => r.loose)), false);
+  const stale = mergeUploadSelection(kept, again.rows);
+  assert.deepEqual(
+    selectedPathsFrom(stale, again.rows),
+    [],
+    "the stale-map variant keeps both rows unchecked -- exactly what clearAll must not leave behind",
+  );
+});
+
 test("space-variant duplicates collapse at the entry boundary and removal paths match", () => {
   const stored = appendUploadEntries([], [
     { file: { name: "001.jpg", size: 1 }, path: "Series/001.jpg" },

@@ -208,7 +208,14 @@ export default {
     const confirmPurge = ref(false);
     const confirmRow = ref(null);
 
-    const docsAnonymous = computed(() => settingsStore.parseBool(settingsStore.config?.DATA_UI_DOCS_ANONYMOUS, false));
+    // The store keeps `parseBool` internal, so the switch parses the stored
+    // value here: config values arrive as text ("0"/"1"/"true"/...) and the
+    // auto-saver writes them back the same way.
+    const docsAnonymous = computed(() => {
+      const raw = settingsStore.config?.DATA_UI_DOCS_ANONYMOUS;
+      if (raw === true || raw === false) return raw;
+      return ["true", "yes", "on", "1"].includes(String(raw ?? "").trim().toLowerCase());
+    });
 
     const scopeOptions = SCOPE_OPTIONS;
 

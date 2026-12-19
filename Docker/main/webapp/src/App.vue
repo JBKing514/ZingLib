@@ -37,6 +37,7 @@ import { useAppStore } from "./stores/appStore";
 import { useToastStore } from "./stores/useToastStore";
 import { useThemeManager } from "./composables/useThemeManager";
 import { formatDateMinute, formatDateTime } from "./utils/helpers";
+import { pathSettingsMap, settingsPathMap } from "./settingsTabs";
 import { cancelTagReapply, getTagReapplyStatus, getTasks, getVisualTaskStatus, stopTask, stopVisualTask } from "./api";
 import {
   BG_POLL_WAKE_EVENT,
@@ -425,28 +426,6 @@ async function initializeAppData() {
   bindHomeInfiniteScroll();
 }
 
-const settingsPathMap = {
-  general: "general",
-  data_clean: "data-clean",
-  search: "search",
-  reader: "reader",
-  other: "other",
-  local_lib: "local-lib",
-  developer: "developer",
-};
-
-const pathSettingsMap = {
-  general: "general",
-  "data-clean": "data_clean",
-  search: "search",
-  reader: "reader",
-  other: "other",
-  "local-lib": "local_lib",
-  developer: "developer",
-};
-
-
-
 watch(
   () => layoutStore.tab,
   (next) => {
@@ -479,7 +458,14 @@ watch(
     if (layoutStore.tab !== nextTab) layoutStore.tab = nextTab;
     if (nextTab === "settings") {
       const seg = String(pathname || "").split("/")[2] || "general";
-      settingsTab.value = pathSettingsMap[seg] || "general";
+      // ZING-25: only a segment the tab bar actually knows mirrors into
+      // settingsTab. An unknown segment used to fall back to `general` here,
+      // and the tab watcher below turned that fallback into a push -- the
+      // two-click API Keys bug. Everything else under /settings is already
+      // handled by the router's own redirect/catch-all, so there is nothing
+      // left to mirror.
+      const knownTab = pathSettingsMap[seg];
+      if (knownTab) settingsTab.value = knownTab;
     }
   },
   { immediate: true },

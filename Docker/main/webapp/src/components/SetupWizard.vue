@@ -240,6 +240,7 @@ import { completeSetup, downloadLocalMetadataRestoreLog, getAuthBootstrap, getPr
 import { useAppStore } from "../stores/appStore";
 import { useLayoutStore } from "../stores/layoutStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useUploadDialogStore } from "../stores/uploadDialogStore";
 import { apiErrorMessage, MIN_PASSWORD_LENGTH, MIN_USERNAME_LENGTH } from "../utils/apiErrors";
 import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../utils/themePalette";
 // Served from `public/ico/` so the PWA manifest and the in-app chrome share it.
@@ -251,6 +252,7 @@ const app = useAppStore();
 const router = useRouter();
 const layout = useLayoutStore();
 const settings = useSettingsStore();
+const uploadDialog = useUploadDialogStore();
 
 const step = ref(0);
 const setupBusy = ref(false);
@@ -730,8 +732,9 @@ async function createAdminInSetup() {
 async function goToUploaderFromWizard() {
   // Uploading galleries lives in the toolbox file manager, not in the wizard, so
   // this persists whatever the wizard has collected, closes it, and lands the
-  // user where the uploader actually is. Without it, "your library is empty" is
-  // a dead end for anyone who skipped this step.
+  // user at the shared upload dialog with the library root as destination.
+  // Without it, "your library is empty" is a dead end for anyone who skipped
+  // this step.
   try {
     await settings.saveConfig();
   } catch {
@@ -739,7 +742,7 @@ async function goToUploaderFromWizard() {
     // for getting the user to the uploader; still take them there.
   }
   app.showSetupWizard = false;
-  router.push({ path: "/tools", query: { tab: "file_manager" } }).catch(() => null);
+  uploadDialog.openDialog("");
 }
 
 async function maybeTriggerSiglipDownload() {

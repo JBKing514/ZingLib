@@ -828,6 +828,7 @@ import { useLayoutStore } from "../stores/layoutStore";
 import { useReaderQueueStore } from "../stores/readerQueueStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useToastStore } from "../stores/useToastStore";
+import { useUploadDialogStore } from "../stores/uploadDialogStore";
 import { useDualScreen } from "../composables/useDualScreen";
 import PreviewCard from "../components/dashboard/PreviewCard.vue";
 import TagExploreOverlay from "../components/dashboard/TagExploreOverlay.vue";
@@ -1942,7 +1943,7 @@ export default {
     // "your library is empty" is a dead end for someone who skipped the setup
     // wizard's upload step.
     goToUploader() {
-      this.$router.push({ path: "/tools", query: { tab: "file_manager" } }).catch(() => null);
+      useUploadDialogStore().openDialog("");
     },
     onCardClick(item) {
       if (Date.now() < Number(this._longPressSuppressClickUntil || 0)) return;

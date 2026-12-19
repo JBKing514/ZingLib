@@ -5,6 +5,7 @@
       :t="t"
     />
     <setup-wizard :t="t" />
+    <local-upload-dialog />
 
     <RouterView />
 
@@ -25,6 +26,7 @@ import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import AuthGate from "./components/AuthGate.vue";
 import SetupWizard from "./components/SetupWizard.vue";
+import LocalUploadDialog from "./components/tools/LocalUploadDialog.vue";
 import { useLayoutStore } from "./stores/layoutStore";
 import { useDashboardStore } from "./stores/dashboardStore";
 import { useControlStore } from "./stores/controlStore";

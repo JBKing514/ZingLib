@@ -81,6 +81,43 @@
     />
   </v-card>
 
+  <!-- ZING-10: the OPDS access card. The root URL, the credential guide and
+       the client instructions are useful to EVERY user, so the card renders
+       for all roles; only the enable switch rides the config auto-saver,
+       whose `PUT /api/config` write is administrator-gated (review round 1
+       pattern from the docs card above). -->
+  <v-card class="pa-4 mb-4">
+    <div class="text-subtitle-1 font-weight-medium mb-1">{{ t('settings.api_keys.opds.title') }}</div>
+    <div class="text-caption text-medium-emphasis mb-2">{{ t('settings.api_keys.opds.hint') }}</div>
+    <div class="d-flex align-center ga-2 flex-wrap mb-2">
+      <code class="opds-root-url">{{ opdsRootUrl }}</code>
+      <v-btn
+        size="small"
+        variant="outlined"
+        prepend-icon="mdi-content-copy"
+        @click="copyOpdsRoot"
+      >{{ t('settings.api_keys.opds.copy') }}</v-btn>
+    </div>
+    <v-switch
+      v-if="isAdmin"
+      :model-value="opdsEnabled"
+      :label="t('settings.api_keys.opds.switch')"
+      :messages="t('settings.api_keys.opds.switch_hint')"
+      color="primary"
+      inset
+      hide-details="auto"
+      persistent-hint
+      @update:model-value="setOpdsEnabled"
+    />
+    <div class="text-body-2 mt-2">{{ t('settings.api_keys.opds.guide_key') }}</div>
+    <ul class="opds-guide-list text-body-2 text-medium-emphasis">
+      <li>{{ t('settings.api_keys.opds.guide_tachiyomi') }}</li>
+      <li>{{ t('settings.api_keys.opds.guide_mihon') }}</li>
+      <li>{{ t('settings.api_keys.opds.guide_panels') }}</li>
+    </ul>
+    <div class="text-caption text-medium-emphasis mt-2">{{ t('settings.api_keys.opds.note_progress') }}</div>
+  </v-card>
+
   <!-- Create dialog -->
   <v-dialog v-model="createOpen" max-width="480" persistent>
     <v-card>
@@ -216,6 +253,16 @@ export default {
     // auto-saver writes them back the same way.
     const docsAnonymous = computed(() => {
       const raw = settingsStore.config?.DATA_UI_DOCS_ANONYMOUS;
+      if (raw === true || raw === false) return raw;
+      return ["true", "yes", "on", "1"].includes(String(raw ?? "").trim().toLowerCase());
+    });
+
+    // ZING-10: the OPDS root address is derived from the origin the user is
+    // actually on (never a hardcoded host), so the copy button delivers a
+    // URL that works from the machine it was copied on.
+    const opdsRootUrl = computed(() => `${window.location.origin}/opds`);
+    const opdsEnabled = computed(() => {
+      const raw = settingsStore.config?.OPDS_ENABLED;
       if (raw === true || raw === false) return raw;
       return ["true", "yes", "on", "1"].includes(String(raw ?? "").trim().toLowerCase());
     });
@@ -388,6 +435,32 @@ export default {
       settingsStore.config.DATA_UI_DOCS_ANONYMOUS = Boolean(on);
     }
 
+    function setOpdsEnabled(on) {
+      // Same auto-saver path as every other config switch on this page.
+      settingsStore.config.OPDS_ENABLED = Boolean(on);
+    }
+
+    async function copyOpdsRoot() {
+      // Same two-tier copy as the plaintext key: clipboard API where the
+      // context allows it, click-driven execCommand fallback on plain HTTP.
+      const text = String(opdsRootUrl.value || "");
+      if (!text) return;
+      if (navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(text);
+          notify(t("settings.api_keys.opds.copied"), "success");
+          return;
+        } catch {
+          // fall through to the click-driven legacy path
+        }
+      }
+      if (legacyCopy(text)) {
+        notify(t("settings.api_keys.opds.copied"), "success");
+      } else {
+        notify(t("settings.api_keys.opds.copy_failed"), "warning");
+      }
+    }
+
     onMounted(() => {
       load().catch(() => null);
     });
@@ -411,6 +484,8 @@ export default {
       scopeOptions,
       expiryOptions,
       docsAnonymous,
+      opdsRootUrl,
+      opdsEnabled,
       fmt,
       statusChip,
       scopeChipColor,
@@ -423,12 +498,25 @@ export default {
       askPurge,
       submitConfirm,
       setDocsAnonymous,
+      setOpdsEnabled,
+      copyOpdsRoot,
     };
   },
 };
 </script>
 
 <style scoped>
+.opds-root-url {
+  font-size: 0.85em;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px dashed rgba(var(--v-border-color), calc(var(--v-border-opacity) + 0.1));
+  word-break: break-all;
+}
+.opds-guide-list {
+  margin: 4px 0 0 18px;
+  padding: 0;
+}
 .api-key-row {
   display: flex;
   align-items: center;

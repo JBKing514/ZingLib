@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from ..core.constants import MAX_HOME_FEED_LIMIT, STATIC_DIR
 from ..core.runtime_state import scheduler
-from ..core.schemas import ErrorResponse, FeedResponse
+from ..core.schemas import ErrorResponse, FeedResponse, ValidationErrorResponse
 from ..services.auth_service import ensure_auth_schema
 from ..services.config_service import apply_runtime_timezone, ensure_dirs, resolve_config
 from ..services.db_service import db_dsn, query_rows
@@ -31,6 +31,7 @@ router = APIRouter(tags=["system"])
 _HOME_ERROR_RESPONSES = {
     401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
     403: {"model": ErrorResponse, "description": "Scope or role gate refused the request."},
+    422: {"model": ValidationErrorResponse, "description": "Request validation failed -- unified {detail, request_id} body, echoed inputs redacted."},
 }
 
 

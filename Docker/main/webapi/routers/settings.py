@@ -13,7 +13,7 @@ from ..core.config_values import normalize_value as _normalize_value
 from ..core.constants import APP_CONFIG_FILE, CONFIG_SPECS, RUNTIME_DIR, TRANSLATION_DIR
 from ..core.runtime_state import model_dl_lock, model_dl_state
 from ..core.schemas import ConfigUpdateRequest, ProviderModelsRequest, SetupValidateDbRequest
-from ..core.schemas import ConfigResponse, ErrorResponse, HealthResponse
+from ..core.schemas import ConfigResponse, ErrorResponse, HealthResponse, ValidationErrorResponse
 from ..services.ai_provider import _provider_models
 from ..services.auth_service import bootstrap_status as auth_bootstrap_status
 from ..services.auth_service import set_initialized
@@ -49,6 +49,7 @@ router = APIRouter(tags=["settings"])
 
 _HEALTH_ERROR_RESPONSES = {
     401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
+    422: {"model": ValidationErrorResponse, "description": "Request validation failed -- unified {detail, request_id} body, echoed inputs redacted."},
 }
 
 

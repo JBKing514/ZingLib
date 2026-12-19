@@ -96,17 +96,25 @@ def installation_salt(dsn: str) -> str:
             return cached
     with psycopg.connect(dsn_s, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
+            # Atomic initialization: concurrent first-use callers must never
+            # overwrite each other's salt. `DO NOTHING` keeps whichever write
+            # landed first and the SELECT below reads back that winner --
+            # including another process's value -- so every credential
+            # derived in this burst hashes under one salt. An existing salt is
+            # never touched.
+            cur.execute(
+                "INSERT INTO ui_meta(key,value,updated_at) VALUES (%s,%s,now()) "
+                "ON CONFLICT (key) DO NOTHING",
+                (SALT_META_KEY, secrets.token_hex(16)),
+            )
             cur.execute("SELECT value FROM ui_meta WHERE key = %s LIMIT 1", (SALT_META_KEY,))
             row = cur.fetchone() or {}
             salt = str(row.get("value") or "").strip()
-            if not salt:
-                salt = secrets.token_hex(16)
-                cur.execute(
-                    "INSERT INTO ui_meta(key,value,updated_at) VALUES (%s,%s,now()) "
-                    "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()",
-                    (SALT_META_KEY, salt),
-                )
             conn.commit()
+    if not salt:
+        # Only reachable if the row vanished between statements; fall back to
+        # the cache-free read rather than hashing under an empty salt.
+        raise RuntimeError("api_key_salt missing after initialization")
     with _SALT_LOCK:
         _SALT_CACHE[dsn_s] = salt
     return salt

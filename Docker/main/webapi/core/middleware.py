@@ -127,6 +127,10 @@ API_KEY_READ_STABLE_PREFIXES = (
     "/api/thumb/",
     "/api/xp-map",
     "/api/auth/me",
+    # CSRF is session-scoped, but a key client may still query it: the route
+    # answers "" for key-authenticated requests and never touches the cookie
+    # session (review round 2).
+    "/api/auth/csrf",
 )
 
 # Documentation endpoints: the OpenAPI surface is part of the API, not part of
@@ -229,6 +233,11 @@ async def _docs_guard(request: Request, call_next):
             key = resolve_api_key(dsn, raw_key)
             if key:
                 request.state.auth_user = _api_key_auth_user(key)
+                request.state.auth_api_key = {
+                    "key_id": str(key.get("key_id") or ""),
+                    "scopes": list(key.get("scopes") or []),
+                    "name": str(key.get("name") or ""),
+                }
                 return await call_next(request)
     return _deny(request, 401, "authentication required for API docs")
 

@@ -20,6 +20,7 @@ from ..core.schemas import (
     TaskListResponse,
     TaskRunRequest,
     TaskStopRequest,
+    ValidationErrorResponse,
 )
 from ..services.config_service import build_runtime_env, ensure_dirs, now_iso
 from ..services.db_service import db_dsn
@@ -40,6 +41,7 @@ router = APIRouter(tags=["tasks"])
 _TASK_ERROR_RESPONSES = {
     401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
     403: {"model": ErrorResponse, "description": "Admin scope or role gate refused."},
+    422: {"model": ValidationErrorResponse, "description": "Request validation failed -- unified {detail, request_id} body, echoed inputs redacted."},
 }
 
 

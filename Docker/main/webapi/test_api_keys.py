@@ -25,6 +25,7 @@ without it) and with the test extra for the TestClient stages:
 from __future__ import annotations
 
 import json
+import threading
 import hashlib
 import os
 import shutil
@@ -75,7 +76,7 @@ try:
         revoke_api_key,
     )
     from webapi.services.db_service import db_dsn  # noqa: E402
-    from webapi.services.auth_service import create_session  # noqa: E402
+    from webapi.services.auth_service import create_session, revoke_session  # noqa: E402
     from webapi.core.middleware import AUTH_COOKIE_NAME, AUTH_CSRF_COOKIE_NAME  # noqa: E402
 except Exception as e:  # pragma: no cover
     print(f"SKIP  everything: webapi import failed ({e})")
@@ -289,6 +290,62 @@ if scratch_ok:
         with conn.cursor() as cur:
             cur.execute(f'DROP DATABASE IF EXISTS "{scratch_name}"')
     shutil.rmtree(v1_dir, ignore_errors=True)
+
+# Review round 2: concurrent first use must not let one thread's salt win and
+# orphan the others' hashes. Eight threads create on a virgin database; every
+# plaintext must resolve in-process AND after the salt cache is dropped (the
+# restart case), and the stored salt must never change afterwards.
+print("\n--- concurrent first-use salt (review round 2) ---")
+conc_name = f"zing9_conc_{uuid.uuid4().hex[:8]}"
+conc_ok = True
+try:
+    with psycopg.connect(_maintenance_dsn(), autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'DROP DATABASE IF EXISTS "{conc_name}"')
+            cur.execute(f'CREATE DATABASE "{conc_name}"')
+except Exception as e:
+    conc_ok = False
+    skip("concurrent salt stage", f"cannot create a scratch database ({e})")
+
+if conc_ok:
+    import webapi.services.api_key_service as aks
+
+    conc_dsn = _scratch_dsn(conc_name)
+    outcome, _ = db_migrations.apply_pending(conc_dsn, migrations_dir=str(MIGRATIONS_DIR))
+    check(outcome.ok and outcome.current == 2, "the concurrency scratch database migrates", outcome.message)
+    conc_uid = str(uuid.uuid4())
+    with psycopg.connect(conc_dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO ui_users(uid, username, password_hash, role) VALUES (%s, %s, %s, 'admin')",
+                (conc_uid, f"conc_{uuid.uuid4().hex[:6]}", "x" * 32),
+            )
+        conn.commit()
+    conc_texts: list[str] = []
+    conc_lock = threading.Lock()
+
+    def _conc_worker() -> None:
+        res = create_api_key(conc_dsn, conc_uid, "conc", ["read"])
+        with conc_lock:
+            conc_texts.append(str(res["plaintext_key"]))
+
+    conc_threads = [threading.Thread(target=_conc_worker) for _ in range(8)]
+    for t in conc_threads:
+        t.start()
+    for t in conc_threads:
+        t.join()
+    check(len(conc_texts) == 8, "8 concurrent creates all returned a plaintext", str(len(conc_texts)))
+    salt_before = aks.installation_salt(conc_dsn)
+    in_proc = sum(1 for x in conc_texts if aks.resolve_api_key(conc_dsn, x) is not None)
+    check(in_proc == 8, "all 8 concurrent keys resolve in-process", f"{in_proc}/8")
+    aks._SALT_CACHE.clear()  # simulate a process restart
+    after_restart = sum(1 for x in conc_texts if aks.resolve_api_key(conc_dsn, x) is not None)
+    check(after_restart == 8, "all 8 resolve after the salt cache is dropped (restart)", f"{after_restart}/8")
+    salt_after = aks.installation_salt(conc_dsn)
+    check(salt_after == salt_before and bool(salt_after), "the salt row is never overwritten afterwards", salt_before[:8])
+    with psycopg.connect(_maintenance_dsn(), autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f'DROP DATABASE IF EXISTS "{conc_name}"')
 
 print("\n--- api_keys service: hashing, one-time plaintext, lifecycle ---")
 # Self-heal: a database still at schema v1 (an image that predates this test's
@@ -526,11 +583,12 @@ else:
         # (`DELETE /api/api-keys/<uuid>`) must let an ordinary user manage
         # their OWN keys -- and only those -- with CSRF and anonymity intact.
         http_plain2_uid = str(uuid.uuid4())
+        http_plain2_name = f"httpuser2_{uuid.uuid4().hex[:6]}"
         with psycopg.connect(DSN) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "INSERT INTO ui_users(uid, username, password_hash, role) VALUES (%s, %s, %s, 'user')",
-                    (http_plain2_uid, f"httpuser2_{uuid.uuid4().hex[:6]}", "x" * 32),
+                    (http_plain2_uid, http_plain2_name, "x" * 32),
                 )
             conn.commit()
         plain2_client = new_client()
@@ -555,6 +613,131 @@ else:
         check(r.status_code == 200 and bool((r.json() or {}).get("purged")), "a plain user purges their own key", f"status={r.status_code}")
         r = plain2_client.delete(f"/api/api-keys/{other_key_id}", cookies=plain2_cookies, headers=plain2_csrf)
         check(r.status_code == 200, "the owner revokes their own key", f"status={r.status_code}")
+
+        # Review round 2: mixed credentials must not switch identity. A
+        # key-authenticated request answers from the key's user even while it
+        # carries a foreign (or stale) session cookie, and session-scoped
+        # routes leave that foreign session alone.
+        keyA_plain = plain_write_plain  # the plain user's own write-capable key
+        for header_name, header_value in (
+            ("X-API-Key", keyA_plain),
+            ("Authorization", "Bea" + "rer " + keyA_plain),
+        ):
+            r = new_client().get("/api/auth/me", headers={header_name: header_value}, cookies=plain2_cookies)
+            me_user = (r.json() or {}).get("user") or {}
+            check(
+                r.status_code == 200
+                and me_user.get("auth_method") == "api_key"
+                and str(me_user.get("uid")) == http_plain_uid,
+                f"{header_name.split()[0] if header_name == 'Authorization' else header_name}: the key identity wins over a foreign cookie",
+                f"status={r.status_code} uid={str(me_user.get('uid'))[:8]}",
+            )
+        stale_token, _stale_sess = create_session(DSN, http_plain2_uid, ttl_hours=1)
+        revoke_session(DSN, str(stale_token))
+        r = new_client().get(
+            "/api/auth/me",
+            headers={"X-API-Key": keyA_plain},
+            cookies={AUTH_COOKIE_NAME: str(stale_token)},
+        )
+        me_user = (r.json() or {}).get("user") or {}
+        check(
+            r.status_code == 200 and me_user.get("auth_method") == "api_key",
+            "a stale cookie beside the key does not flip the answer to 401",
+            f"status={r.status_code}",
+        )
+        r = new_client().post("/api/auth/logout", headers={"X-API-Key": keyA_plain}, cookies=plain2_cookies)
+        check(
+            r.status_code == 200 and (r.json() or {}).get("revoked") is False,
+            "logout under a key leaves the foreign session alive",
+            f"status={r.status_code} body={str(r.json())[:80]}",
+        )
+        r = new_client().get("/api/auth/me", cookies=plain2_cookies)
+        check(
+            r.status_code == 200 and str(((r.json() or {}).get("user") or {}).get("uid")) == http_plain2_uid,
+            "the foreign session survived the key-authenticated logout",
+            f"status={r.status_code}",
+        )
+        # One client keeps the cookie jar across the three calls: the first
+        # GET /api/auth/csrf rotates the session token into the jar, the key
+        # call must not rotate it again, and a cookie mutation with the
+        # pre-key token passes the guard only if nothing rotated in between.
+        cookie_client = new_client()
+        r = cookie_client.get("/api/auth/csrf", cookies=plain2_cookies)
+        csrf_b = str((r.json() or {}).get("csrf_token") or "")
+        r = cookie_client.get("/api/auth/csrf", headers={"X-API-Key": keyA_plain})
+        check(r.status_code == 200 and (r.json() or {}).get("csrf_token") == "", "csrf under a key does not rotate the foreign session's token", f"body={str(r.json())[:60]}")
+        r = cookie_client.post(
+            "/api/auth/verify-password",
+            json={"username": http_plain2_name, "password": "x" * 32},
+            headers={"x-csrf-token": csrf_b},
+        )
+        check(r.status_code != 403, "the foreign session's own CSRF still passes the guard", f"status={r.status_code}")
+
+        # Review round 2: 422 in the unified shape, and the log lines carry no
+        # credential marker and no query string.
+        import logging as _logging
+
+        cap_records: list[str] = []
+
+        class _CapHandler(_logging.Handler):
+            def emit(self, record: _logging.LogRecord) -> None:
+                cap_records.append(record.getMessage())
+
+        zing_logger = _logging.getLogger("zinglib.http")
+        cap_handler = _CapHandler()
+        zing_logger.addHandler(cap_handler)
+        try:
+            r = new_client().get("/api/home/local", params={"limit": "zgl_fic_marker"}, cookies=cookies, headers=csrf_headers)
+            body422 = r.json() if r.status_code == 422 else {}
+            check(r.status_code == 422, "a bad parameter answers 422", f"status={r.status_code}")
+            check(
+                isinstance(body422.get("detail"), list) and bool(body422.get("request_id")),
+                "the 422 body carries {detail, request_id}",
+                str(body422)[:120],
+            )
+            check(
+                str(body422.get("request_id")) == str(r.headers.get("x-request-id")),
+                "the 422 request_id matches the X-Request-Id header",
+            )
+            check(
+                "zgl_fic_marker" not in json.dumps(body422),
+                "the echoed validation input is redacted in the 422 body",
+                json.dumps(body422)[:160],
+            )
+            log422 = [m for m in cap_records if "status=422" in m]
+            check(
+                bool(log422) and "zgl_fic_marker" not in log422[0] and "?" not in log422[0],
+                "the 422 log line is redacted and query-free",
+                log422[0][:140] if log422 else "",
+            )
+            r = new_client().delete("/api/api-keys/zgl_fic_marker?purge=1", cookies=cookies, headers=csrf_headers)
+            check(r.status_code == 400, "a malformed key id answers 400", f"status={r.status_code}")
+            log400 = [m for m in cap_records if "status=400" in m]
+            check(
+                bool(log400) and "zgl_fic_marker" not in log400[0] and "?" not in log400[0],
+                "the 400 log line carries no key marker and no query",
+                log400[0][:140] if log400 else "",
+            )
+        finally:
+            zing_logger.removeHandler(cap_handler)
+
+        from webapi.main import _StripQueryFromAccessLog
+
+        access_record = _logging.LogRecord(
+            "uvicorn.access",
+            _logging.INFO,
+            __file__,
+            1,
+            '%s - "%s %s HTTP/%s" %d',
+            ("127.0.0.1:54321", "GET", "/api/home/local?limit=zgl_fic_marker", "1.1", 200),
+            None,
+        )
+        _StripQueryFromAccessLog().filter(access_record)
+        check(
+            access_record.args[2] == "/api/home/local",
+            "the access-log filter strips the query string",
+            str(access_record.args[2]),
+        )
 
         # last_used_at: the throttled touch lands shortly after a keyed request.
         deadline = time.time() + 5.0

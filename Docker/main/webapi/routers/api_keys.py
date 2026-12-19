@@ -24,6 +24,7 @@ from ..core.schemas import (
     ApiKeyPublic,
     ApiKeyRevokeResponse,
     ErrorResponse,
+    ValidationErrorResponse,
 )
 from ..services.api_key_service import (
     API_KEY_SCOPES,
@@ -41,6 +42,7 @@ router = APIRouter(tags=["api-keys"])
 _AUTH_ERROR_RESPONSES = {
     401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
     403: {"model": ErrorResponse, "description": "Scope or role gate refused the request."},
+    422: {"model": ValidationErrorResponse, "description": "Request validation failed -- unified {detail, request_id} body, echoed inputs redacted."},
 }
 
 

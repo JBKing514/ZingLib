@@ -7,6 +7,7 @@ from ..core.schemas import (
     HomeHybridSearchRequest,
     HomeImageSearchRequest,
     HomeTextSearchRequest,
+    ValidationErrorResponse,
 )
 from ..services.ai_provider import _extract_tags_by_llm
 from ..services.config_service import resolve_config
@@ -29,6 +30,7 @@ router = APIRouter(tags=["search"])
 _SEARCH_ERROR_RESPONSES = {
     401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
     403: {"model": ErrorResponse, "description": "Scope gate refused the request (search is a POST: write-capable)."},
+    422: {"model": ValidationErrorResponse, "description": "Request validation failed -- unified {detail, request_id} body, echoed inputs redacted."},
 }
 
 

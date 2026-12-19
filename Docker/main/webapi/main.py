@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -132,6 +133,19 @@ def _openapi_with_security_schemes() -> dict:
     schemes = schema.setdefault("components", {}).setdefault("securitySchemes", {})
     for name, scheme in SECURITY_SCHEMES.items():
         schemes.setdefault(name, scheme)
+    # Review round 2: the auto-generated 422 schema described FastAPI's bare
+    # HTTPValidationError, but the served body is the unified shape. Bring
+    # the documented schema in line with what the handler returns.
+    hv = (schema.get("components", {}).get("schemas") or {}).get("HTTPValidationError")
+    if isinstance(hv, dict):
+        props = hv.setdefault("properties", {})
+        detail = props.get("detail")
+        if isinstance(detail, dict):
+            detail["description"] = "Validation entries ({loc, msg, type, input}), echoed inputs redacted."
+        props.setdefault(
+            "request_id",
+            {"type": "string", "description": "Matches the X-Request-Id response header."},
+        )
     return schema
 
 
@@ -139,6 +153,39 @@ app.openapi = _openapi_with_security_schemes
 
 logger = logging.getLogger("zinglib.http")
 REQUEST_ID_HEADER = "X-Request-Id"
+
+
+class _StripQueryFromAccessLog(logging.Filter):
+    """Access logs record the path without its query string.
+
+    The query can carry a credential or a marker value; path plus request id
+    is what the access log needs in order to correlate a line with a request.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
+            parts = list(args)
+            parts[2] = args[2].split("?", 1)[0]
+            record.args = tuple(parts)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_StripQueryFromAccessLog())
+
+
+def _log_path(request: Request) -> str:
+    """The masked, query-free path of a request, for log lines.
+
+    Test doubles hand the handlers a bare namespace instead of a Starlette
+    URL, so the path is taken by attribute with a stringifiable fallback --
+    the log line must never gain a crash of its own.
+    """
+    url = getattr(request, "url", None)
+    raw = getattr(url, "path", None)
+    if raw is None:
+        raw = url if url is not None else ""
+    return redact_text(str(raw))
 
 
 def _truthy(raw: object) -> bool:
@@ -234,7 +281,10 @@ async def _http_exception_with_traceback(request: Request, exc: HTTPException) -
 
     # 4xx are the client's fault and happen on purpose (validation, 403, 404):
     # one line each, no stack. 5xx are ours, so the stack goes to the log.
-    path = str(getattr(request, "url", "") or "")
+    # Review round 2: the logged path drops its query string (a credential or
+    # marker in the query has no place in the log) and is masked like the
+    # detail -- the path segment itself can carry a key marker too.
+    path = _log_path(request)
     if status >= 500:
         logger.error(
             "status=%s request_id=%s path=%s detail=%s\n%s",
@@ -249,7 +299,7 @@ async def _http_exception_with_traceback(request: Request, exc: HTTPException) -
 async def _unhandled_exception_with_traceback(request: Request, exc: Exception) -> JSONResponse:
     tb = traceback.format_exc()
     rid = _request_id(request)
-    path = str(getattr(request, "url", "") or "")
+    path = _log_path(request)
     logger.error(
         "unhandled request_id=%s path=%s exc=%s\n%s",
         rid, path, redact_text(exc), redact_text(tb),
@@ -273,6 +323,26 @@ async def _unhandled_exception_with_traceback(request: Request, exc: Exception) 
         content["detail"] = f"internal error: {redact_text(exc)}"
         content["traceback"] = redact_text(tb)
     return JSONResponse(status_code=500, content=content, headers={REQUEST_ID_HEADER: rid})
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_with_request_id(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 in the unified shape: {detail, request_id}, redacted.
+
+    `detail` keeps FastAPI's compatible list-of-entries structure (clients
+    reading the standard validation error keep working); the echoed `input`
+    values are masked at the boundary, and the id matches the response
+    header so the body and the log line correlate like every other error.
+    """
+    rid = _request_id(request)
+    detail = redact_value(exc.errors())
+    path = _log_path(request)
+    logger.warning("status=422 request_id=%s path=%s detail=%s", rid, path, redact_text(detail))
+    return JSONResponse(
+        status_code=422,
+        content={"detail": detail, "request_id": rid},
+        headers={REQUEST_ID_HEADER: rid},
+    )
 
 app.add_middleware(
     CORSMiddleware,

@@ -28,6 +28,19 @@ class ErrorResponse(_LenientModel):
     request_id: str = ""
 
 
+class ValidationErrorResponse(_LenientModel):
+    """The 422 body: FastAPI's validation entries (redacted) plus the id.
+
+    `detail` keeps FastAPI's own compatible shape -- a list of
+    {loc, msg, type, input} entries -- so clients that read the standard
+    validation error keep working; the echoed `input` values are masked at
+    the boundary and `request_id` matches the X-Request-Id header.
+    """
+
+    detail: list[dict[str, Any]] = Field(default_factory=list)
+    request_id: str = ""
+
+
 class HealthResponse(_LenientModel):
     database: dict[str, Any] = Field(default_factory=dict)
     services: dict[str, Any] = Field(default_factory=dict)

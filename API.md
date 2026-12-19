@@ -26,6 +26,8 @@ curl -H "X-API-Key: zgl_xxxxxxxx" http://<host>:8501/api/health
 
 API Key 请求**免 Cookie 与 CSRF 校验**（无状态），并受 Scope 权限表约束（见下）。Key 可设有效期；吊销、过期或所属用户被禁用后立即失效（`401`）。`last_used_at` 按分钟节流更新，供列表页展示"最近使用"。
 
+混合凭证时身份以 Key 为准：Key 鉴权成功的请求即使携带（他人或过期的）会话 Cookie，`GET /api/auth/me` 也返回 Key 的用户；`POST /api/auth/logout` 与 `GET /api/auth/csrf` 在 Key 请求下不触碰会话 Cookie（不吊销、不轮换其 CSRF）。纯 Cookie 流程行为不变。
+
 ### 1.3 文档端点的访问控制
 
 `/docs`、`/redoc`、`/openapi.json` **默认要求已登录会话或有效 API Key**，匿名探测返回 `401`。管理员可在 **设置 → API Keys → API 文档可见性** 打开开关（`DATA_UI_DOCS_ANONYMOUS`，默认关闭），显式开启后允许匿名访问。
@@ -36,7 +38,7 @@ API Key 请求**免 Cookie 与 CSRF 校验**（无状态），并受 Scope 权�
 
 | Scope | 可访问 | 说明 |
 |---|---|---|
-| `read` | 稳定对外只读接口（GET）：`/api/health*`、`/api/home/{history,local,favorite}`、`/api/home/filter/*`、`/api/reader/*`（GET）、`/api/thumb/*`、`/api/xp-map`、`/api/auth/me` | 任何写方法与配置/系统/管理接口一律 `403` |
+| `read` | 稳定对外只读接口（GET）：`/api/health*`、`/api/home/{history,local,favorite}`、`/api/home/filter/*`、`/api/reader/*`（GET）、`/api/thumb/*`、`/api/xp-map`、`/api/auth/me`、`/api/auth/csrf`（Key 请求下恒为空） | 任何写方法与配置/系统/管理接口一律 `403` |
 | `opds` | 同 `read` | 预留给 OPDS 阅读端的只读凭证，权限面与 `read` 相同 |
 | `write` | 上述读接口 + 写接口（POST/PUT/PATCH/DELETE） | 写接口仍受既有管理员门禁：所属用户须为 `admin`（自助类接口除外） |
 | `admin` | 全部，含配置/系统/管理接口（`/api/config*`、`/api/setup/*`、`/api/system/*`、`/api/tasks*`、`/api/audit/*`、`/api/models/*`、`/api/provider/*`、`/api/translation/*`、`/api/internal/*`、`/api/visual-task/*`、`/api/db/*`、`/api/local-lib/*`、`/api/api-keys*`） | 须同时满足：Key 含 `admin` Scope **且**所属用户角色为 `admin` |
@@ -64,6 +66,7 @@ API Key 请求**免 Cookie 与 CSRF 校验**（无状态），并受 Scope 权�
 
 - `request_id` 同时出现在响应头 `X-Request-Id`，与服务端日志一一对应；
 - `detail` 可能是字符串或结构化对象（如登录凭证错误的 `{code, field, min_length, message}`）；
+- `422` 参数校验沿用同一结构：`detail` 为 FastAPI 兼容的 `{loc, msg, type, input}` 条目列表（回显的 input 已脱敏），并带同一 `request_id`；
 - 默认不回传堆栈；`DATA_UI_EXPOSE_TRACEBACK` 开启时附带 `traceback` 字段。
 - 常见状态码：`401` 未登录/Key 无效、`403` Scope 或角色门禁、`404` 资源不存在、`422` 参数校验、`503` 数据库未配置。
 

@@ -310,13 +310,46 @@ export default {
       }
     }
 
+    // Review round 2: the delivered entry is plain HTTP, where
+    // `navigator.clipboard` is undefined (not a secure context) -- the async
+    // API alone left the copy button dead there. The click-driven fallback
+    // writes through a throwaway textarea + `document.execCommand("copy")`
+    // inside the click's activation window; when both paths fail the dialog
+    // stays open and the plaintext remains selectable by hand.
+    function legacyCopy(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "0";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch {
+        ok = false;
+      }
+      ta.remove();
+      return ok;
+    }
+
     async function copyPlaintext() {
       const text = String(plaintext.value || "");
       if (!text) return;
-      try {
-        await navigator.clipboard.writeText(text);
+      if (navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(text);
+          notify(t("settings.api_keys.plaintext.copied"), "success");
+          return;
+        } catch {
+          // fall through to the click-driven legacy path
+        }
+      }
+      if (legacyCopy(text)) {
         notify(t("settings.api_keys.plaintext.copied"), "success");
-      } catch {
+      } else {
         notify(t("settings.api_keys.plaintext.copy_failed"), "warning");
       }
     }

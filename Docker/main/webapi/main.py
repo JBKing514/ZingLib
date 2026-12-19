@@ -4,6 +4,7 @@ import logging
 import os
 import traceback
 import uuid
+from typing import Any
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -333,6 +334,41 @@ async def _unhandled_exception_with_traceback(request: Request, exc: Exception) 
     return JSONResponse(status_code=500, content=content, headers={REQUEST_ID_HEADER: rid})
 
 
+def _safe_validation_detail(errors: Any) -> list[dict[str, Any]]:
+    """The 422 detail list with raw inputs masked and every field JSON-safe.
+
+    Review round 3: `exc.errors()` can carry bytes (a body the router never
+    parsed, e.g. sent as `text/plain`) and bare secrets (the login password
+    arriving as `input`), and a stray `ctx` entry can carry anything at all.
+    Serialising those broke JSONResponse (a 500 where a 422 belonged) and
+    put the credential into the log. The entry shape stays -- `loc` / `msg` /
+    `type` plus a uniform `input` mask -- so clients reading the standard
+    validation error keep working without ever seeing the offending value.
+    """
+    out: list[dict[str, Any]] = []
+    for entry in errors if isinstance(errors, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        loc_raw = entry.get("loc")
+        if isinstance(loc_raw, (list, tuple)):
+            loc = [part if isinstance(part, (str, int)) else str(part) for part in loc_raw]
+        elif loc_raw is not None:
+            loc = [loc_raw if isinstance(loc_raw, (str, int)) else str(loc_raw)]
+        else:
+            loc = []
+        msg = entry.get("msg")
+        typ = entry.get("type")
+        out.append(
+            {
+                "loc": loc,
+                "msg": redact_text(str(msg)) if msg is not None else "",
+                "type": str(typ) if typ is not None else "",
+                "input": "***",
+            }
+        )
+    return out
+
+
 @app.exception_handler(RequestValidationError)
 async def _validation_error_with_request_id(request: Request, exc: RequestValidationError) -> JSONResponse:
     """422 in the unified shape: {detail, request_id}, redacted.
@@ -343,9 +379,17 @@ async def _validation_error_with_request_id(request: Request, exc: RequestValida
     header so the body and the log line correlate like every other error.
     """
     rid = _request_id(request)
-    detail = redact_value(exc.errors())
+    detail = _safe_validation_detail(exc.errors())
     path = _log_path(request)
-    logger.warning("status=422 request_id=%s path=%s detail=%s", rid, path, redact_text(detail))
+    # The log carries the request id, the masked path and the error types /
+    # locations only -- never the offending values, which may be the
+    # credential itself.
+    logger.warning(
+        "status=422 request_id=%s path=%s errors=%s",
+        rid,
+        path,
+        ",".join(f"{e['type']}@{'.'.join(str(x) for x in e['loc'])}" for e in detail),
+    )
     return JSONResponse(
         status_code=422,
         content={"detail": detail, "request_id": rid},

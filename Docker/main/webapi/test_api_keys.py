@@ -754,6 +754,9 @@ else:
         live_thread = threading.Thread(target=live_server.run, daemon=True)
         live_thread.start()
         live_base = f"http://127.0.0.1:{live_port}"
+        # A distinctive fake credential: nothing below may let it escape into
+        # a body or a log line (review round 3's leak vector).
+        FAKE_PW = "FAKEPW-9zq-marker"
         live_ready = False
         for _ in range(80):
             try:
@@ -812,6 +815,36 @@ else:
                 timeout=15,
             )
             check(r.status_code == 400, "the live 400 carries a path marker and no query", f"status={r.status_code}")
+            # Review round 3, both leak/500 vectors on the login route:
+            # a body the router never parsed (text/plain -> bytes input) and
+            # a password arriving as a list (bare secret in `input`).
+            r = _requests.post(
+                live_base + "/api/auth/login",
+                data=json.dumps({"username": "abuser", "password": FAKE_PW}),
+                headers={"Content-Type": "text/plain;charset=UTF-8"},
+                timeout=15,
+            )
+            check(r.status_code == 422, "a text/plain login body answers 422, not 500", f"status={r.status_code} body={r.text[:100]}")
+            body1 = r.json() if r.status_code == 422 else {}
+            check(
+                r.status_code == 422 and str(body1.get("request_id")) == str(r.headers.get("x-request-id")),
+                "the text/plain 422 keeps {detail, request_id} matching the header",
+                f"status={r.status_code}",
+            )
+            check(FAKE_PW not in r.text, "the text/plain 422 body hides the password", r.text[:120])
+            r = _requests.post(
+                live_base + "/api/auth/login",
+                json={"username": "abuser", "password": [FAKE_PW]},
+                timeout=15,
+            )
+            check(r.status_code == 422, "a list-typed password answers 422", f"status={r.status_code} body={r.text[:100]}")
+            body2 = r.json() if r.status_code == 422 else {}
+            check(
+                r.status_code == 422 and str(body2.get("request_id")) == str(r.headers.get("x-request-id")),
+                "the list-password 422 request_id matches the header",
+                f"status={r.status_code}",
+            )
+            check(FAKE_PW not in r.text, "the list-password 422 body hides the password", r.text[:120])
         finally:
             access_logger.removeHandler(access_cap)
             zing_logger_live.removeHandler(http_cap)
@@ -843,6 +876,16 @@ else:
             any("/api/api-keys/zgl_***" in m for m in live_access_lines),
             "the access log path is masked like the application log",
             next((m[:120] for m in live_access_lines if "api-keys" in m), ""),
+        )
+        check(
+            all(FAKE_PW not in m for m in live_access_lines + live_http_lines),
+            "no live log line keeps the fake login password",
+            next((m[:120] for m in live_access_lines + live_http_lines if FAKE_PW in m), ""),
+        )
+        check(
+            all(isinstance(e.get("input"), str) for e in (body1.get("detail") or []) + (body2.get("detail") or [])),
+            "every 422 detail entry carries a string mask in place of the raw input",
+            str((body1.get("detail") or [{}])[:1])[:120],
         )
 
         # last_used_at: the throttled touch lands shortly after a keyed request.

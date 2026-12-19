@@ -78,6 +78,10 @@ def redact_value(value: Any) -> Any:
     """
     if isinstance(value, str):
         return redact_text(value)
+    if isinstance(value, (bytes, bytearray)):
+        # An unparsed request body arrives as bytes; decode before masking so
+        # a response or log line never carries the raw credential bytes.
+        return redact_text(bytes(value).decode("utf-8", errors="replace"))
     if isinstance(value, dict):
         return {k: redact_value(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

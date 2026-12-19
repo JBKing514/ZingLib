@@ -197,10 +197,15 @@ def main() -> int:
             "the self-service list is not empty",
             f"{len(SELF_SERVICE_PATHS)} paths",
         )
-        registered = {(m, p) for (m, p) in routes}
+        # The route table means the OpenAPI path templates: `routes` carries the
+        # concrete (`__probe__`-substituted) paths used for probing, which only
+        # coincides with the template for parameterless routes -- ZING-9's
+        # `/api/api-keys/{key_id}` exposed that gap, so the check now reads the
+        # templates directly instead of the probed concretions.
+        schema_paths = set((app.openapi().get("paths") or {}).keys())
         for path in sorted(SELF_SERVICE_PATHS):
             check(
-                any(p == path for (_m, p) in registered),
+                path in schema_paths,
                 f"self-service path exists in the route table: {path}",
             )
         status = probe("POST", "/api/auth/verify-password", token, csrf)

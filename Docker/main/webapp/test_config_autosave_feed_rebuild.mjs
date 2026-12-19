@@ -663,8 +663,12 @@ test("the tag-translation table is edited from exactly one place", () => {
 // The library tab owns the library itself, so it belongs right after the general
 // options -- not after search/reader/other. The order is asserted as a sequence,
 // because "contains all six" would pass with any arrangement.
+//
+// ZING-9 added the API Keys tab (with the docs-visibility switch): it sits
+// after the library tabs and directly before "other", on the integration side
+// of the instance. The pinned sequence grew by exactly that one entry.
 
-test("the settings tabs read general, library, reader, ingest, search, other", () => {
+test("the settings tabs read general, library, reader, ingest, search, api keys, other", () => {
   const page = read("./src/views/SettingsPage.vue");
   const order = [...page.matchAll(/settings\.tab\.(\w+)/g)].map((m) => m[1]);
   assert.deepEqual(order, [
@@ -673,6 +677,7 @@ test("the settings tabs read general, library, reader, ingest, search, other", (
     "reader",
     "data_clean",
     "search",
+    "api_keys",
     "other",
   ]);
 });

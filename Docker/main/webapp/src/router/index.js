@@ -21,6 +21,10 @@ const routes = [
           { path: "data-clean", name: "settings-data-clean", component: () => import("../views/settings/DataCleanSettingsPage.vue") },
           { path: "search", name: "settings-search", component: () => import("../views/settings/SearchSettingsPage.vue") },
           { path: "reader", name: "settings-reader", component: () => import("../views/settings/ReaderSettingsPage.vue") },
+          // ZING-9: API Keys + the docs-endpoint visibility switch. Sits after
+          // the library tabs, directly before "other": it belongs to the API /
+          // integration side of the instance, not to the reading experience.
+          { path: "api-keys", name: "settings-api-keys", component: () => import("../views/settings/ApiKeySettingsPage.vue") },
           { path: "other", name: "settings-other", component: () => import("../views/settings/OtherSettingsPage.vue") },
           { path: "local-lib", name: "settings-local-lib", component: () => import("../views/settings/LocalLibSettingsPage.vue") },
         ],

@@ -8,6 +8,7 @@
       <v-tab value="reader" :to="{ name: 'settings-reader' }">{{ t("settings.tab.reader") }}</v-tab>
       <v-tab value="data_clean" :to="{ name: 'settings-data-clean' }">{{ t("settings.tab.data_clean") }}</v-tab>
       <v-tab value="search" :to="{ name: 'settings-search' }">{{ t("settings.tab.search") }}</v-tab>
+      <v-tab value="api_keys" :to="{ name: 'settings-api-keys' }">{{ t("settings.tab.api_keys") }}</v-tab>
       <v-tab value="other" :to="{ name: 'settings-other' }">{{ t("settings.tab.other") }}</v-tab>
     </template>
   </v-tabs>

@@ -238,7 +238,10 @@ test("the endpoint scores cover cosine plus tag overlap, never the page vectors"
   assert.match(service, /_REC_TAG_IGNORE_PREFIXES = \("uploader:", "timestamp:", "date_", "source:", "system:"\)/);
 
   const router = read("../webapi/routers/reader.py");
-  assert.match(router, /@router\.get\("\/api\/reader\/\{arcid\}\/similar"\)/);
+  // ZING-9: the decorator grew OpenAPI metadata (response_model/summary/
+  // responses), so it is a multi-line call now -- pin the route plus the
+  // response model rather than the single-line shape.
+  assert.match(router, /@router\.get\(\s*"\/api\/reader\/\{arcid\}\/similar",\s*response_model=FeedResponse,/);
   assert.match(router, /return similar_items_for_gallery\(safe_arcid, limit=int\(limit\), cfg=cfg\)/);
   assert.match(router, /if not _as_bool\(cfg\.get\("READER_REC_ENABLED"\), True\):/);
 

@@ -155,7 +155,10 @@ check(
 )
 version_file = Path("/app/webapi/static/version.json")
 if not version_file.exists():
-    version_file = Path(__file__).resolve().parents[2] / "webapp" / "public" / "version.json"
+    # The repository layout: this file sits in Docker/main/webapi/, so the
+    # development copy of version.json is one parent up plus webapp/public
+    # (CI mounts the built dist elsewhere and has no /app at all).
+    version_file = Path(__file__).resolve().parents[1] / "webapp" / "public" / "version.json"
 try:
     expected_version = str(json.loads(version_file.read_text(encoding="utf-8")).get("version") or "")
 except Exception:

@@ -272,6 +272,7 @@
           density="compact"
           color="primary"
           hide-details
+          @update:model-value="onFeedGridPresetChange"
         />
       </v-col>
       <v-col cols="12" md="4">
@@ -285,6 +286,7 @@
           density="compact"
           color="primary"
           hide-details
+          @update:model-value="onFeedGridColumnsChange"
         />
       </v-col>
       <v-col cols="12" md="4">
@@ -298,6 +300,7 @@
           density="compact"
           color="primary"
           hide-details
+          @update:model-value="onFeedGridGapChange"
         />
       </v-col>
       <v-col cols="12">
@@ -423,6 +426,10 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { useAppStore } from "../../stores/appStore";
 import { verifyPassword, validateSetupDb } from "../../api";
 import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../../utils/themePalette";
+import {
+  applyFeedGridExplicitSelection,
+  applyFeedGridPresetSelection,
+} from "../../utils/feedGridDensity";
 
 /**
  * The database coordinates, in the order the panel binds them.
@@ -458,6 +465,41 @@ export default {
     const unlockLoading = ref(false);
     const unlockPending = ref(false);
     const appVersion = ref("");
+
+    // --- ZING-24 review AB #2: the two-way preset linkage, the same pure
+    // helpers the Dashboard density menu binds. Picking a named preset
+    // resets columns / gap to auto so the preset really paints; picking an
+    // explicit column / gap flips the preset to custom; returning both to
+    // auto from custom puts the preset back to auto.
+    function onFeedGridPresetChange(value) {
+      const next = applyFeedGridPresetSelection(value, {
+        columns: settingsStore.config.FEED_GRID_COLUMNS,
+        gap: settingsStore.config.FEED_GRID_GAP,
+      });
+      settingsStore.config.FEED_GRID_DENSITY = next.preset;
+      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
+      settingsStore.config.FEED_GRID_GAP = next.gap;
+    }
+    function onFeedGridColumnsChange(value) {
+      const next = applyFeedGridExplicitSelection({
+        preset: settingsStore.config.FEED_GRID_DENSITY,
+        columns: value,
+        gap: settingsStore.config.FEED_GRID_GAP,
+      });
+      settingsStore.config.FEED_GRID_DENSITY = next.preset;
+      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
+      settingsStore.config.FEED_GRID_GAP = next.gap;
+    }
+    function onFeedGridGapChange(value) {
+      const next = applyFeedGridExplicitSelection({
+        preset: settingsStore.config.FEED_GRID_DENSITY,
+        columns: settingsStore.config.FEED_GRID_COLUMNS,
+        gap: value,
+      });
+      settingsStore.config.FEED_GRID_DENSITY = next.preset;
+      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
+      settingsStore.config.FEED_GRID_GAP = next.gap;
+    }
 
     // --- ZING-24: gallery grid density items ---------------------------------
     // The column list interpolates the count into the label ("3 列" /
@@ -837,6 +879,9 @@ export default {
       onDbFieldChanged, testDbGate, saveDbGate,
       feedGridColumnItems,
       feedGridGapItems,
+      onFeedGridPresetChange,
+      onFeedGridColumnsChange,
+      onFeedGridGapChange,
     };
   },
 };

@@ -624,7 +624,12 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
     feedVirtualColumns: 4,
     // ZING-24: the signature carries the resolved gap too -- the default is
     // the auto gap (24px off-duo); tests override it to prove the isolation.
-    feedGridDensity: { gapPx: 24 },
+    // Review AB #4: the cover mode / dense flag / rail state are synchronous
+    // row-height dimensions as well; the defaults here are the pure-auto,
+    // non-dense, rail-expanded base.
+    feedGridDensity: { gapPx: 24, auto: true },
+    feedGridDense: false,
+    _feedSidebarRailOn: () => false,
     dualScreenActive: false,
     isTabletDrawerPreview: false,
     showMobilePreview: false,
@@ -644,7 +649,7 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
     _feedVirtualContentWidth: () => 489,
   });
   assert.match(duoPv, /\|2\|g\d+\|duo-pv/, "duo preview is its own signature");
-  assert.match(duoPv, /\|w8$/, "the duo-preview bucket follows the narrowed content width");
+  assert.match(duoPv, /\|w8\|/, "the duo-preview bucket follows the narrowed content width");
   assert.notEqual(duoPv, baseKey);
   // The tablet drawer: -pv + the side marker + the pane-width bucket, and
   // left != right -- the two sides must not share a height cache.
@@ -656,8 +661,8 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
     isTabletDrawerPreview: true, showMobilePreview: true, previewDrawerSide: "left",
     _feedVirtualContentWidth: () => 661,
   });
-  assert.match(drawerR, /-pvR\|w10$/, `drawer right key: ${drawerR}`);
-  assert.match(drawerL, /-pvL\|w10$/, `drawer left key: ${drawerL}`);
+  assert.match(drawerR, /-pvR\|w10\|/, `drawer right key: ${drawerR}`);
+  assert.match(drawerL, /-pvL\|w10\|/, `drawer left key: ${drawerL}`);
   assert.notEqual(drawerR, drawerL, "the sides do not share a height cache");
   assert.notEqual(drawerR, baseKey);
   // The phone overlay does NOT reflow: the signature is unchanged.
@@ -665,9 +670,18 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
   // ZING-24: a density switch must not reuse another density's row cache --
   // the same columns under another gap, and the same gap under another column
   // count, are different signatures.
-  assert.notEqual(key({ feedGridDensity: { gapPx: 8 } }), baseKey, "the gap is part of the signature");
-  assert.notEqual(key({ feedVirtualColumns: 5, feedGridDensity: { gapPx: 8 } }), key({ feedGridDensity: { gapPx: 8 } }),
+  assert.notEqual(key({ feedGridDensity: { gapPx: 8, auto: true } }), baseKey, "the gap is part of the signature");
+  assert.notEqual(key({ feedVirtualColumns: 5, feedGridDensity: { gapPx: 8, auto: false } }), key({ feedGridDensity: { gapPx: 8, auto: true } }),
     "the column count is part of the signature");
+  // ZING-24 review AB #4: pure auto vs explicit at the SAME columns + gap
+  // paint rows 125px apart (fixed cover box vs width-adaptive cover) -- the
+  // cover mode, the dense flag and the rail state must separate them, or the
+  // row-height cache cross-contaminates.
+  assert.match(baseKey, /\|c0\|d0\|r0$/, "the base signature: fixed cover, no dense, rail expanded");
+  assert.notEqual(key({ feedGridDensity: { gapPx: 24, auto: false } }), baseKey,
+    "the cover mode separates pure auto from explicit at identical cols/gap");
+  assert.notEqual(key({ feedGridDense: true }), baseKey, "the dense flip separates signatures");
+  assert.notEqual(key({ _feedSidebarRailOn: () => true }), baseKey, "the rail collapse separates signatures");
 });
 
 test("ZING-19 + ZING-24: homeGridColumns is the density resolution over the 600/840/1145 breakpoints", () => {

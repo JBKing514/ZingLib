@@ -81,7 +81,10 @@ function readFeed() {
       (mc ? ` | main.w=${mc.width}` : "");
     return;
   }
-  const row = document.querySelector(".dashboard-page-shell .v-row");
+  // ZING-24 review AB (incidental): the feed row is a `.feed-grid` div now
+  // (the `.v-row` ladder is gone) -- querying only `.v-row` left the debug
+  // overlay permanently on "no feed row".
+  const row = document.querySelector(".dashboard-page-shell .feed-grid, .dashboard-page-shell .v-row");
   if (!row) { debugInfo.value = "no feed row"; return; }
   const cs = getComputedStyle(row);
   const cells = Array.from(row.children).slice(0, 6).map((el, i) => {

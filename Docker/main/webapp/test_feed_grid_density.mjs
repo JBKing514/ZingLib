@@ -22,6 +22,8 @@ import { test } from "node:test";
 import {
   FEED_GRID_AUTO_GAP_PX,
   FEED_GRID_DUO_GAP_PX,
+  applyFeedGridExplicitSelection,
+  applyFeedGridPresetSelection,
   FEED_GRID_GAP_KEYS,
   FEED_GRID_GAP_TIERS,
   FEED_GRID_MAX_COLUMNS,
@@ -371,7 +373,9 @@ test("the row-gap estimate and the layout key follow the resolved gap", () => {
     const ctx = {
       homeViewMode: "wide",
       feedVirtualColumns: 4,
-      feedGridDensity: { gapPx: 24 },
+      feedGridDensity: { gapPx: 24, auto: true },
+      feedGridDense: false,
+      _feedSidebarRailOn: () => false,
       dualScreenActive: false,
       isTabletDrawerPreview: false,
       showMobilePreview: false,
@@ -383,12 +387,22 @@ test("the row-gap estimate and the layout key follow the resolved gap", () => {
     return methods.feedVirtualLayoutKey.call(ctx);
   };
   const keyA = runKey();
-  const keyB = runKey({ feedGridDensity: { gapPx: 8 } });
-  const keyC = runKey({ feedVirtualColumns: 5, feedGridDensity: { gapPx: 8 } });
+  const keyB = runKey({ feedGridDensity: { gapPx: 8, auto: true } });
+  const keyC = runKey({ feedVirtualColumns: 5, feedGridDensity: { gapPx: 8, auto: false } });
   assert.match(keyA, /\|4\|g24\|/, "the key carries columns AND gap");
   assert.notEqual(keyA, keyB, "a gap switch changes the signature");
   assert.notEqual(keyB, keyC, "a column switch changes the signature");
   assert.equal(runKey(), keyA, "the same geometry keeps one signature");
+  // ZING-24 review AB #4: the three synchronous row-height dimensions --
+  // cover mode, dense flag and rail state -- each separate the signatures
+  // even when columns and gap are identical.
+  const keyAutoCover = runKey();
+  const keyAdaptiveCover = runKey({ feedGridDensity: { gapPx: 24, auto: false } });
+  assert.match(keyAutoCover, /\|c0\|d0\|r0$/, "pure auto: fixed cover box, no dense, rail expanded");
+  assert.match(keyAdaptiveCover, /\|c1\|d0\|r0$/, "explicit density: adaptive cover mode");
+  assert.notEqual(keyAutoCover, keyAdaptiveCover, "the cover mode separates same cols/gap signatures");
+  assert.notEqual(runKey({ feedGridDense: true }), keyAutoCover, "the dense flip separates signatures");
+  assert.notEqual(runKey({ _feedSidebarRailOn: () => true }), keyAutoCover, "the rail collapse separates signatures");
 });
 
 test("both grid branches render the CSS Grid container with the resolved style", () => {
@@ -416,9 +430,20 @@ test("the toolbar menu writes the same config keys and the settings page binds t
   assert.match(dash, /setFeedGridPreset\(opt\.value\)/, "preset chips write the preset key");
   assert.match(dash, /setFeedGridColumns\(opt\.value\)/, "column chips write the column key");
   assert.match(dash, /setFeedGridGap\(opt\.value\)/, "gap chips write the gap key");
-  assert.match(dash, /this\.config\.FEED_GRID_DENSITY = String/, "the setters write config (auto-save persists)");
-  assert.match(dash, /this\.config\.FEED_GRID_COLUMNS = String/, "");
-  assert.match(dash, /this\.config\.FEED_GRID_GAP = String/, "");
+  // ZING-24 review AB #2: both surfaces route through the pure linkage
+  // helpers and write all three config keys (auto-save persists them).
+  assert.match(dash, /setFeedGridPreset\(value\) \{[\s\S]{0,400}applyFeedGridPresetSelection\(/,
+    "the preset setter applies the linkage");
+  assert.match(dash, /setFeedGridColumns\(value\) \{[\s\S]{0,400}applyFeedGridExplicitSelection\(/,
+    "the column setter applies the linkage");
+  assert.match(dash, /setFeedGridGap\(value\) \{[\s\S]{0,400}applyFeedGridExplicitSelection\(/,
+    "the gap setter applies the linkage");
+  assert.match(dash, /this\.config\.FEED_GRID_DENSITY = next\.preset/, "and write config (auto-save persists)");
+  assert.match(generalSettings, /@update:model-value="onFeedGridPresetChange"/, "the settings preset select links");
+  assert.match(generalSettings, /@update:model-value="onFeedGridColumnsChange"/, "the settings column select links");
+  assert.match(generalSettings, /@update:model-value="onFeedGridGapChange"/, "the settings gap select links");
+  assert.match(generalSettings, /applyFeedGridPresetSelection\(value/, "the settings page binds the same helper");
+  assert.match(generalSettings, /applyFeedGridExplicitSelection\(/, "");
   // The menu hides in list view -- there is no grid to densify.
   assert.match(dash, /v-if="homeViewMode !== 'list'"/, "list view hides the density entry");
   for (const key of ["FEED_GRID_DENSITY", "FEED_GRID_COLUMNS", "FEED_GRID_GAP"]) {
@@ -467,10 +492,16 @@ test("both cell memos carry the duo per-panel dep -- and nothing else that churn
 });
 
 test("the cover height scales with the card width only under explicit density", () => {
-  const body = sliceMethod(dash, "feedCoverHeightPx");
+  // The cover rule and the shared card-width estimator travel together: the
+  // estimator owns the pad rule (review AB #3 -- the measured zone width is
+  // already inside the container padding, so it carries NO 48px inset).
+  const estBody = sliceMethod(dash, "_feedCardWidthEstimate");
+  const coverBody = sliceMethod(dash, "feedCoverHeightPx");
   const run = (ctx) => {
-    const methods = runInNewContext(`(() => ({ ${body} }))()`, { Number, Math, String });
-    return methods.feedCoverHeightPx.call(ctx);
+    const methods = runInNewContext(`(() => ({ ${estBody}, ${coverBody} }))()`, { Number, Math, String });
+    // `this` inside the sliced bodies is the COMPONENT: give the test context
+    // the sibling methods through the prototype chain, exactly as Vue does.
+    return methods.feedCoverHeightPx.call(Object.assign(Object.create(methods), ctx));
   };
   const density = (over = {}) => ({
     columns: 4, gapPx: 12, gapTier: "standard", gapSource: "explicit",
@@ -479,28 +510,29 @@ test("the cover height scales with the card width only under explicit density", 
   });
   // Pure auto keeps the historic fixed boxes: null = the CSS fallback owns it.
   assert.equal(run({
-    homeViewMode: "wide", feedGridDensity: density({ columnsSource: "breakpoint", gapSource: "auto" }),
+    homeViewMode: "wide", feedGridDensity: density({ columnsSource: "breakpoint", gapSource: "auto", auto: true }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   }), null, "auto mode keeps 190/220px");
   // Explicit 1 / 2 columns: the cover scales with the (very wide) card at the
-  // 4:3 landscape ratio, clamped at the 1400px ceiling instead of the old
-  // 190px letterbox.
+  // 4:3 landscape ratio. The measured zone width carries no inset, so a 1132px
+  // zone at 1 column is a 1132px card -> 849px cover (the old double-48 gave
+  // 813 -- review AB #3).
   const oneCol = run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 1, gapPx: 0 }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   });
-  assert.equal(oneCol, 813, "1 column: proportional cover (1084px card * 0.75)");
+  assert.equal(oneCol, 849, "1 column: proportional cover (1132px card * 0.75, no double inset)");
   const twoCol = run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 2, gapPx: 24 }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   });
-  assert.equal(twoCol, 398, "2 columns: proportional cover (530px card * 0.75)");
+  assert.equal(twoCol, 416, "2 columns: proportional cover ((1132-24)/2 * 0.75)");
   // Mid densities stay inside the bounds and follow the width ladder.
   const threeCol = run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 3, gapPx: 12 }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   });
-  assert.equal(threeCol, Math.round(Math.min(1400, Math.max(150, ((1132 - 48 - 24) / 3) * 0.75))),
+  assert.equal(threeCol, Math.round(Math.min(1400, Math.max(150, ((1132 - 24) / 3) * 0.75))),
     "3 columns: cardW * 0.75 inside the bounds");
   const fiveCol = run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 5, gapPx: 4 }),
@@ -520,7 +552,8 @@ test("the cover height scales with the card width only under explicit density", 
     homeViewMode: "list", feedGridDensity: density(), feedGridDense: false,
     dualScreenActive: false, feedContentWidthPx: 1132,
   }), null, "list rows have no cover box");
-  // No measured width yet: the content-width fallback leads instead of NaN.
+  // No measured width yet: the content-width fallback leads instead of NaN --
+  // and ONLY that path pays the 48px container inset.
   assert.ok(run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 3, gapPx: 12 }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 0,
@@ -528,18 +561,72 @@ test("the cover height scales with the card width only under explicit density", 
   }) > 0, "the fallback width still produces a cover");
 });
 
-test("the dense threshold reads the MEASURED zone width, not the window width", () => {
-  const body = sliceMethod(dash, "feedGridDense");
+test("the dense threshold reads the MEASURED zone width and never densifies pure auto", () => {
+  const estBody = sliceMethod(dash, "_feedCardWidthEstimate");
+  const denseBody = sliceMethod(dash, "feedGridDense");
   const run = (ctx) => {
-    const methods = runInNewContext(`(() => ({ ${body} }))()`, { Number, Math, String });
-    return methods.feedGridDense.call(ctx);
+    const methods = runInNewContext(`(() => ({ ${estBody}, ${denseBody} }))()`, { Number, Math, String });
+    return methods.feedGridDense.call(Object.assign(Object.create(methods), ctx));
   };
-  const d = { columns: 5, gapPx: 4, duoPerPanel: 2 };
-  // 1000px zone, 5 columns -> cardW 187 -> dense; 1400px -> cardW 267 -> not.
+  const d = { columns: 5, gapPx: 4, duoPerPanel: 2, auto: false };
+  // 1000px zone, 5 columns -> cardW (1000-16)/5 = 196.8 -> dense; 1400px ->
+  // 276.8 -> not. NO 48px inset on the measured width (review AB #3).
   assert.equal(run({ feedGridDensity: d, feedContentWidthPx: 1000, _feedVirtualContentWidth: () => 1400 }), true);
   assert.equal(run({ feedGridDensity: d, feedContentWidthPx: 1400, _feedVirtualContentWidth: () => 1400 }), false);
-  // Observer-less first frame: the content-width fallback still decides.
+  // Observer-less first frame: the content-width fallback still decides, and
+  // only that path pays the 48px container inset.
   assert.equal(run({ feedGridDensity: d, feedContentWidthPx: 0, _feedVirtualContentWidth: () => 900 }), true);
+  // Pure auto NEVER densifies at any width (review AB #3): the compact lg
+  // tier at 1440 with the rail expanded (~158px cards) keeps the pre-upgrade
+  // look instead of flipping into dense and overpainting the 220px cover.
+  assert.equal(run({ feedGridDensity: { ...d, auto: true }, feedContentWidthPx: 700, _feedVirtualContentWidth: () => 700 }), false);
+  assert.equal(run({ feedGridDensity: { ...d, auto: true }, feedContentWidthPx: 0, _feedVirtualContentWidth: () => 400 }), false);
+});
+
+test("the ultra-narrow tier flips under 100px cards and never under pure auto", () => {
+  const estBody = sliceMethod(dash, "_feedCardWidthEstimate");
+  const ultraBody = sliceMethod(dash, "feedGridUltraNarrow");
+  const run = (ctx) => {
+    const methods = runInNewContext(`(() => ({ ${estBody}, ${ultraBody} }))()`, { Number, Math, String });
+    return methods.feedGridUltraNarrow.call(Object.assign(Object.create(methods), ctx));
+  };
+  // Phone 390: zone ~342 -> 5 columns -> (342-16)/5 = 65.2px cards -> ultra.
+  assert.equal(run({ feedGridDensity: { columns: 5, gapPx: 4, auto: false }, feedContentWidthPx: 342, _feedVirtualContentWidth: () => 342 }), true);
+  // 4 columns on the same phone: (342-12)/4 = 82.5 -> still ultra.
+  assert.equal(run({ feedGridDensity: { columns: 4, gapPx: 4, auto: false }, feedContentWidthPx: 342, _feedVirtualContentWidth: () => 342 }), true);
+  // Tablet 5 columns: (720-16)/5 = 140.8 -> dense but NOT ultra.
+  assert.equal(run({ feedGridDensity: { columns: 5, gapPx: 4, auto: false }, feedContentWidthPx: 720, _feedVirtualContentWidth: () => 720 }), false);
+  // Pure auto never ultra (its cards are never that narrow in practice).
+  assert.equal(run({ feedGridDensity: { columns: 5, gapPx: 4, auto: true }, feedContentWidthPx: 100, _feedVirtualContentWidth: () => 100 }), false);
+});
+
+test("the preset linkage helpers are pure and bidirectional", () => {
+  // A named preset resets the explicit keys -- the preset really paints.
+  assert.deepEqual(
+    applyFeedGridPresetSelection("roomy", { columns: "2", gap: "tight" }),
+    { preset: "roomy", columns: "auto", gap: "auto" });
+  assert.deepEqual(applyFeedGridPresetSelection("auto"), { preset: "auto", columns: "auto", gap: "auto" });
+  assert.deepEqual(applyFeedGridPresetSelection(" AUTO "), { preset: "auto", columns: "auto", gap: "auto" });
+  // `custom` keeps whatever is set for fine-tuning (normalised).
+  assert.deepEqual(
+    applyFeedGridPresetSelection("custom", { columns: "7", gap: "900" }),
+    { preset: "custom", columns: "5", gap: "roomy" });
+  assert.deepEqual(applyFeedGridPresetSelection("custom"), { preset: "custom", columns: "auto", gap: "auto" });
+  // An explicit pick flips the preset to custom...
+  assert.deepEqual(
+    applyFeedGridExplicitSelection({ preset: "auto", columns: "1", gap: "auto" }),
+    { preset: "custom", columns: "1", gap: "auto" });
+  assert.deepEqual(
+    applyFeedGridExplicitSelection({ preset: "roomy", columns: "auto", gap: "standard" }),
+    { preset: "custom", columns: "auto", gap: "standard" });
+  // ...and returning both to auto from custom puts the preset back to auto;
+  // from a NAMED preset it stays there (the named preset still drives).
+  assert.deepEqual(
+    applyFeedGridExplicitSelection({ preset: "custom", columns: "auto", gap: "auto" }),
+    { preset: "auto", columns: "auto", gap: "auto" });
+  assert.deepEqual(
+    applyFeedGridExplicitSelection({ preset: "compact", columns: "auto", gap: "auto" }),
+    { preset: "compact", columns: "auto", gap: "auto" });
 });
 
 test("the container publishes the cover variable and the CSS reads it with the historic fallbacks", () => {

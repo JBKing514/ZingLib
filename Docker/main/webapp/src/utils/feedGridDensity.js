@@ -228,3 +228,57 @@ export function resolveFeedGridDensity(options = {}) {
     preset,
   };
 }
+
+/**
+ * ZING-24 review AB #2: the UI-side linkage, as one pure step.
+ *
+ * `resolveFeedGridDensity` keeps the explicit > preset > breakpoint priority as
+ * the config-resolution fallback (a hand-edited combination still resolves
+ * sanely), but the INTERACTION layers need the presets to be one-click:
+ * picking a named preset (auto / roomy / standard / compact) resets the
+ * explicit column / gap keys to "auto" so the preset actually paints; picking
+ * `custom` keeps whatever columns / gap are set for fine-tuning.
+ *
+ * @param {string} preset            the preset the user just picked.
+ * @param {object} [current]         `{ columns, gap }` as stored.
+ * @returns {{preset: string, columns: string, gap: string}} the next stored
+ *          values for all three keys.
+ */
+export function applyFeedGridPresetSelection(preset, { columns = "auto", gap = "auto" } = {}) {
+  const p = normalizeFeedGridPreset(preset);
+  if (p === "custom") {
+    const c = normalizeFeedGridColumns(columns);
+    const g = normalizeFeedGridGap(gap);
+    return {
+      preset: "custom",
+      columns: c === "auto" ? "auto" : String(c),
+      gap: g === "auto" ? "auto" : g,
+    };
+  }
+  return { preset: p, columns: "auto", gap: "auto" };
+}
+
+/**
+ * The mirror step: picking an explicit column count or gap tier flips the
+ * preset to `custom` (the explicit pair IS the custom scheme), and returning
+ * both keys to "auto" while the preset sits on `custom` puts it back to
+ * `auto` -- so `custom` is a real state, never a dead option.
+ *
+ * @param {object} options `{ preset, columns, gap }` -- the columns / gap the
+ *                          user just picked, plus the current preset.
+ * @returns {{preset: string, columns: string, gap: string}}
+ */
+export function applyFeedGridExplicitSelection({ preset = "auto", columns = "auto", gap = "auto" } = {}) {
+  const c = normalizeFeedGridColumns(columns);
+  const g = normalizeFeedGridGap(gap);
+  const explicit = c !== "auto" || g !== "auto";
+  const p = normalizeFeedGridPreset(preset);
+  if (explicit) {
+    return {
+      preset: "custom",
+      columns: c === "auto" ? "auto" : String(c),
+      gap: g === "auto" ? "auto" : g,
+    };
+  }
+  return { preset: p === "custom" ? "auto" : p, columns: "auto", gap: "auto" };
+}

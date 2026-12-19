@@ -305,7 +305,7 @@
           <div
             v-else
             class="feed-grid"
-            :class="{ 'feed-grid-dense': feedGridDense, 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }"
+            :class="{ 'feed-grid-dense': feedGridDense, 'feed-grid-ultra': feedGridUltraNarrow, 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }"
             :style="feedGridStyle()"
           >
               <!-- ZING-14 constrained render isolation: appending a feed page
@@ -467,7 +467,7 @@
             <div
               v-else
               class="feed-grid"
-              :class="{ 'feed-grid-dense': feedGridDense, 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }"
+              :class="{ 'feed-grid-dense': feedGridDense, 'feed-grid-ultra': feedGridUltraNarrow, 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }"
               :style="feedGridStyle()"
             >
               <div
@@ -926,6 +926,8 @@ import {
   FEED_GRID_AUTO_GAP_PX,
   FEED_GRID_GAP_KEYS,
   FEED_GRID_PRESETS,
+  applyFeedGridExplicitSelection,
+  applyFeedGridPresetSelection,
   normalizeFeedGridColumns,
   normalizeFeedGridGap,
   normalizeFeedGridPreset,
@@ -1344,17 +1346,49 @@ export default {
     // a card gets the dense rules; auto-mode breakpoints stay above the line
     // (the compact view's lg tier at 1545px lands ~225px), so the upgrade is
     // visually inert unless the user asks for density.
+    // ZING-24 review AB #3: the ONE card-width estimate the dense / ultra /
+    // cover rules share. The observed zone width already sits INSIDE the
+    // container's horizontal padding, so it carries no inset of its own --
+    // subtracting 48px from it twice mis-sized every cover (and mis-judged the
+    // dense threshold by a card-gap worth of pixels). Only the viewport-width
+    // fallback (the first frame, before the ResizeObserver lands) represents
+    // the shell rather than the content box, and only that path pays the 48px
+    // container inset.
+    _feedCardWidthEstimate() {
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return 0;
+      let cw = Number(this.feedContentWidthPx || 0);
+      let pad = 0;
+      if (!(cw > 0)) {
+        cw = Number(this._feedVirtualContentWidth() || 0);
+        pad = 48;
+      }
+      if (!(cw > 0)) return 0;
+      const cols = Math.max(1, Number(d.columns) || 1);
+      const gap = Math.max(0, Number(d.gapPx || 0));
+      return (cw - pad - Math.max(0, cols - 1) * gap) / cols;
+    },
     feedGridDense() {
       const d = this.feedGridDensity;
       if (!d || !(Number(d.columns) > 0)) return false;
-      // ZING-24 review #1 (non-blocking note): the MEASURED zone width leads
-      // -- the window innerWidth misses the permanent sidebar rail and
-      // overestimated every card width by ~260px; the content-width fallback
-      // (drawer/duo aware) stays for the frames before the first observation.
-      const cw = Number(this.feedContentWidthPx || this._feedVirtualContentWidth() || 0);
-      if (!(cw > 0)) return false;
-      const cardW = (cw - 48 - Math.max(0, Number(d.columns) - 1) * Number(d.gapPx || 0)) / Number(d.columns);
-      return cardW < 200;
+      // ZING-24 review AB #3: pure auto NEVER densifies -- the breakpoint
+      // ladder keeps the pre-upgrade look at every viewport (the compact lg
+      // tier measured ~158px cards at 1440 with the rail expanded, which the
+      // threshold used to flip into dense and overpaint the 220px cover).
+      if (d.auto) return false;
+      const cardW = this._feedCardWidthEstimate();
+      return cardW > 0 && cardW < 200;
+    },
+    // ZING-24 review AB #1: the ultra-narrow tier (cards under 100px -- phone
+    // 4-5 columns) shows ONE star plus the compact numeric score, so the
+    // rating badge lands inside the card instead of overflowing its right
+    // edge. Pure auto keeps the full badge (its cards are never that narrow).
+    feedGridUltraNarrow() {
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return false;
+      if (d.auto) return false;
+      const cardW = this._feedCardWidthEstimate();
+      return cardW > 0 && cardW < 100;
     },
     // ZING-24 review #2: the cover box height in px, or null when the CSS
     // baseline owns it (fixed 190/220px in pure auto mode, the aspect-driven
@@ -1376,12 +1410,9 @@ export default {
       if (this.dualScreenActive) return null;
       // Pure auto = the breakpoint ladder decides the columns AND the gap:
       // the historic fixed boxes own the cover there, at every breakpoint.
-      if (d.columnsSource === "breakpoint" && d.gapSource === "auto") return null;
-      const cw = Number(this.feedContentWidthPx || this._feedVirtualContentWidth() || 0);
-      if (!(cw > 0)) return null;
-      const cols = Math.max(1, Number(d.columns) || 1);
-      const gap = Math.max(0, Number(d.gapPx || 0));
-      const cardW = Math.max(0, (cw - 48 - (cols - 1) * gap) / cols);
+      if (d.auto) return null;
+      const cardW = this._feedCardWidthEstimate();
+      if (!(cardW > 0)) return null;
       return Math.round(Math.min(1400, Math.max(150, cardW * 0.75)));
     },
     // The toolbar menu's chip state: normalized so a hand-edited config value
@@ -1449,7 +1480,19 @@ export default {
       const preview = (this.dualScreenActive || drawerPreview) && this.showMobilePreview ? "-pv" : "";
       const side = drawerPreview ? (this.previewDrawerSide === "left" ? "L" : "R") : "";
       const widthBucket = Math.round(Math.max(0, this._feedVirtualContentWidth()) / 64);
-      return `${mode}|${cols}|g${gap}|${duo}${preview}${side}|w${widthBucket}`;
+      // ZING-24 review AB #4: three more SYNCHRONOUS row-height dimensions --
+      // (a) the cover-height mode (fixed auto box vs width-adaptive cover:
+      //     same columns + gap, rows 125px apart), (b) the dense flag (its
+      //     text/badge/cover rules move the row height), (c) the sidebar rail
+      //     state (collapsing it widens the zone by ~224px without moving the
+      //     viewport bucket). All three are plain ref/computed reads, so the
+      //     ZING-17 sync boundary holds: no ResizeObserver pixel enters the
+      //     key and the preview close's same-tick layoutKey comparison stays
+      //     exact.
+      const coverMode = this.feedGridDensity?.auto ? "c0" : "c1";
+      const dense = this.feedGridDense ? "d1" : "d0";
+      const rail = this._feedSidebarRailOn() ? "r1" : "r0";
+      return `${mode}|${cols}|g${gap}|${duo}${preview}${side}|w${widthBucket}|${coverMode}|${dense}|${rail}`;
     },
     // One engine call per dependency change. The scalar accessors below are
     // what the template binds: when a scroll lands inside the same row
@@ -2227,14 +2270,46 @@ export default {
     // ZING-24: the toolbar density menu writes the same config keys the
     // settings page binds -- the store's deep watcher auto-saves the diff, so
     // the change persists exactly like a settings edit.
+    // ZING-24 review AB #2: the two-way linkage lives in the pure resolver
+    // helpers, so the settings page binds the SAME rules -- picking a named
+    // preset resets columns/gap to "auto" (the preset really paints), picking
+    // an explicit column/gap flips the preset to "custom", and returning both
+    // to "auto" from "custom" puts the preset back to "auto".
     setFeedGridPreset(value) {
-      this.config.FEED_GRID_DENSITY = String(value || "auto");
+      const next = applyFeedGridPresetSelection(value, {
+        columns: this.config.FEED_GRID_COLUMNS,
+        gap: this.config.FEED_GRID_GAP,
+      });
+      this.config.FEED_GRID_DENSITY = next.preset;
+      this.config.FEED_GRID_COLUMNS = next.columns;
+      this.config.FEED_GRID_GAP = next.gap;
     },
     setFeedGridColumns(value) {
-      this.config.FEED_GRID_COLUMNS = String(value || "auto");
+      const next = applyFeedGridExplicitSelection({
+        preset: this.config.FEED_GRID_DENSITY,
+        columns: value,
+        gap: this.config.FEED_GRID_GAP,
+      });
+      this.config.FEED_GRID_DENSITY = next.preset;
+      this.config.FEED_GRID_COLUMNS = next.columns;
+      this.config.FEED_GRID_GAP = next.gap;
     },
     setFeedGridGap(value) {
-      this.config.FEED_GRID_GAP = String(value || "auto");
+      const next = applyFeedGridExplicitSelection({
+        preset: this.config.FEED_GRID_DENSITY,
+        columns: this.config.FEED_GRID_COLUMNS,
+        gap: value,
+      });
+      this.config.FEED_GRID_DENSITY = next.preset;
+      this.config.FEED_GRID_COLUMNS = next.columns;
+      this.config.FEED_GRID_GAP = next.gap;
+    },
+    // The rail narrows the shell only on a PERMANENT drawer (desktop,
+    // non-duo): mobile and duo force the overlay, where the rail flag moves
+    // nothing. Read synchronously for the layout key (review AB #4).
+    _feedSidebarRailOn() {
+      const layout = useLayoutStore();
+      return Boolean(layout?.rail) && !this.isMobile && !this.dualScreenActive;
     },
     // --- ZING-19: the viewport breakpoint ladder ------------------------------
     // The column counts the OLD `<v-col>` bindings painted, read at Vuetify 4's
@@ -5105,6 +5180,42 @@ export default {
 .feed-grid-dense :deep(.home-card.compact .cover-title-overlay) {
   font-size: 0.68rem;
   padding: 4px 6px;
+}
+
+/* ZING-24 review AB #1: the rating badge was the one dense rule the phone
+   4-5 column cards still overflowed -- five 15px glyphs at the 12px pitch
+   plus the numeric label measure 87px against a ~51px inner box, so the
+   fifth star got waist-cut and the score vanished entirely. Dense shrinks
+   the glyph pitch and the score type; the ULTRA tier (cards under 100px)
+   shows ONE star plus the compact score -- ~28px total, inside even a 65px
+   card. The non-dense 15px / -3px geometry and the CardRatingBadge DOM
+   budget (root + five aria-hidden glyphs, score as a pseudo-element) stay
+   untouched, and nothing hides the overflow: the badge simply fits. */
+.feed-grid-dense :deep(.home-card .card-rating-badge) {
+  gap: 0;
+}
+.feed-grid-dense :deep(.home-card .rating-star) {
+  font-size: 10px;
+  line-height: 10px;
+  margin-right: -2px;
+}
+.feed-grid-dense :deep(.home-card .rating-star:first-child) {
+  margin-left: -1px;
+}
+.feed-grid-dense :deep(.home-card .rating-star--half::after) {
+  font-size: 10px;
+  line-height: 10px;
+}
+.feed-grid-dense :deep(.home-card .card-rating-badge)::after {
+  margin-left: 2px;
+  font-size: 9px;
+  line-height: 1;
+}
+.feed-grid-ultra :deep(.home-card .rating-star:nth-child(n + 2)) {
+  display: none;
+}
+.feed-grid-ultra :deep(.home-card .card-rating-badge)::after {
+  margin-left: 1px;
 }
 
 /* The toolbar density menu: chip groups in a narrow card. */

@@ -319,7 +319,15 @@
                     `showMobilePreview` only feeds the cell style under duo
                     (`dualScreenActive && showMobilePreview`), so toggling the
                     preview pane on a plain phone/desktop no longer invalidates
-                    every column. Everything a card DISPLAYS beyond that --
+                    every column. ZING-24 review #1: `feedGridDensity.duoPerPanel`
+                    joins the deps because the DUO cell style pins `gridColumn`
+                    / `gridRow` to the per-panel track mapping -- a live density
+                    switch (2 columns <-> 5 columns on `?duo=1`) changes that
+                    mapping while every other dep stays equal, and a memo hit
+                    would freeze the stale pins on the old tracks. Off the duo
+                    the value is the constant 2, so the dep never invalidates
+                    and the non-duo whole-table render stays untouched.
+                    Everything a card DISPLAYS beyond that --
                     `lang`, `config.*` (timezone, JPN titles, page-count
                     toggle), `categoryMap`, the per-key `pageCountCache` entry
                     and the preview store's `pages`/`totals` keys -- lives in
@@ -333,7 +341,7 @@
                 :key="item.id"
                 class="feed-grid-cell"
                 :style="feedCellStyle(itemIndex)"
-                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview]"
+                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview, feedGridDensity.duoPerPanel]"
               >
                 <!-- ZING-15: the card itself is a child component with its own
                     minimal memo -- only its own props and loop locals. When a
@@ -467,7 +475,7 @@
                 :key="item.id"
                 class="feed-grid-cell"
                 :style="feedCellStyle(itemIndex, localIndex)"
-                v-memo="[item, itemIndex, localIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview]"
+                v-memo="[item, itemIndex, localIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview, feedGridDensity.duoPerPanel]"
               >
                 <FeedCard
                   v-memo="[item, itemIndex, homeViewMode, previewItemKey(item)]"
@@ -1082,6 +1090,16 @@ export default {
       // template reads only the derived scalar computeds below, so a scroll
       // pixel that lands inside the same row window patches nothing.
       feedVirtualScrollY: 0,
+      // ZING-24 review #1/#2: the feed zone's OWN content width in px, kept
+      // current by a ResizeObserver on `homeItemsZone` (and by
+      // `_measureFeedVirtualLayout` as the no-observer fallback). The
+      // sidebar rail, the tablet drawer and the duo split all move it WITHOUT
+      // a window resize, and both the dense threshold and the adaptive cover
+      // height read it -- the window innerWidth misses the ~260px rail and
+      // overestimated every card width.
+      feedContentWidthPx: 0,
+      // The zone's ResizeObserver handle. Bookkeeping only -- never rendered.
+      _feedZoneRo: null,
       feedVirtualViewportHeight: 0,
       feedVirtualListOffsetTop: 0,
       // Stamp of the last row-window the geometry measurement ran for, so
@@ -1329,10 +1347,40 @@ export default {
     feedGridDense() {
       const d = this.feedGridDensity;
       if (!d || !(Number(d.columns) > 0)) return false;
-      const cw = Number(this._feedVirtualContentWidth() || 0);
+      // ZING-24 review #1 (non-blocking note): the MEASURED zone width leads
+      // -- the window innerWidth misses the permanent sidebar rail and
+      // overestimated every card width by ~260px; the content-width fallback
+      // (drawer/duo aware) stays for the frames before the first observation.
+      const cw = Number(this.feedContentWidthPx || this._feedVirtualContentWidth() || 0);
       if (!(cw > 0)) return false;
       const cardW = (cw - 48 - Math.max(0, Number(d.columns) - 1) * Number(d.gapPx || 0)) / Number(d.columns);
       return cardW < 200;
+    },
+    // ZING-24 review #2: the cover box height in px, or null when the CSS
+    // baseline owns it (fixed 190/220px in pure auto mode, the aspect-driven
+    // dense rule, list rows and the duo -- its cards are inherently small and
+    // the reviewer's regression evidence was single-screen). Explicit / preset
+    // density scales the cover with the card width at a PORTRAIT ratio (the
+    // box matches the cover art's own shape, so `object-fit: contain` fills
+    // it instead of letterboxing) between sane bounds -- a 1- or 2-column
+    // gallery gets a proportional cover instead of the old 190px letterbox;
+    // the auto-mode breakpoints keep the exact old look.
+    feedCoverHeightPx() {
+      const mode = String(this.homeViewMode || "wide");
+      if (mode === "list") return null;
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return null;
+      if (this.feedGridDense) return null;
+      if (this.dualScreenActive) return null;
+      // Pure auto = the breakpoint ladder decides the columns AND the gap:
+      // the historic fixed boxes own the cover there, at every breakpoint.
+      if (d.columnsSource === "breakpoint" && d.gapSource === "auto") return null;
+      const cw = Number(this.feedContentWidthPx || this._feedVirtualContentWidth() || 0);
+      if (!(cw > 0)) return null;
+      const cols = Math.max(1, Number(d.columns) || 1);
+      const gap = Math.max(0, Number(d.gapPx || 0));
+      const cardW = Math.max(0, (cw - 48 - (cols - 1) * gap) / cols);
+      return Math.round(Math.min(1400, Math.max(150, cardW * 1.3)));
     },
     // The toolbar menu's chip state: normalized so a hand-edited config value
     // still highlights its nearest legal option instead of none.
@@ -1488,6 +1536,21 @@ export default {
     window.addEventListener("resize", this.onViewportResize, { passive: true });
     window.addEventListener("touchstart", this.markTouchInteraction, { passive: true });
     window.addEventListener("pointerdown", this.onPointerDownCapture, { passive: true });
+    // ZING-24 review #1/#2: observe the feed zone's own width -- the sidebar
+    // rail, the tablet drawer and the duo split move it without a window
+    // resize, and the dense threshold + adaptive cover height read it. The
+    // callback writes only when the rounded width actually moved (the
+    // element-observer rule from the lessons learned: observe the element,
+    // never poll, and guard for Node/SSR).
+    const zoneEl = this.$refs?.homeItemsZone;
+    if (typeof ResizeObserver === "function" && zoneEl) {
+      this._feedZoneRo = new ResizeObserver((entries) => {
+        const entry = entries && entries[0];
+        const w = Math.round(Number(entry?.contentRect?.width || 0));
+        if (w > 0 && w !== this.feedContentWidthPx) this.feedContentWidthPx = w;
+      });
+      this._feedZoneRo.observe(zoneEl);
+    }
   },
   activated() {
     this._pageActive = true;
@@ -1559,6 +1622,10 @@ export default {
     this.closeLongPressPicker(true);
     this._feedCoverWindow?.dispose();
     this._feedCoverWindow = null;
+    if (this._feedZoneRo) {
+      this._feedZoneRo.disconnect();
+      this._feedZoneRo = null;
+    }
     // ZING-16: zero-leak teardown of any pending anchor retry window.
     this._clearFeedAnchorRetry();
     // ZING-17: same for an in-flight preview landing.
@@ -1821,11 +1888,17 @@ export default {
       const d = this.feedGridDensity;
       const cols = Math.max(1, Number(d?.columns || 1));
       const gapPx = Math.max(0, Number(d?.gapPx || 0));
-      return {
+      const style = {
         gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
         columnGap: `${gapPx}px`,
         rowGap: `${gapPx}px`,
       };
+      // ZING-24 review #2: the adaptive cover height rides the container as a
+      // CSS variable; `.cover-ph` reads it with the historic 190/220px
+      // fallbacks, so auto mode and the duo keep the exact old geometry.
+      const coverH = Number(this.feedCoverHeightPx || 0);
+      if (coverH > 0) style["--feed-cover-h"] = `${coverH}px`;
+      return style;
     },
     // ZING-16: `localIndex` is the window-relative position used by the
     // virtual branch -- `visibleStartIndex` is always a row start, so the
@@ -1958,6 +2031,11 @@ export default {
         this.feedVirtualListOffsetTop = Math.max(0, zoneTop);
         this._stampFeedVirtualOffsetTop();
       }
+      // ZING-24 review #2: the zone's painted width is the cover/dense basis;
+      // the observer keeps it current between layout passes, this read covers
+      // the first frame and observer-less environments.
+      const zoneW = Math.round(Number(rect.width || 0));
+      if (zoneW > 0 && zoneW !== this.feedContentWidthPx) this.feedContentWidthPx = zoneW;
       this._scheduleFeedVirtualRowMeasure();
     },
     // The window's rows must have PAINTED once: a never-painted card answers
@@ -2064,7 +2142,10 @@ export default {
     },
     _maybeMeasureFeedVirtualRows() {
       if (!this._pageActive || this.feedPaged) return;
-      const stamp = `${this.feedVirtualLayoutKey}|${this.feedVirtualStartRow}|${this.feedVirtualEndRow}`;
+      // ZING-24 review #2: the adaptive cover height is row geometry too --
+      // when it moves (a density switch resizes the cover box) the stamp
+      // changes and the window remeasures its real row stride once.
+      const stamp = `${this.feedVirtualLayoutKey}|${this.feedVirtualStartRow}|${this.feedVirtualEndRow}|${this.feedCoverHeightPx ?? 0}`;
       if (stamp === this.feedVirtualMeasuredStamp) return;
       this.feedVirtualMeasuredStamp = stamp;
       this._scheduleFeedVirtualRowMeasure();

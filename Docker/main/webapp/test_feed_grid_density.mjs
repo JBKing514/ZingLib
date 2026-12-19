@@ -444,3 +444,115 @@ test("the dense rules tighten cards without touching the auto-mode look", () => 
   assert.match(denseBlock, /\.feed-grid-dense :deep\(\.home-card \.cat-badge\)/, "dense badges shrink");
   assert.match(denseBlock, /\.duo-feed-grid > :deep\(\.feed-grid-cell\)/, "the duo cell backup moved to the cells");
 });
+
+// ---------------------------------------------------------------------------
+// 5. Review round 1: the duo live-switch memo dep + the adaptive cover
+// ---------------------------------------------------------------------------
+
+test("both cell memos carry the duo per-panel dep -- and nothing else that churns off-duo", () => {
+  // ZING-24 review #1: `feedCellStyle` pins duo cards to per-panel tracks, so
+  // the cell memo MUST invalidate when `duoPerPanel` flips (a live density
+  // switch on ?duo=1 changes the mapping while every other dep stays equal --
+  // a memo hit would freeze the stale gridColumn/gridRow). Off the duo the
+  // value is the constant 2, so the scalar dep never invalidates there: the
+  // whole-table render budget is untouched.
+  const memos = [...dash.matchAll(/v-memo="\[([^\]]+)\]"/g)].map((m) => m[1]);
+  const cellMemos = memos.filter((m) => m.includes("dualScreenActive"));
+  assert.equal(cellMemos.length, 2, "both branches' cells carry one memo");
+  for (const memo of cellMemos) {
+    assert.match(memo, /feedGridDensity\.duoPerPanel$/,
+      "the per-panel dep is the LAST element and a SCALAR (not the density object)");
+    assert.doesNotMatch(memo, /feedGridDensity\b(?!\.duoPerPanel)/, "no whole-object dep");
+  }
+});
+
+test("the cover height scales with the card width only under explicit density", () => {
+  const body = sliceMethod(dash, "feedCoverHeightPx");
+  const run = (ctx) => {
+    const methods = runInNewContext(`(() => ({ ${body} }))()`, { Number, Math, String });
+    return methods.feedCoverHeightPx.call(ctx);
+  };
+  const density = (over = {}) => ({
+    columns: 4, gapPx: 12, gapTier: "standard", gapSource: "explicit",
+    columnsSource: "explicit", duoPerPanel: 2, auto: false, preset: "custom",
+    ...over,
+  });
+  // Pure auto keeps the historic fixed boxes: null = the CSS fallback owns it.
+  assert.equal(run({
+    homeViewMode: "wide", feedGridDensity: density({ columnsSource: "breakpoint", gapSource: "auto" }),
+    feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
+  }), null, "auto mode keeps 190/220px");
+  // Explicit 1 / 2 columns: the cover scales with the (very wide) card,
+  // at the portrait ratio, clamped at the 1400px ceiling instead of the old
+  // 190px letterbox.
+  const oneCol = run({
+    homeViewMode: "wide", feedGridDensity: density({ columns: 1, gapPx: 0 }),
+    feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
+  });
+  assert.equal(oneCol, 1400, "1 column: proportional cover, clamped at the ceiling");
+  const twoCol = run({
+    homeViewMode: "wide", feedGridDensity: density({ columns: 2, gapPx: 24 }),
+    feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
+  });
+  assert.equal(twoCol, 689, "2 columns: proportional cover (530px card * 1.3)");
+  // Mid densities stay inside the bounds and follow the width ladder.
+  const threeCol = run({
+    homeViewMode: "wide", feedGridDensity: density({ columns: 3, gapPx: 12 }),
+    feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
+  });
+  assert.equal(threeCol, Math.round(Math.min(1400, Math.max(150, ((1132 - 48 - 24) / 3) * 1.3))),
+    "3 columns: cardW * 1.3 inside the bounds");
+  const fiveCol = run({
+    homeViewMode: "wide", feedGridDensity: density({ columns: 5, gapPx: 4 }),
+    feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
+  });
+  assert.ok(fiveCol >= 150 && fiveCol <= 1400 && fiveCol > 190, `5 columns keep a portrait cover: ${fiveCol}`);
+  // The dense rule, the list view and the duo keep their own geometry.
+  assert.equal(run({
+    homeViewMode: "wide", feedGridDensity: density(), feedGridDense: true,
+    dualScreenActive: false, feedContentWidthPx: 700,
+  }), null, "dense owns the cover (aspect-ratio)");
+  assert.equal(run({
+    homeViewMode: "wide", feedGridDensity: density(), feedGridDense: false,
+    dualScreenActive: true, feedContentWidthPx: 1132,
+  }), null, "the duo keeps the fixed baseline");
+  assert.equal(run({
+    homeViewMode: "list", feedGridDensity: density(), feedGridDense: false,
+    dualScreenActive: false, feedContentWidthPx: 1132,
+  }), null, "list rows have no cover box");
+  // No measured width yet: the content-width fallback leads instead of NaN.
+  assert.ok(run({
+    homeViewMode: "wide", feedGridDensity: density({ columns: 3, gapPx: 12 }),
+    feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 0,
+    _feedVirtualContentWidth: () => 900,
+  }) > 0, "the fallback width still produces a cover");
+});
+
+test("the dense threshold reads the MEASURED zone width, not the window width", () => {
+  const body = sliceMethod(dash, "feedGridDense");
+  const run = (ctx) => {
+    const methods = runInNewContext(`(() => ({ ${body} }))()`, { Number, Math, String });
+    return methods.feedGridDense.call(ctx);
+  };
+  const d = { columns: 5, gapPx: 4, duoPerPanel: 2 };
+  // 1000px zone, 5 columns -> cardW 187 -> dense; 1400px -> cardW 267 -> not.
+  assert.equal(run({ feedGridDensity: d, feedContentWidthPx: 1000, _feedVirtualContentWidth: () => 1400 }), true);
+  assert.equal(run({ feedGridDensity: d, feedContentWidthPx: 1400, _feedVirtualContentWidth: () => 1400 }), false);
+  // Observer-less first frame: the content-width fallback still decides.
+  assert.equal(run({ feedGridDensity: d, feedContentWidthPx: 0, _feedVirtualContentWidth: () => 900 }), true);
+});
+
+test("the container publishes the cover variable and the CSS reads it with the historic fallbacks", () => {
+  const styleBody = sliceMethod(dash, "feedGridStyle");
+  assert.match(styleBody, /--feed-cover-h/, "the container publishes the cover height");
+  assert.match(styleBody, /feedCoverHeightPx/, "from the resolved cover height");
+  const css = read("./src/styles/app.css");
+  assert.match(css, /\.cover-ph \{[\s\S]{0,400}height: var\(--feed-cover-h, 190px\)/, "wide fallback = 190px");
+  assert.match(css, /\.home-card\.compact \.cover-ph \{\s*height: var\(--feed-cover-h, 220px\)/, "compact fallback = 220px");
+  // The row-measurement stamp follows the cover height (a cover switch must
+  // remeasure the real stride), and the zone observer is torn down cleanly.
+  const measure = dash.slice(dash.indexOf("_maybeMeasureFeedVirtualRows() {"), dash.indexOf("_maybeMeasureFeedVirtualRows() {") + 700);
+  assert.match(measure, /feedCoverHeightPx \?\? 0/, "the measurement stamp carries the cover height");
+  assert.match(dash, /_feedZoneRo\.observe\(zoneEl\)/, "the zone is observed");
+  assert.match(dash, /_feedZoneRo\.disconnect\(\)/, "and the observer is disconnected");
+});

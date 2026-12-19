@@ -188,7 +188,22 @@
                     :percent="itemProgressPercent(item)"
                     :title="t('home.progress.title', { percent: itemProgressPercent(item) })"
                   />
-                  <span class="text-truncate">{{ itemSubtitle(item) }}</span>
+                  <!-- ZING-23: the category capsule the grid card overlays on
+                       its cover joins the metadata line here too -- the same
+                       non-empty visibility rule and the same colour functions
+                       as FeedCard's cover badge, rendered as ONE lightweight
+                       inline span (no absolute positioning, no row-height
+                       change). The subtitle text drops its category segment
+                       (the badge spells it out), so time and page count keep
+                       the truncation budget on narrow screens. The reads stay
+                       in this render effect, so an in-place category edit
+                       still repaints the badge when the row is patched. -->
+                  <span
+                    v-if="categoryLabel(item)"
+                    class="cat-badge cat-badge-inline"
+                    :style="categoryBadgeStyle(item)"
+                  >{{ categoryLabel(item) }}</span>
+                  <span class="text-truncate">{{ itemSubtitle(item, true) }}</span>
                 </div>
               </template>
               <template #prepend>
@@ -312,7 +327,24 @@
                       :percent="itemProgressPercent(item)"
                       :title="t('home.progress.title', { percent: itemProgressPercent(item) })"
                     />
-                    <span class="text-truncate">{{ itemSubtitle(item) }}</span>
+                    <!-- ZING-23: the category capsule the grid card overlays on
+                         its cover joins the metadata line here too -- the same
+                         non-empty visibility rule and the same colour functions
+                         as FeedCard's cover badge, rendered as ONE lightweight
+                         inline span (no absolute positioning, no row-height
+                         change). The subtitle text drops its category segment
+                         (the badge spells it out), so time and page count keep
+                         the truncation budget on narrow screens. The reads stay
+                         in this render effect, so an in-place category edit
+                         still repaints the badge when the row is patched.
+                         This block mirrors the paged branch's subtitle
+                         exactly -- keep the two in sync. -->
+                    <span
+                      v-if="categoryLabel(item)"
+                      class="cat-badge cat-badge-inline"
+                      :style="categoryBadgeStyle(item)"
+                    >{{ categoryLabel(item) }}</span>
+                    <span class="text-truncate">{{ itemSubtitle(item, true) }}</span>
                   </div>
                 </template>
                 <template #prepend>

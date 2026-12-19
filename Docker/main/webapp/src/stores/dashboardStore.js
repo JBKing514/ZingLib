@@ -418,14 +418,25 @@ export const useDashboardStore = defineStore("dashboard", () => {
     return "";
   }
 
-  function itemSubtitle(item) {
+  /**
+   * The row's metadata subtitle.
+   *
+   * ZING-23: list rows render the category as a coloured badge beside the
+   * metadata line, so they pass `omitCategory` and the text keeps only
+   * source / time / page count -- the truncation budget on narrow screens
+   * goes to the info the badge does not carry. Folder text is unchanged
+   * (a folder is a container, not a categorised work). Grid cards
+   * (`FeedCard`), the tag-explore overlay and every other caller pass no
+   * flag and keep the old output verbatim.
+   */
+  function itemSubtitle(item, omitCategory = false) {
     if (String(item?.source || "") === "folder") {
       const c = Number(item?.meta?.folder_gallery_count || 0);
       return c > 0 ? `${_t("home.local.folder_item")} · ${c} ${_t("home.local.folder_galleries")}` : _t("home.local.folder_item");
     }
     const src = "Local";
     const epoch = item?.meta?.read_time || item?.meta?.posted || item?.meta?.date_added;
-    const cat = categoryLabel(item);
+    const cat = omitCategory ? "" : categoryLabel(item);
     const page = isLocalGalleryTab() && isLocalFolderMode() ? "" : pageCountText(item);
     return `${src} · ${formatEpoch(epoch)}${cat ? ` · ${cat}` : ""}${page ? ` · ${page}` : ""}`;
   }

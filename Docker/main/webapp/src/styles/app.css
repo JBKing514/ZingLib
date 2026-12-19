@@ -288,6 +288,26 @@ canvas {
   flex: 0 0 auto;
 }
 
+/* ZING-23: a list row has no cover to anchor the category capsule to, so the
+   inline variant rides the metadata line beside the progress capsule. It
+   keeps the cover badge's typography, radius and shadow -- everything
+   `.cat-badge` above declares except the absolute positioning -- so the
+   white-on-gradient text stays readable in light, dark and OLED themes.
+   Static and non-shrinking: the metadata span keeps the row's ellipsis
+   truncation while a long category name truncates inside the badge's own
+   width cap instead of squeezing the row or wrapping. Declared after
+   `.cat-badge` so the override wins at equal specificity. */
+.cat-badge-inline {
+  position: static;
+  right: auto;
+  bottom: auto;
+  flex: 0 0 auto;
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .cover-title-overlay {
   position: absolute;
   left: 0;

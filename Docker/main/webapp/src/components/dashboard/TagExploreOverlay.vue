@@ -52,7 +52,7 @@
               @set-rating="emit('set-rating', $event)"
               @hydrated="onPreviewHydrated"
               @image-error="emit('image-error', $event)"
-              @quick-add-tag="emit('quick-add-tag', $event)"
+              @meta-updated="onMetaUpdated"
             />
           </div>
 
@@ -214,6 +214,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getHomeTagSuggest, searchByText } from "../../api";
 import { getCategoryLabel } from "../../utils/categoryPresets";
+import { mergeMetaEditIntoItem } from "../../utils/metaEditMerge";
 import PreviewCard from "./PreviewCard.vue";
 
 const props = defineProps({
@@ -247,7 +248,7 @@ const emit = defineEmits([
   "set-rating",
   "hydrated",
   "image-error",
-  "quick-add-tag",
+  "meta-updated",
 ]);
 
 const open = computed({
@@ -594,6 +595,30 @@ function onPreviewHydrated(item) {
     return mergeHydratedItem(row, item);
   });
   emit("hydrated", item);
+}
+
+/**
+ * ZING-22: a PreviewCard edit-mode save landed inside the overlay. The overlay
+ * keeps its OWN search results (the feed behind it may not even contain these
+ * rows), so fold the deltas into the open preview and the result list here as
+ * well -- and pass the payload on to the page, which merges the feed row and
+ * re-points its own panes.
+ */
+function onMetaUpdated(payload) {
+  const arcid = String(payload?.arcid || "").trim();
+  const edit = (payload?.edit && typeof payload.edit === "object") ? payload.edit : null;
+  if (arcid && edit && edit.ok !== false) {
+    const ns = String(payload?.namespace || "").trim();
+    if (previewItem.value && String(previewItem.value?.arcid || "").trim() === arcid) {
+      previewItem.value = mergeMetaEditIntoItem(previewItem.value, { ...edit, namespace: ns });
+    }
+    items.value = (items.value || []).map((row) => (
+      String(row?.arcid || "").trim() === arcid
+        ? mergeMetaEditIntoItem(row, { ...edit, namespace: ns })
+        : row
+    ));
+  }
+  emit("meta-updated", payload);
 }
 
 async function onApplyTagFilter(payload) {

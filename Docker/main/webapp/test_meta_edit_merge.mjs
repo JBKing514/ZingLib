@@ -1,11 +1,13 @@
 // Round 59b: editing a gallery's metadata from the preview card must refresh
-// *that card*, not the dashboard.
+// *that card*, not the dashboard. ZING-22 moved the edit into the card's
+// in-place edit variant -- the merge contract below is unchanged, only the
+// page-level entry point is (`applyQuickTagDialog` -> `onPreviewMetaUpdated`).
 //
-// `applyQuickTagDialog` used to call `resetHomeFeed()`, which does refresh the
-// card -- by throwing away and re-fetching every other row, dropping the scroll
-// position and flickering the grid, for a change that touched one gallery.
-// The replacement folds the batch-update *deltas* into the row already on
-// screen, so this file pins the merge.
+// The old quick-add dialog used to call `resetHomeFeed()`, which does refresh
+// the card -- by throwing away and re-fetching every other row, dropping the
+// scroll position and flickering the grid, for a change that touched one
+// gallery. The replacement folds the batch-update *deltas* into the row
+// already on screen, so this file pins the merge.
 //
 // The row's derived fields matter here: the backend builds `tags` as
 // `base_tags + extras + user_tags` and `title` as `user_title || official_title`
@@ -136,30 +138,51 @@ test("an edit that names another row, or failed, changes nothing", () => {
   assert.equal(mergeMetaEditIntoItem(original, null), original, "as is a missing edit");
 });
 
+test("an explicit empty category clears the pill (ZING-22 clear_category)", () => {
+  // Every batch-update answer carries the server's resolved `category`, so an
+  // empty string there is an explicit clear: the card's pill must go, not keep
+  // the old one. An edit that says NOTHING about the category still keeps what
+  // the row resolved to (the backend falls back to `raw.eh_raw.category`).
+  const cleared = mergeMetaEditIntoItem(row(), {
+    arcid: "local-abc123", ok: true, added_user_tags: [], removed_user_tags: ["category:doujinshi"],
+    namespace: "other", category: "",
+  });
+  assert.ok(!cleared.tags.some(t => t.startsWith("category:")), "the tag is gone");
+  assert.equal(cleared.category, "", "and the pill is cleared, not kept");
+
+  const untouched = mergeMetaEditIntoItem(row(), {
+    arcid: "local-abc123", ok: true, added_user_tags: [], removed_user_tags: ["category:doujinshi"],
+    namespace: "other",
+  });
+  assert.equal(untouched.category, "doujinshi", "an edit silent about the category keeps the row's value");
+});
+
 // --- the wiring: the dashboard must not rebuild the feed -------------------
 
-test("the quick-add dialog patches the card instead of rebuilding the feed", () => {
+test("the edit-mode save handler patches the card instead of rebuilding the feed", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
-  const start = dash.indexOf("async applyQuickTagDialog() {");
+  const start = dash.indexOf("async onPreviewMetaUpdated(payload) {");
   assert.ok(start > 0, "the method is still there");
-  const body = dash.slice(start, dash.indexOf("quickTagTargetItem(arcid) {", start));
+  const body = dash.slice(start, dash.indexOf("findMetaTargetItem(arcid) {", start));
 
   assert.match(body, /mergeMetaEditIntoItem\(/, "the deltas are folded in");
   assert.match(body, /this\.patchHomeItem\(merged\);/, "and pushed into the feed states through the store");
-  assert.match(body, /res\?\.rows/, "using the deltas the endpoint returned");
-  // The regression: a whole-feed rebuild must no longer be the normal path.
-  const eagerReset = /await this\.resetHomeFeed\(\);\s*this\.refreshOpenPreviewFromFeed\(\);/.exec(body);
-  assert.ok(
-    !eagerReset || body.indexOf("} else {") < eagerReset.index,
-    "resetHomeFeed is only reached on the fallback branch, never on the happy path",
-  );
-  assert.match(body, /const ns = normalizeNamespaceKey/, "the namespace is still normalised for the merge");
+  assert.match(body, /payload\?\.edit/, "using the deltas the endpoint returned");
+  assert.match(body, /this\.refreshOpenPreviewFromArcids\(arcid\);/, "and the open panes are re-pointed at the patched row");
+  // The regression: a whole-feed rebuild must no longer be the normal path --
+  // it sits behind the "no target / refused edit" guard, never on the happy path.
+  const guardAt = body.indexOf("if (!arcid || !edit || edit.ok === false || !target) {");
+  const resetAt = body.indexOf("await this.resetHomeFeed();");
+  const mergeAt = body.indexOf("this.patchHomeItem(merged);");
+  assert.ok(guardAt >= 0, "the guard branch exists");
+  assert.ok(resetAt > guardAt, "the rebuild sits inside the guard branch");
+  assert.ok(mergeAt > resetAt, "the happy path merges after the guard, without rebuilding");
 });
 
 test("the touched card is re-pointed, and the fallback still exists", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.match(dash, /refreshOpenPreviewFromArcids\(arcid\) \{/, "a single-card refresh helper");
-  assert.match(dash, /quickTagTargetItem\(arcid\) \{/, "and a lookup that finds the on-screen row");
+  assert.match(dash, /findMetaTargetItem\(arcid\) \{/, "and a lookup that finds the on-screen row");
   // The fallback matters: if the row cannot be found or the server refused the
   // edit, showing a stale card is worse than paying for a rebuild.
   assert.match(dash, /await this\.resetHomeFeed\(\);/, "the rebuild is still reachable as a fallback");

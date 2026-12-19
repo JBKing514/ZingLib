@@ -89,14 +89,14 @@ test("the component wires the resolver into the action-row class", () => {
   );
 });
 
-test("the row keeps ONE DOM order the edit slot slots into (feat 5/7)", () => {
-  // 开始阅读 -> 继续 -> 收藏 -> [编辑位] -> 删除: every mirror branch is a
-  // visual flip, so inserting the edit button between favorite and delete is
-  // the only ordering work feat 5/7 has to do.
+test("the row keeps ONE DOM order and the edit slot is filled (feat 5/7)", () => {
+  // 开始阅读 -> 继续 -> 收藏 -> 编辑 -> 删除: every mirror branch is a visual
+  // flip, so ZING-22's edit button sits between favorite and delete -- the
+  // only ordering work the reserved slot ever needed.
   const rowAt = CARD.indexOf('class="preview-actions-row');
   assert.ok(rowAt > 0, "action row must exist");
   const row = CARD.slice(rowAt, CARD.indexOf("</div>", CARD.indexOf("mdi-delete-outline", rowAt)));
-  const order = ["reader.start", "reader.resume_at", "home.favorite.", "common.delete"].map((key) => {
+  const order = ["reader.start", "reader.resume_at", "home.favorite.", "home.preview.edit", "common.delete"].map((key) => {
     const at = row.indexOf(`t('${key}`);
     assert.ok(at >= 0, `button for ${key} must stay in the action row`);
     return at;
@@ -104,7 +104,7 @@ test("the row keeps ONE DOM order the edit slot slots into (feat 5/7)", () => {
   for (let i = 1; i < order.length; i += 1) {
     assert.ok(order[i] > order[i - 1], "DOM order must stay start -> resume -> favorite -> delete");
   }
-  assert.match(CARD, /feat 5\/7 编辑位/, "the reserved edit slot must be documented at the row");
+  assert.match(CARD, /feat 5\/7/, "the reserved edit slot must stay documented at the row");
 });
 
 test("the mirror CSS docks the row right without touching sizing", () => {

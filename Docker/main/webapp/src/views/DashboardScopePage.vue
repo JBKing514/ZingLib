@@ -497,7 +497,7 @@
                 @set-rating="setItemRating"
                 @hydrated="onPreviewHydrated"
                 @image-error="onImageError"
-                @quick-add-tag="openQuickTagDialog"
+                @meta-updated="onPreviewMetaUpdated"
               />
             </v-card>
           </div>
@@ -547,72 +547,11 @@
                   @set-rating="setItemRating"
                   @hydrated="onPreviewHydrated"
                   @image-error="onImageError"
-                  @quick-add-tag="openQuickTagDialog"
+                  @meta-updated="onPreviewMetaUpdated"
                 />
               </div>
             </div>
           </transition>
-
-          <v-dialog v-model="quickTagDialogOpen" max-width="560" :persistent="quickTagSaving" :z-index="3200">
-            <v-card class="pa-4" variant="flat">
-              <div class="text-subtitle-2 mb-2">{{ t('home.preview.quick_add_tag') }}</div>
-              <!-- Left: namespace. Right: value + suggestions. The namespace is a
-                   separate control, so the typed text is the tag value itself. -->
-              <div class="quick-tag-composer">
-                <v-select
-                  v-model="quickTagNs"
-                  :items="quickTagNamespaceOptions()"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  :label="t('tools.metadata_editor.tag_namespace')"
-                  class="quick-tag-ns"
-                  @update:model-value="onQuickTagNamespaceChange"
-                />
-                <v-text-field
-                  v-model="quickTagSearch"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  clearable
-                  :label="t('tools.metadata_editor.tag_input')"
-                  class="quick-tag-input"
-                  @keydown.enter.prevent="commitQuickTag"
-                  @update:model-value="onQuickTagSearch"
-                />
-                <v-btn class="quick-tag-add" size="small" variant="tonal" :disabled="!String(quickTagSearch || '').trim()" @click="commitQuickTag">{{ t('tools.metadata_editor.tag_add') }}</v-btn>
-              </div>
-              <div v-if="quickTagSuggest.length" class="d-flex flex-wrap ga-1 mt-2">
-                <v-chip
-                  v-for="label in quickTagSuggest"
-                  :key="`quick-sug-${label}`"
-                  size="x-small"
-                  variant="text"
-                  class="tag-suggest-chip"
-                  @mousedown.prevent
-                  @click.stop="pickQuickTagSuggestion(label)"
-                >{{ label }}</v-chip>
-              </div>
-              <div v-else-if="String(quickTagSearch || '').trim()" class="text-caption text-medium-emphasis mt-2">
-                {{ t('tools.metadata_editor.tag_no_candidate') }}
-              </div>
-              <div class="d-flex flex-wrap ga-1 mt-2 quick-tag-staged">
-                <v-chip
-                  v-for="tag in quickTagInput"
-                  :key="`quick-tmp-${tag}`"
-                  size="small"
-                  variant="tonal"
-                  closable
-                  @click:close="removeQuickTag(tag)"
-                >{{ displayQuickTag(tag) }}</v-chip>
-                <span v-if="!quickTagInput.length" class="text-caption text-medium-emphasis">{{ t('home.preview.quick_add_tag_hint') }}</span>
-              </div>
-              <div class="d-flex justify-end ga-2 mt-2">
-                <v-btn variant="text" :disabled="quickTagSaving" @click="closeQuickTagDialog">{{ t('home.favorite.dialog.cancel') }}</v-btn>
-                <v-btn color="primary" :loading="quickTagSaving" @click="applyQuickTagDialog">{{ t('home.favorite.dialog.confirm') }}</v-btn>
-              </div>
-            </v-card>
-          </v-dialog>
 
           <v-dialog v-model="deleteDialogOpen" max-width="560" :z-index="3200">
             <v-card class="pa-4" variant="flat">
@@ -801,7 +740,7 @@
             @set-rating="setItemRating"
             @hydrated="onPreviewHydrated"
             @image-error="onImageError"
-            @quick-add-tag="openQuickTagDialog"
+            @meta-updated="onPreviewMetaUpdated"
           />
 
           <v-dialog v-model="localSortOpen" class="home-sort-overlay" content-class="home-sort-content" max-width="520" :z-index="3200">
@@ -834,7 +773,6 @@ import { markRaw, reactive } from "vue";
 import { useDashboardStore } from "../stores/dashboardStore";
 import { useLayoutStore } from "../stores/layoutStore";
 import { useReaderQueueStore } from "../stores/readerQueueStore";
-import { useSettingsStore } from "../stores/settingsStore";
 import { useToastStore } from "../stores/useToastStore";
 import { useUploadDialogStore } from "../stores/uploadDialogStore";
 import { useDualScreen } from "../composables/useDualScreen";
@@ -855,18 +793,8 @@ import {
   writeFeedScroll,
 } from "../utils/feedScrollMemory";
 import {
-  batchUpdateLocalMeta,
   deleteLocalGallery,
-  getHomeTagSuggest,
 } from "../api";
-import {
-  BUILTIN_NAMESPACE_DEFS,
-  getNamespaceDisplayLabel,
-  normalizeNamespaceKey,
-  normalizeUserTagInput,
-  stripUserTagMarker,
-  tagSuggestLabels,
-} from "../utils/tagNamespaces";
 import { getCategoryLabel } from "../utils/categoryPresets";
 import { mergeMetaEditIntoItem } from "../utils/metaEditMerge";
 import { galleryPickerLayout } from "../utils/galleryPickerLayout";
@@ -1015,16 +943,6 @@ export default {
       _hoverOpenDelayMs: 500,
       _hoverInsidePreview: false,
       _hoverTargetRect: null,
-      quickTagDialogOpen: false,
-      quickTagItem: null,
-      // Two-part composer, mirroring the metadata editor: the namespace comes
-      // from a dropdown and the text box only ever holds a tag value.
-      quickTagNs: "other",
-      quickTagSearch: "",
-      quickTagInput: [],
-      quickTagSuggest: [],
-      quickTagSaving: false,
-      quickTagSuggestSeq: 0,
       tempMobileItem: null,
       isTouchInteraction: false,
       viewportWidth: 0,
@@ -1568,13 +1486,6 @@ export default {
         this.applyRouteScopedTab();
         this.syncMobilePreviewFromRoute();
       },
-    },
-    quickTagDialogOpen(val) {
-      if (!val) this.quickTagSuggestSeq += 1;
-      if (!val && this.showDesktopHoverPreview) {
-        this.showDesktopHoverPreview = false;
-        this.desktopHoverPreviewItem = null;
-      }
     },
     showMobilePreview(next) {
       if (next) {
@@ -3283,7 +3194,7 @@ export default {
       // Overlays own the screen: a refresh behind an open pane would reset the
       // rows the pane points at.
       if (this.showMobilePreview || this.showDesktopHoverPreview || this.tagExploreOpen
-        || this.quickTagDialogOpen || this.longPressPickerOpen) return false;
+        || this.longPressPickerOpen) return false;
       // An anchor mid-flight owns the feed's place: refreshing now would reset
       // the very rows the anchor will restore against.
       if (this._feedAnchorForCurrentFeed()) return false;
@@ -3308,7 +3219,7 @@ export default {
       // holding a deep saved offset, an open overlay or an in-flight anchor
       // must not be reset to page one by the switch itself.
       if (this.showMobilePreview || this.showDesktopHoverPreview || this.tagExploreOpen
-        || this.quickTagDialogOpen || this.longPressPickerOpen) return false;
+        || this.longPressPickerOpen) return false;
       const anchor = this._feedAnchor;
       if (anchor && anchor.feedKey === this._feedScrollKeyFor(nextTab)) return false;
       return Number(readFeedScroll(this._feedScrollKeyFor(nextTab))) <= AUTO_REFRESH_TOP_SLOP;
@@ -3452,7 +3363,7 @@ export default {
       this._hoverPendingPos = null;
       if (this._hoverLeaveTimer) clearTimeout(this._hoverLeaveTimer);
       this._hoverLeaveTimer = setTimeout(() => {
-        if (!this._hoverInsidePreview && !this.quickTagDialogOpen) {
+        if (!this._hoverInsidePreview) {
           this.showDesktopHoverPreview = false;
           this.desktopHoverPreviewItem = null;
         }
@@ -3467,10 +3378,8 @@ export default {
     },
     onGhostPreviewLeave() {
       this._hoverInsidePreview = false;
-      if (!this.quickTagDialogOpen) {
-        this.showDesktopHoverPreview = false;
-        this.desktopHoverPreviewItem = null;
-      }
+      this.showDesktopHoverPreview = false;
+      this.desktopHoverPreviewItem = null;
     },
     positionDesktopHoverPreview(event = null) {
       let rect = this._hoverTargetRect;
@@ -3558,160 +3467,38 @@ export default {
         // store/api layer handles error text elsewhere
       }
     },
-    customNamespaceDefs() {
-      const settingsStore = useSettingsStore();
-      return Array.isArray(settingsStore?.customNamespaceDefs) ? settingsStore.customNamespaceDefs : [];
-    },
-    // Every namespace the quick-add picker can offer: built-ins plus the custom
-    // ones defined in settings.
-    quickTagNamespaceOptions() {
-      const custom = this.customNamespaceDefs();
-      const out = [];
-      const seen = new Set();
-      const push = (rawKey) => {
-        const key = normalizeNamespaceKey(rawKey, { fallbackToOther: false });
-        if (!key || seen.has(key)) return;
-        seen.add(key);
-        out.push({ title: getNamespaceDisplayLabel(key, this.t, custom), value: key });
-      };
-      for (const def of BUILTIN_NAMESPACE_DEFS) push(def?.key);
-      for (const def of custom || []) push(def?.key);
-      return out;
-    },
     categoryLabelFor(cat) {
       return getCategoryLabel(cat, this.t);
     },
-    displayQuickTag(tag) {
-      return stripUserTagMarker(tag);
-    },
-    // Switching namespace invalidates the suggestion list: it was filtered to
-    // the old namespace on purpose.
-    onQuickTagNamespaceChange(v) {
-      this.quickTagSuggestSeq += 1;
-      this.quickTagNs = normalizeNamespaceKey(v || "other", { fallbackToOther: true }) || "other";
-      this.quickTagSuggest = [];
-      const kw = String(this.quickTagSearch || "").trim();
-      if (kw) this.onQuickTagSearch(kw);
-    },
     /**
-     * Enter (or the add button) turns the box contents into a tag.
+     * ZING-22: a PreviewCard edit-mode save landed.
      *
-     * The namespace is a separate control, so the typed text IS the value -- a
-     * phrase that matched no suggestion is added just the same. An explicit
-     * `ns:value` (e.g. a cross-namespace suggestion) is honored as-is; the
-     * picked namespace is only the fallback.
+     * Same contract as the retired quick-add dialog's apply: fold the
+     * batch-update deltas into the row already on screen (a single-card refresh
+     * that keeps the scroll position), and re-point every open pane at the
+     * patched row. A whole-feed reset stays reachable ONLY as the fallback for
+     * a row nobody can find or a refused edit -- the happy path must never
+     * rebuild the grid.
      */
-    commitQuickTag() {
-      const label = String(this.quickTagSearch || "").trim();
-      if (!label) return;
-      const ns = normalizeNamespaceKey(this.quickTagNs, { fallbackToOther: true }) || "other";
-      const full = normalizeUserTagInput(label, { fallbackNs: ns });
-      if (!full) return;
-      this.quickTagSuggestSeq += 1;
-      const next = Array.isArray(this.quickTagInput) ? this.quickTagInput : [];
-      if (!next.some((x) => String(x).toLowerCase() === full.toLowerCase())) {
-        this.quickTagInput = [...next, full];
-      }
-      this.quickTagSearch = "";
-      this.quickTagSuggest = [];
-    },
-    pickQuickTagSuggestion(label) {
-      this.quickTagSearch = String(label || "").trim();
-      this.commitQuickTag();
-    },
-    removeQuickTag(tag) {
-      const key = String(tag || "").toLowerCase();
-      this.quickTagInput = (this.quickTagInput || []).filter((x) => String(x).toLowerCase() !== key);
-    },
-    openQuickTagDialog(item) {
-      const it = item || null;
-      if (String(it?.source || "") !== "works") return;
-      if (!String(it?.arcid || "").trim()) return;
-      this.quickTagSuggestSeq += 1;
-      this.quickTagItem = it;
-      this.quickTagNs = "other";
-      this.quickTagInput = [];
-      this.quickTagSearch = "";
-      this.quickTagSuggest = [];
-      this.quickTagDialogOpen = true;
-      this._hoverInsidePreview = true;
-      this.showDesktopHoverPreview = false;
-      this.desktopHoverPreviewItem = null;
-    },
-    closeQuickTagDialog() {
-      this.quickTagSuggestSeq += 1;
-      this.quickTagDialogOpen = false;
-      this.quickTagSaving = false;
-      this.quickTagItem = null;
-      this.quickTagNs = "other";
-      this.quickTagInput = [];
-      this.quickTagSearch = "";
-      this.quickTagSuggest = [];
-      this._hoverInsidePreview = false;
-    },
-    async onQuickTagSearch(q) {
-      const seq = ++this.quickTagSuggestSeq;
-      const kw = String(q || "").trim();
-      if (!kw) {
-        this.quickTagSuggest = [];
+    async onPreviewMetaUpdated(payload) {
+      const arcid = String(payload?.arcid || "").trim();
+      const edit = (payload?.edit && typeof payload.edit === "object") ? payload.edit : null;
+      const ns = String(payload?.namespace || "").trim();
+      const target = arcid ? this.findMetaTargetItem(arcid) : null;
+      if (!arcid || !edit || edit.ok === false || !target) {
+        // The row vanished from every feed state, or the server refused it:
+        // fall back to the feed so the pane is not shown a stale card.
+        await this.resetHomeFeed();
+        this.refreshOpenPreviewFromFeed();
         return;
       }
-      // Suggestions are fetched per keystroke, so a slow early reply must not
-      // overwrite the list a later one produced.
-      const ns = this.quickTagNs;
-      try {
-        const res = await getHomeTagSuggest({ q: kw, limit: 20, ui_lang: String(this.config?.DATA_UI_LANG || "zh") });
-        if (seq !== this.quickTagSuggestSeq) return;
-        this.quickTagSuggest = tagSuggestLabels(Array.isArray(res?.items) ? res.items : [], ns);
-      } catch {
-        if (seq !== this.quickTagSuggestSeq) return;
-        this.quickTagSuggest = [];
-      }
+      const merged = mergeMetaEditIntoItem(target, { ...edit, namespace: ns });
+      this.patchHomeItem(merged);
+      this.refreshOpenPreviewFromArcids(arcid);
     },
-    async applyQuickTagDialog() {
-      const arcid = String(this.quickTagItem?.arcid || "").trim();
-      if (!arcid) {
-        this.closeQuickTagDialog();
-        return;
-      }
-      this.commitQuickTag();
-      const add = (this.quickTagInput || []).filter(Boolean);
-      if (!add.length) {
-        this.closeQuickTagDialog();
-        return;
-      }
-      const ns = normalizeNamespaceKey(this.quickTagNs, { fallbackToOther: true }) || "other";
-      this.quickTagSaving = true;
-      try {
-        const res = await batchUpdateLocalMeta({ arcids: [arcid], namespace: ns, add_user_tags: add, remove_user_tags: [], clear_user_title: false });
-        this.quickTagItem = null;
-        this.closeQuickTagDialog();
-        // Refresh *this card only*. Re-running the whole feed would also refresh
-        // it, but it re-fetches every other row, drops the scroll position and
-        // flickers the grid for a change that touched one gallery -- which is not
-        // what "edit this card's metadata" should cost. The endpoint answers with
-        // the deltas it applied, so they are folded into the row already on screen.
-        const edit = (Array.isArray(res?.rows) ? res.rows : []).find(
-          (r) => String(r?.arcid || "").trim() === arcid,
-        );
-        if (edit && edit.ok !== false) {
-          const merged = mergeMetaEditIntoItem(this.quickTagTargetItem(arcid), { ...edit, namespace: ns });
-          this.patchHomeItem(merged);
-          this.refreshOpenPreviewFromArcids(arcid);
-        } else {
-          // The row was not the one we thought, or the server refused it: fall
-          // back to the feed so the user is not shown a stale card.
-          await this.resetHomeFeed();
-          this.refreshOpenPreviewFromFeed();
-        }
-      } catch (e) {
-        this.quickTagSaving = false;
-        useToastStore().open(String(e?.response?.data?.detail || e), "warning");
-      }
-    },
-    // The row the quick-add dialog was opened for, looked up across the feed
-    // states. Used to merge the edit back into the exact snapshot on screen.
-    quickTagTargetItem(arcid) {
+    // The row a metadata edit targets, looked up across the feed states. Used
+    // to merge the edit back into the exact snapshot on screen.
+    findMetaTargetItem(arcid) {
       const key = String(arcid || "").trim();
       if (!key) return null;
       const own = Array.isArray(this.activeHomeState?.items) ? this.activeHomeState.items : [];
@@ -3732,7 +3519,7 @@ export default {
     refreshOpenPreviewFromArcids(arcid) {
       const key = String(arcid || "").trim();
       if (!key) return;
-      const hit = this.quickTagTargetItem(key)
+      const hit = this.findMetaTargetItem(key)
         || (this.$refs.previewCard?.item && String(this.$refs.previewCard.item.arcid || "").trim() === key
           ? this.$refs.previewCard.item
           : null);
@@ -3773,7 +3560,6 @@ export default {
       this.localSortOpen = false;
       this.favoriteDialogOpen = false;
       this.deleteDialogOpen = false;
-      this.quickTagDialogOpen = false;
       this.tagExploreOpen = false;
       this.tagExploreSeedTag = "";
       const hasPv = this.useRoutePreview && !!String(this.$route?.query?.pv || "").trim();
@@ -4743,31 +4529,6 @@ export default {
   }
 }
 
-/* Keep both fields usable on narrow phones; the action gets its own row. */
-.quick-tag-composer {
-  display: grid;
-  grid-template-columns: clamp(96px, 38%, 132px) minmax(0, 1fr);
-  gap: 8px;
-  align-items: start;
-}
-
-.quick-tag-ns {
-  min-width: 0;
-}
-
-.quick-tag-input {
-  min-width: 0;
-}
-
-.quick-tag-add {
-  grid-column: 2;
-  justify-self: end;
-}
-
-.tag-suggest-chip {
-  border: 1px solid rgba(148, 163, 184, 0.5);
-}
-
 /* Dual-screen header: the controls form one band across the hinge instead of
    crowding into the left panel and leaving the right one empty.
 
@@ -4919,11 +4680,6 @@ export default {
    not the old flex basis that overflowed by one gap and collapsed to one. */
 .duo-feed-left {
   max-width: calc(var(--duo-left-width, 100%) - 48px);
-}
-
-/* Keeps the staged-tag strip from collapsing the dialog when it is empty. */
-.quick-tag-staged {
-  min-height: 32px;
 }
 
 </style>

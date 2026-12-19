@@ -193,14 +193,15 @@ test("a hydrated row is folded into the open preview instead of calling a ghost"
   assert.match(store, /items: \(stateRef\.value\?\.items \|\| \[\]\)\.map\(/, "patch by rebuilding the rows");
 });
 
-test("a quick-tag edit re-points the open pane at the new row", () => {
+test("an edit-mode save re-points the open pane at the new row", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
-  const apply = dash.slice(dash.indexOf("async applyQuickTagDialog() {"), dash.indexOf("onPreviewApplyTagFilter(payload) {"));
+  const apply = dash.slice(dash.indexOf("async onPreviewMetaUpdated(payload) {"), dash.indexOf("findMetaTargetItem(arcid) {"));
 
-  // The dialog holds `quickTagItem` -- a snapshot from before the edit -- and the
-  // pane holds `tempMobileItem`, which shadows the feed. Both must be refreshed
-  // once the write lands, or the card keeps showing what the user just changed.
-  assert.match(apply, /await this\.resetHomeFeed\(\)/, "the write is followed by a feed reload");
+  // The pane holds `tempMobileItem`, which shadows the feed. Both the patched
+  // row and the pane must follow the edit, or the card keeps showing what the
+  // user just changed.
+  assert.match(apply, /this\.refreshOpenPreviewFromArcids\(arcid\);/, "the happy path re-points the pane at the patched row");
+  assert.match(apply, /await this\.resetHomeFeed\(\)/, "the fallback branch reloads the feed");
   assert.match(apply, /this\.refreshOpenPreviewFromFeed\(\)/, "and the open pane is re-resolved");
 
   const refresh = dash.slice(dash.indexOf("refreshOpenPreviewFromFeed() {"), dash.indexOf("async onPreviewApplyTagFilter(payload) {"));

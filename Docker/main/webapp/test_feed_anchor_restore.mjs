@@ -233,7 +233,6 @@ function makePage(options = {}) {
     showDesktopHoverPreview: false,
     tagExploreOpen: false,
     tagExploreSeedTag: "",
-    quickTagDialogOpen: false,
     longPressPickerOpen: false,
     feedPaged: false,
     feedPage: 1,
@@ -466,7 +465,7 @@ test("a stale feed is only refreshed from the top with nothing in the way", () =
 
   for (const flag of [
     "showMobilePreview", "showDesktopHoverPreview", "tagExploreOpen",
-    "quickTagDialogOpen", "longPressPickerOpen",
+    "longPressPickerOpen",
   ]) {
     state.y = 0;
     state.refreshCalls.length = 0;

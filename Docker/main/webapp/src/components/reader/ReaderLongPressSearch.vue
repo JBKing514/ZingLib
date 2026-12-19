@@ -98,6 +98,7 @@
             @apply-tag-filter="onTagClick"
             @set-rating="setRating"
             @hydrated="onHydrated"
+            @meta-updated="onMetaUpdated"
           />
         </v-card>
       </v-dialog>
@@ -111,6 +112,7 @@ import { useRouter } from "vue-router";
 import { postHomeFavoriteToggle, postHomeRatingSet, searchByImageUpload } from "../../api";
 import { useLayoutStore } from "../../stores/layoutStore";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { mergeMetaEditIntoItem } from "../../utils/metaEditMerge";
 import PreviewCard from "../dashboard/PreviewCard.vue";
 
 const props = defineProps({
@@ -263,6 +265,26 @@ function onHydrated(row) {
       return it;
     });
   }
+}
+
+/**
+ * ZING-22: a PreviewCard edit-mode save landed inside this dialog. The search
+ * results here are their own snapshots, so fold the batch-update deltas into
+ * the open preview and the result list -- otherwise the card keeps showing the
+ * tags/title the user just edited away.
+ */
+function onMetaUpdated(payload) {
+  const arcid = String(payload?.arcid || "").trim();
+  const edit = (payload?.edit && typeof payload.edit === "object") ? payload.edit : null;
+  if (!arcid || !edit || edit.ok === false) return;
+  const ns = String(payload?.namespace || "").trim();
+  const merge = (it) => (
+    it && String(it?.arcid || "").trim() === arcid
+      ? mergeMetaEditIntoItem(it, { ...edit, namespace: ns })
+      : it
+  );
+  selectedItem.value = merge(selectedItem.value);
+  resultItems.value = (resultItems.value || []).map(merge);
 }
 
 async function getCurrentImageFile() {

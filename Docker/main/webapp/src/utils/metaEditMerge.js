@@ -35,7 +35,7 @@ function tagKey(value) {
  * arrive in either shape. Matching only the exact string would leave the old
  * spelling behind, and the card would appear to gain a tag it already had.
  */
-function tagVariants(value) {
+export function tagVariants(value) {
   const s = String(value ?? "").trim();
   if (!s) return [];
   const out = new Set([tagKey(s)]);
@@ -112,16 +112,19 @@ export function mergeMetaEditIntoItem(item, edit) {
     next.title = nextUserTitle || String(item.official_title || "").trim();
   }
 
-  // The category pill is read off the `category:<x>` tag. When a rewrite leaves
-  // no such tag the row keeps the category it already resolved to, because the
-  // backend falls back to `raw.eh_raw.category` (`_category_from_tags(tags,
-  // _raw_category(row))`) -- clearing the field here would show a blank pill the
-  // next feed load would fill back in.
+  // The category pill is read off the `category:<x>` tag first. Otherwise the
+  // edit's OWN `category` field wins when present: every batch-update answer
+  // carries the server's resolved `next_category`, so an empty string there is
+  // an explicit clear (ZING-22's `clear_category` must empty the pill on the
+  // card, not leave the old one behind). Only an edit that says nothing about
+  // the category keeps what the row already resolved to -- the backend falls
+  // back to `raw.eh_raw.category` (`_category_from_tags(tags, _raw_category(row))`),
+  // and an invented empty category would be a pessimistic guess.
   const catTag = nextTags.find((t) => tagKey(t).startsWith("category:"));
   if (catTag) {
     next.category = tagKey(catTag).slice("category:".length);
-  } else if (Object.prototype.hasOwnProperty.call(edit, "category") && String(edit.category || "").trim()) {
-    next.category = String(edit.category).trim().toLowerCase();
+  } else if (Object.prototype.hasOwnProperty.call(edit, "category")) {
+    next.category = String(edit.category || "").trim().toLowerCase();
   }
 
   return next;

@@ -63,11 +63,12 @@
 
 
     <!-- ZING-21: the action row mirrors with the handedness setting. The DOM
-         order stays 开始阅读 -> 从第N页继续 -> 收藏 -> [feat 5/7 编辑位] -> 删除;
+         order stays 开始阅读 -> 从第N页继续 -> 收藏 -> 编辑 -> 删除 (the edit
+         slot feat 5/7 reserved is now filled -- ZING-22);
          `preview-actions-mirror` flips only the VISUAL order (row-reverse), so
-         inserting the edit button between favorite and delete adapts every
-         layout automatically -- no per-layout ordering work. -->
-    <div class="preview-actions-row d-flex ga-2 mb-2 flex-wrap" :class="{ 'preview-actions-mirror': actionsRowMirror }">
+         the edit button between favorite and delete adapts every layout
+         automatically -- no per-layout ordering work. -->
+    <div v-if="!editMode" class="preview-actions-row d-flex ga-2 mb-2 flex-wrap" :class="{ 'preview-actions-mirror': actionsRowMirror }">
       <v-btn
         v-if="canStartReader"
         size="small"
@@ -92,6 +93,19 @@
         :prepend-icon="isFavorited ? 'mdi-star' : 'mdi-star-outline'"
         @click.stop="emit('favorite-toggle', item)"
       >{{ isFavorited ? t('home.favorite.on') : t('home.favorite.off') }}</v-btn>
+      <!-- ZING-22: the edit button -- only local works, and only between
+           favorite and delete, so the ZING-21 mirror rules place it in every
+           layout without any ordering work. It swaps the card into its
+           in-place edit variant (the form mounts behind `v-if="editMode"`, so
+           the browse state keeps its first-frame node budget). -->
+      <v-btn
+        v-if="canEditItem"
+        size="small"
+        color="secondary"
+        variant="tonal"
+        prepend-icon="mdi-pencil-outline"
+        @click.stop="onEditClick"
+      >{{ t('home.preview.edit') }}</v-btn>
       <v-btn
         v-if="allowDeleteLocal && String(item?.source || '') === 'works'"
         size="small"
@@ -102,8 +116,19 @@
       >{{ t('common.delete') }}</v-btn>
     </div>
 
-    <div v-if="item?.category" class="text-caption text-medium-emphasis mb-1">{{ item.category }}</div>
-    <div class="mb-2">
+    <!-- ZING-22: the edit variant replaces the browse sections in place -- the
+         cover, the title and the rating stay visible, the action row / category
+         / tag strip / thumb grid give way to the editor form. -->
+    <PreviewCardMetaEditor
+      v-if="editMode"
+      :item="item"
+      :t="t"
+      @cancel="exitEditMode"
+      @saved="onEditorSaved"
+    />
+
+    <div v-if="item?.category && !editMode" class="text-caption text-medium-emphasis mb-1">{{ item.category }}</div>
+    <div v-if="!editMode" class="mb-2">
       <div v-for="group in groupedDisplayTags" :key="`${item?.id}-${group.key}`" class="tag-namespace-row" :class="{ 'tag-namespace-row-no-pill': !group.label }">
         <span v-if="group.label" class="tag-namespace-pill" :style="group.pillStyle">{{ group.label }}</span>
         <div class="tag-chip-list">
@@ -118,21 +143,9 @@
           >{{ row.label }}</v-chip>
         </div>
       </div>
-      <div v-if="String(item?.source || '') === 'works'" class="tag-quick-add-row">
-        <v-chip
-          size="x-small"
-          class="mr-1 mb-1 dashed-add-btn"
-          variant="outlined"
-          @mousedown.stop.prevent
-          @click.stop.prevent="onQuickAddChipClick"
-        >
-          <v-icon size="small" class="mr-1">mdi-plus</v-icon>
-          {{ t('home.preview.quick_add_tag') }}
-        </v-chip>
-      </div>
     </div>
 
-    <div v-if="renderedThumbSlots.length || thumbLoading || initialThumbLoading" class="preview-thumb-grid mt-2">
+    <div v-if="!editMode && (renderedThumbSlots.length || thumbLoading || initialThumbLoading)" class="preview-thumb-grid mt-2">
       <button
         v-for="th in renderedThumbSlots"
         :key="`${item?.id}-p-${th.page}-${th.__placeholder ? 'ph' : 'ok'}`"
@@ -174,6 +187,7 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } fro
 import { getReaderManifest } from "../../api";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { usePreviewProgressStore } from "../../stores/previewProgressStore";
+import PreviewCardMetaEditor from "./PreviewCardMetaEditor.vue";
 import {
   getNamespaceColor,
   getNamespaceDisplayLabel,
@@ -200,7 +214,7 @@ const props = defineProps({
   actionLayoutContext: { type: String, default: "" },
 });
 
-const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated", "quick-add-tag"]);
+const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated"]);
 const settingsStore = useSettingsStore();
 const previewProgressStore = usePreviewProgressStore();
 
@@ -287,6 +301,17 @@ const canRateItem = computed(() => {
   const src = String(props.item?.source || "").trim();
   return src === "works";
 });
+// ZING-22: the edit button shows for local works only -- the same pool the
+// delete button lives in, one slot to its left.
+const canEditItem = computed(() => {
+  const it = props.item || {};
+  return String(it.source || "") === "works" && !!String(it.arcid || "").trim();
+});
+// ZING-22: the edit variant's state. The form itself mounts in the child
+// component behind this flag, so the browse state's first frame keeps its
+// node budget (ZING-17/18/19). Every exit path -- card switch, deactivation,
+// unmount -- clears it, so a draft never bleeds into the next gallery.
+const editMode = ref(false);
 const resolvedRating = computed(() => {
   if (typeof props.itemRatingValue === "function") {
     const v = Number(props.itemRatingValue(props.item || null));
@@ -381,6 +406,30 @@ function resolveActionsRowMirror(handedness, layoutContext) {
   return left !== edgeAligned;
 }
 const actionsRowMirror = computed(() => resolveActionsRowMirror(props.actionHandedness, props.actionLayoutContext));
+
+function onEditClick() {
+  if (!canEditItem.value || editMode.value) return;
+  // The browse sections (thumb grid included) are hidden while editing: stop
+  // their loads instead of warming a strip nobody sees.
+  cancelThumbLoad();
+  editMode.value = true;
+}
+
+function exitEditMode() {
+  editMode.value = false;
+  if (props.item) armThumbLoad();
+}
+
+/**
+ * The editor saved: hand its batch-update answer up as `meta-updated` (the
+ * embedder folds it back into the feed row and the open panes in place) and
+ * return to the browse state -- the pane then shows the merged row.
+ */
+function onEditorSaved(payload) {
+  editMode.value = false;
+  if (props.item) armThumbLoad();
+  emit("meta-updated", payload);
+}
 
 function isTagActive(tag) {
   return props.isTagFilterActive(tag);
@@ -506,10 +555,6 @@ function namespacePillStyleResolved(nsKey) {
     borderColor: "rgba(15, 23, 42, 0.3)",
     color: "#ffffff",
   };
-}
-
-function onQuickAddChipClick() {
-  emit("quick-add-tag", props.item || null);
 }
 
 function fmtNum(v) {
@@ -768,6 +813,9 @@ function resetCardScroll() {
 watch(
   () => `${props.item?.source || ""}:${props.item?.arcid || ""}`,
   () => {
+    // A gallery switch always drops the edit state: the draft belonged to the
+    // previous card.
+    editMode.value = false;
     cancelThumbLoad();
     armThumbLoad();
     resetCardScroll();
@@ -782,6 +830,7 @@ watch(
 // buttons: browser Back/Forward and any programmatic navigation too.
 onDeactivated(() => {
   cancelThumbLoad();
+  editMode.value = false;
   if (ratingPaintTimer) {
     clearTimeout(ratingPaintTimer);
     ratingPaintTimer = 0;
@@ -798,6 +847,7 @@ onActivated(() => {
 
 onBeforeUnmount(() => {
   cancelThumbLoad();
+  editMode.value = false;
   if (ratingPaintTimer) {
     clearTimeout(ratingPaintTimer);
     ratingPaintTimer = 0;
@@ -968,20 +1018,6 @@ onBeforeUnmount(() => {
 .tone-blue { background: #60a5fa; border-color: #2563eb; }
 .tone-sky { background: #38bdf8; border-color: #0284c7; }
 .tone-amber { background: #f59e0b; border-color: #b45309; }
-
-.tag-quick-add-row {
-  margin-top: 4px;
-}
-
-.dashed-add-btn {
-  border: 1px dashed #2563eb;
-  background: rgba(59, 130, 246, 0.08);
-  color: #2563eb;
-}
-
-.dashed-add-btn:hover {
-  background: rgba(59, 130, 246, 0.16);
-}
 
 .preview-thumb-grid {
   display: grid;

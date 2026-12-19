@@ -250,12 +250,14 @@
 import { computed, ref, watch } from "vue";
 import { commitStagedGallery, discardStagedBatch, uploadLocalFolder } from "../../api";
 import {
+  appendUploadEntries,
   describeLocalFiles,
   mergeUploadSelection,
   normalizeGalleryName,
   readDataTransferEntries,
   selectedPathsFrom,
   uploadChunks,
+  uploadRowKey,
   validateGalleryName,
 } from "../../utils/localUpload";
 import { useLayoutStore } from "../../stores/layoutStore";
@@ -365,23 +367,20 @@ function recompute() {
   // state across a rename, and only genuinely new rows are default-selected.
   selection.value = mergeUploadSelection(selection.value, result.rows);
   checkedPaths.value = selectedPathsFrom(selection.value, result.rows);
+  // Removing the last row of the current page must not strand the user on a
+  // blank page.
+  if (page.value > pageCount.value) page.value = pageCount.value;
 }
 
 function appendEntries(entries, extraIgnored = []) {
   // Once the upload finished the action button is "Done"; silently accepting
   // more files here would throw them away when the dialog closes.
   if (uploadFinished.value) return;
-  ignoredExtra.value = [...ignoredExtra.value, ...extraIgnored];
-  const seen = new Set(allEntries.value.map((e) => e.path));
-  for (const entry of entries || []) {
-    const path = String(entry?.path || "");
-    if (!path || seen.has(path)) {
-      ignoredExtra.value.push({ path, reason: "duplicate" });
-      continue;
-    }
-    seen.add(path);
-    allEntries.value.push({ file: entry.file, path });
-  }
+  // Normalise and de-duplicate at the entry boundary (see appendUploadEntries)
+  // so the stored paths always match the row paths used for removal.
+  const { entries: merged, ignored: dupIgnored } = appendUploadEntries(allEntries.value, entries);
+  ignoredExtra.value = [...ignoredExtra.value, ...extraIgnored, ...dupIgnored];
+  allEntries.value = merged;
   recompute();
   statusText.value = allEntries.value.length
     ? t("tools.upload.detected", { count: rows.value.length })
@@ -469,6 +468,11 @@ function removeRow(row) {
     const paths = new Set((row.files || []).map((e) => e.path));
     allEntries.value = allEntries.value.filter((e) => !paths.has(e.path));
   }
+  // Forget the row explicitly: re-adding the same gallery afterwards is a new
+  // row and gets the default-checked behaviour again.
+  const next = new Map(selection.value);
+  next.delete(uploadRowKey(row));
+  selection.value = next;
   recompute();
 }
 

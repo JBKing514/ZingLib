@@ -1943,7 +1943,13 @@ export default {
     // "your library is empty" is a dead end for someone who skipped the setup
     // wizard's upload step.
     goToUploader() {
-      useUploadDialogStore().openDialog("");
+      // A successful upload must also clear the empty-library dead end the
+      // user is looking at: refresh the feed so the first gallery shows up.
+      useUploadDialogStore().openDialog("", () => {
+        if (typeof this.resetHomeFeed === "function") {
+          this.resetHomeFeed().catch(() => null);
+        }
+      });
     },
     onCardClick(item) {
       if (Date.now() < Number(this._longPressSuppressClickUntil || 0)) return;

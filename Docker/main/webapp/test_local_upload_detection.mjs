@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import {
+  appendUploadEntries,
   describeLocalFiles,
   mergeUploadSelection,
   normalizeGalleryName,
+  normalizeRelativePath,
   readDataTransferEntries,
   selectedPathsFrom,
   uploadChunks,
@@ -13,6 +15,11 @@ import {
 } from "./src/utils/localUpload.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+function sfcScript(path) {
+  const src = read(path);
+  return src.slice(src.indexOf("<script setup>") + "<script setup>".length, src.indexOf("</script>"));
+}
 
 function file(path, size = 1) {
   return { name: path.split("/").pop(), webkitRelativePath: path, size };
@@ -173,6 +180,75 @@ test("mergeUploadSelection never selects un-ingestable or over-limit rows", () =
   assert.deepEqual(selectedPathsFrom(selection, rows), ["Good"]);
 });
 
+test("loose-row selection survives transient invalid name states (AB round 2)", () => {
+  const entries = [file("a.jpg"), file("b.jpg")];
+  // The user unchecks the loose row...
+  const first = describeLocalFiles(entries, { looseName: "Album" });
+  let selection = mergeUploadSelection(new Map(), first.rows);
+  selection.set(uploadRowKey(first.rows.find((r) => r.loose)), false);
+  assert.deepEqual(selectedPathsFrom(selection, first.rows), []);
+
+  // ...then edits through the real keystroke states "" and "My ", both of
+  // which make describeLocalFiles omit the loose row entirely. The remembered
+  // choice must survive the gap instead of coming back default-checked.
+  for (const state of ["", "My "]) {
+    const during = describeLocalFiles(entries, { looseName: state });
+    assert.equal(during.rows.some((r) => r.loose), false, `name ${JSON.stringify(state)} must omit the loose row`);
+    selection = mergeUploadSelection(selection, during.rows);
+  }
+  const restored = describeLocalFiles(entries, { looseName: "My Album" });
+  selection = mergeUploadSelection(selection, restored.rows);
+  assert.deepEqual(selectedPathsFrom(selection, restored.rows), []);
+
+  // An explicitly removed row is forgotten: re-adding it is a new row again.
+  const removed = new Map(selection);
+  removed.delete(uploadRowKey(restored.rows.find((r) => r.loose)));
+  const reAdded = mergeUploadSelection(removed, restored.rows);
+  assert.deepEqual(selectedPathsFrom(reAdded, restored.rows), ["My Album"]);
+
+  // A remembered true never leaks onto a row that has become un-uploadable.
+  const cbrish = { ...restored.rows.find((r) => r.loose), ingestable: false };
+  assert.deepEqual(selectedPathsFrom(selection, [cbrish]), []);
+});
+
+test("space-variant duplicates collapse at the entry boundary and removal paths match", () => {
+  const stored = appendUploadEntries([], [
+    { file: { name: "001.jpg", size: 1 }, path: "Series/001.jpg" },
+  ]);
+  const second = appendUploadEntries(stored.entries, [
+    { file: { name: "001.jpg", size: 1 }, path: " Series /001.jpg " },
+  ]);
+  assert.equal(second.entries.length, 1, "same file after trimming must not be stored twice");
+  assert.deepEqual(second.ignored, [{ path: "Series/001.jpg", reason: "duplicate" }]);
+
+  const described = describeLocalFiles(second.entries);
+  assert.equal(described.rows.length, 1);
+  assert.equal(described.rows[0].page_count, 1);
+  // removeRow() matches row file paths against the stored list: every row
+  // path must exist verbatim in the stored entries.
+  const storedPaths = new Set(second.entries.map((e) => e.path));
+  for (const filePath of described.rows[0].files.map((e) => e.path)) {
+    assert.ok(storedPaths.has(filePath), `row path ${filePath} must exist in stored entries`);
+  }
+  // An empty normalised path is transparently refused, never stored; the
+  // ignore record keeps the raw input so the user can see what was dropped.
+  const empty = appendUploadEntries([], [{ file: { name: "x.jpg", size: 1 }, path: " /// " }]);
+  assert.equal(empty.entries.length, 0);
+  assert.deepEqual(empty.ignored, [{ path: " /// ", reason: "invalid_path" }]);
+});
+
+test("path normalisation trims segments but keeps traversal segments visible", () => {
+  assert.equal(normalizeRelativePath(" Series / Vol 1 / 001.jpg "), "Series/Vol 1/001.jpg");
+  // `.` / `..` are NOT dropped here: describeLocalFiles must keep flagging
+  // them so traversal attempts stay visible in the ignored panel.
+  assert.equal(normalizeRelativePath("a/./b"), "a/./b");
+  assert.equal(normalizeRelativePath("a/../b"), "a/../b");
+  assert.equal(normalizeRelativePath("///"), "");
+  const result = describeLocalFiles([{ file: { name: "x.jpg", size: 1 }, path: " ../escape.jpg " }]);
+  assert.deepEqual(reasons(result), ["invalid_path"]);
+});
+
+
 test("nested directories produce leaf-gallery rows and explain skipped parent images", () => {
   const result = describeLocalFiles([
     file("Parent/001.jpg"),
@@ -297,6 +373,39 @@ test("drag traversal deduplicates paths and falls back to dataTransfer.files", a
 
 // --- Static UI / copy contracts ----------------------------------------------
 
+test("the dialog imports every localUpload helper it calls (no undeclared identifiers)", () => {
+  const script = sfcScript("./src/components/tools/LocalUploadDialog.vue");
+  const importBlock = script.match(/import\s*\{([^}]*)\}\s*from\s*"\.\.\/\.\.\/utils\/localUpload"/);
+  assert.ok(importBlock, "dialog must import helpers from utils/localUpload");
+  const imported = new Set(importBlock[1].split(",").map((s) => s.trim().split(/\s+as\s+/)[0]).filter(Boolean));
+  const utilSource = read("./src/utils/localUpload.js");
+  const exportNames = (utilSource.match(/export\s+(?:async\s+)?(?:function|const)\s+(\w+)/g) || [])
+    .map((m) => m.replace(/export\s+(?:async\s+)?(?:function|const)\s+/, ""));
+  assert.ok(exportNames.length >= 8, "localUpload.js export discovery");
+  for (const name of exportNames) {
+    const callPattern = new RegExp(`(?<![\\w$."'])${name}\\s*\\(`);
+    if (callPattern.test(script)) {
+      assert.ok(imported.has(name), `${name} is called in the dialog but missing from the import list`);
+    }
+  }
+  // Regression guard for the AB round-2 blocker: the identifier was called in
+  // three places while absent from the import list.
+  assert.ok(imported.has("uploadRowKey"), "uploadRowKey must be explicitly imported");
+});
+
+test("the built bundle contains no undeclared uploadRowKey call", () => {
+  const distDir = new URL("./dist/assets/", import.meta.url);
+  if (!existsSync(distDir)) return; // built artifact optional for a source-only run
+  const bundles = readdirSync(distDir).filter((f) => /^index-.*\.js$/.test(f));
+  if (!bundles.length) return;
+  const bundle = readFileSync(new URL(`./dist/assets/${bundles[0]}`, import.meta.url), "utf8");
+  const occurrences = bundle.match(/uploadRowKey/g) || [];
+  if (!occurrences.length) return; // properly imported identifiers are minified away
+  // A surviving name must at least come with its own declaration; bare call
+  // sites without one throw ReferenceError at runtime (AB round 2 evidence).
+  assert.match(bundle, /function uploadRowKey|uploadRowKey\s*=/);
+});
+
 test("the reusable upload dialog exposes drag, dual buttons and close protection", () => {
   const dlg = read("./src/components/tools/LocalUploadDialog.vue");
   const walker = read("./src/utils/localUpload.js");
@@ -339,7 +448,8 @@ test("the file manager entry opens the shared dialog with the current directory"
 test("all upload entry points open the dialog", () => {
   const dashboard = read("./src/views/DashboardScopePage.vue");
   assert.match(dashboard, /useUploadDialogStore/);
-  assert.match(dashboard, /openDialog\(""\)/);
+  assert.match(dashboard, /openDialog\("", \(\) =>/);
+  assert.match(dashboard, /resetHomeFeed/);
   const wizard = read("./src/components/SetupWizard.vue");
   assert.match(wizard, /useUploadDialogStore/);
   assert.match(wizard, /openDialog\(""\)/);

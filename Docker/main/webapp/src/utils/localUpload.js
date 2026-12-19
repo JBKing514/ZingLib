@@ -66,7 +66,16 @@ function normalizeEntry(input) {
  * `_safe_rel_file_path` strips only the whole string, so inner segments with
  * stray spaces would stage under one name and be committed under another.
  */
-function normalizeRelativePath(raw) {
+/**
+ * Trim every segment of a picked relative path. The backend's
+ * `_safe_rel_file_path` strips only the whole string, so inner segments with
+ * stray spaces would stage under one name and be committed under another.
+ *
+ * Deliberately does NOT drop `.` / `..` segments: a client-side filter would
+ * hide traversal attempts from the user, so `describeLocalFiles()` keeps
+ * flagging them as `invalid_path` instead.
+ */
+export function normalizeRelativePath(raw) {
   return String(raw || "")
     .replace(/\\/g, "/")
     .split("/")
@@ -231,7 +240,9 @@ export async function readDataTransferEntries(dataTransfer) {
   const seen = new Set();
 
   const addEntry = (file, rawPath) => {
-    const path = String(rawPath || file?.name || "").replace(/\\/g, "/");
+    // Normalise at the entry boundary so stored paths, dedup and removeRow
+    // all agree with the paths describeLocalFiles() later produces.
+    const path = normalizeRelativePath(rawPath || file?.name || "");
     if (!path) {
       ignored.push({ path: "", reason: "invalid_path" });
       return;
@@ -268,7 +279,7 @@ export async function readDataTransferEntries(dataTransfer) {
   };
 
   const walk = async (entry, prefix) => {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const path = normalizeRelativePath(prefix ? `${prefix}/${entry.name}` : entry.name);
     if (entry.isFile) {
       try {
         addEntry(await readFile(entry), path);
@@ -322,6 +333,34 @@ export function uploadChunks(entries, count = 200, bytes = 32 * 1024 * 1024) {
 }
 
 /**
+ * Merge newly picked items into the dialog's pending list.
+ *
+ * Every incoming path is normalised FIRST, then de-duplicated against the
+ * stored list -- so `Series/001.jpg` and ` Series /001.jpg` collapse into one
+ * entry instead of staging the same file twice. Items with an empty
+ * normalised path are reported as `invalid_path` rather than stored.
+ */
+export function appendUploadEntries(existing, incoming) {
+  const entries = [...(existing || [])];
+  const ignored = [];
+  const seen = new Set(entries.map((e) => e.path));
+  for (const entry of incoming || []) {
+    const path = normalizeRelativePath(entry?.path || entry?.file?.name || "");
+    if (!path) {
+      ignored.push({ path: String(entry?.path || ""), reason: "invalid_path" });
+      continue;
+    }
+    if (seen.has(path)) {
+      ignored.push({ path, reason: "duplicate" });
+      continue;
+    }
+    seen.add(path);
+    entries.push({ file: entry.file, path });
+  }
+  return { entries, ignored };
+}
+
+/**
  * Stable identity for a review row's selection state.
  *
  * A folder/archive row is identified by its path, but the loose-image row's
@@ -338,9 +377,15 @@ export function uploadRowKey(row) {
  * Only a row that did not exist before is default-selected. An existing row
  * keeps exactly the user's current choice, including "unchecked"; rows that
  * cannot be uploaded are never selected.
+ *
+ * The previous map is carried over as-is: a row that is temporarily absent
+ * (the loose row while its name is in an invalid editing state, say `""` or
+ * `"My "`) keeps its remembered choice instead of returning as a
+ * default-selected "new" row. Only `removeRow()` deletes a key, so a row the
+ * user explicitly removed is a new row if picked again.
  */
 export function mergeUploadSelection(previous, rows) {
-  const next = new Map();
+  const next = previous instanceof Map ? new Map(previous) : new Map();
   for (const row of rows || []) {
     const key = uploadRowKey(row);
     const selectable = !!row.ingestable && !row.over_limit;
@@ -350,9 +395,14 @@ export function mergeUploadSelection(previous, rows) {
   return next;
 }
 
-/** Paths of the currently selected rows, in review order. */
+/**
+ * Paths of the currently selected rows, in review order.
+ *
+ * The selectable filter is a backstop: a remembered `true` for a row that has
+ * become un-uploadable (`.cbr`, over-limit) never reaches `checkedPaths`.
+ */
 export function selectedPathsFrom(selection, rows) {
   return (rows || [])
-    .filter((row) => !!selection?.get(uploadRowKey(row)))
+    .filter((row) => !!selection?.get(uploadRowKey(row)) && row.ingestable && !row.over_limit)
     .map((row) => row.path);
 }

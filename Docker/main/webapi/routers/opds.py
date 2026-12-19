@@ -538,7 +538,11 @@ async def _root_feed(request: Request, page: int, size: int) -> Response:
     origin = _base_origin(request)
     updated = _now_iso()
     nav = _root_nav_elements(request, updated)
-    start_el = ET.Element(f"{{{ATOM_NS}}}link", {"rel": "start", "href": f"{origin}/opds/all", "type": ATOM_ACQ_TYPE})
+    # OPDS 1.2 section 2.1: `start` references the OPDS Catalog Root
+    # Resource itself. Both /opds and /opds/v1.2 share this builder, so
+    # each root's start stays on its own origin /opds (same-origin,
+    # navigation kind) while self / search links stay unchanged.
+    start_el = ET.Element(f"{{{ATOM_NS}}}link", {"rel": "start", "href": f"{origin}/opds", "type": ATOM_NAV_TYPE})
     search_el = ET.Element(
         f"{{{ATOM_NS}}}link",
         {"rel": "search", "href": f"{origin}/opds/opensearch.xml", "type": OPENSEARCH_TYPE},
@@ -709,9 +713,12 @@ async def opds_category_feed(
     # special characters -- the href quotes them), which a single-segment
     # route would split into extra segments and 404.
     tag_val = f"category:{str(category or '').strip()}"
+    # The feed-level id must be a legal IRI (RFC 4287 section 4.2.6): encode
+    # the dynamic part once; the SQL lookup keeps the original query value.
+    feed_id = f"urn:zinglib:feed:category:{_quote_id(str(category or '').strip())}"
     return await _mixed_feed_response(
         request,
-        feed_id=f"urn:zinglib:feed:category:{tag_val}",
+        feed_id=feed_id,
         title=f"Category: {category}",
         content_type=ATOM_ACQ_TYPE,
         where_sql=(
@@ -767,7 +774,7 @@ async def opds_tag_feed(
     tag_val = str(tag or "").strip()
     return await _mixed_feed_response(
         request,
-        feed_id=f"urn:zinglib:feed:tag:{tag_val}",
+        feed_id=f"urn:zinglib:feed:tag:{_quote_id(tag_val)}",
         title=f"Tag: {tag}",
         content_type=ATOM_ACQ_TYPE,
         where_sql=(
@@ -1000,6 +1007,8 @@ async def opds_folder_feed(
     updated = _now_iso()
     children, nav, _works_total = _folder_feed_payload(request, rel, updated)
     title = f"Folder: {rel}" if rel else "Folders"
+    # Every feed-level dynamic id goes through the same IRI encoder once.
+    folder_feed_id = f"urn:zinglib:feed:folder:{_quote_id(rel)}" if rel else "urn:zinglib:feed:folders"
     if children:
         origin = _base_origin(request)
         start_el = ET.Element(
@@ -1008,7 +1017,7 @@ async def opds_folder_feed(
         )
         return await _paged_nav_feed(
             request,
-            feed_id=f"urn:zinglib:feed:folder:{rel}",
+            feed_id=folder_feed_id,
             title=title,
             nav_elements=nav,
             page=page,
@@ -1018,7 +1027,7 @@ async def opds_folder_feed(
     where_sql, where_params = _direct_gallery_sql(rel)
     return await _mixed_feed_response(
         request,
-        feed_id=f"urn:zinglib:feed:folder:{rel}",
+        feed_id=folder_feed_id,
         title=title,
         content_type=ATOM_ACQ_TYPE,
         where_sql=where_sql,

@@ -37,6 +37,7 @@ import os
 import shutil
 import sys
 import tempfile
+import urllib.parse
 import uuid
 import zipfile
 from io import BytesIO
@@ -183,6 +184,12 @@ with zipfile.ZipFile(deep_cbz, "w", zipfile.ZIP_STORED) as zf:
 # Tags exercising the XML-escaping and the URL-encoding boundaries.
 SPECIAL_TAG = 'sp<e>&"q\'r'
 SPACED_TAG = "spaced tag"
+LITERAL_PCT2F_TAG = "literal%2Fslash"  # a real '%' in the tag: URL is %252F
+
+# A folder whose name contains a space, and a category with a space:
+# both feed-level ids must be legal IRIs (R1).
+space_dir = LOCAL_LIB / "one two" / "child"
+_make_png(space_dir / "page-1.png", (70, 130, 40))
 
 ADMIN_UID = str(uuid.uuid4())
 ADMIN_NAME = f"opdsadmin_{uuid.uuid4().hex[:6]}"
@@ -198,12 +205,12 @@ with psycopg.connect(DSN) as conn:
         cur.execute(
             "INSERT INTO works(arcid, title, tags, source, local_dir, date_added, lastreadtime) "
             "VALUES (%s, %s, %s, 'local', %s, %s, %s)",
-            ("zing10-alpha", ALPHA_TITLE, ["category:testcat", "zing10tag", "favorited", "zing10tag/slash", SPECIAL_TAG], "zing10-alpha", 1700000001, 1700000500),
+            ("zing10-alpha", ALPHA_TITLE, ["category:testcat", "category:two words", "zing10tag", "favorited", "zing10tag/slash", SPECIAL_TAG], "zing10-alpha", 1700000001, 1700000500),
         )
         cur.execute(
             "INSERT INTO works(arcid, title, tags, source, local_dir, date_added, lastreadtime) "
             "VALUES (%s, %s, %s, 'local', %s, %s, %s)",
-            ("zing10-beta", "Beta CBZ Gallery", ["zing10tag"], "zing10-beta.cbz", 1700000002, None),
+            ("zing10-beta", "Beta CBZ Gallery", ["zing10tag", LITERAL_PCT2F_TAG], "zing10-beta.cbz", 1700000002, None),
         )
         cur.execute(
             "INSERT INTO works(arcid, title, tags, source, local_dir, date_added) "
@@ -229,6 +236,11 @@ with psycopg.connect(DSN) as conn:
             "INSERT INTO works(arcid, title, tags, source, local_dir, date_added) "
             "VALUES (%s, %s, %s, 'local', %s, %s)",
             ("zing10-deep-arch", "Deep Archive Gallery", [], "zing10-deep/deep-archive.cbz", 1700000008),
+        )
+        cur.execute(
+            "INSERT INTO works(arcid, title, tags, source, local_dir, date_added) "
+            "VALUES (%s, %s, %s, 'local', %s, %s)",
+            ("zing10-space", "Space Folder Gallery", [], "one two/child", 1700000009),
         )
         cur.execute(
             "INSERT INTO works(arcid, title, tags, source, local_dir, date_added) "
@@ -267,6 +279,12 @@ client = TestClient(app)
 def basic(user: str, password: str) -> dict[str, str]:
     token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
     return {"Authorization": f"Basic {token}"}
+
+
+# Shared Basic header for the catalog stages (a later stage re-binds the
+# same value before the PSE section; keeping one name here lets the R1
+# id-encoding stage use it too).
+AUTH_H = basic(ADMIN_NAME, ADMIN_PASS)
 
 
 def parse(body: bytes) -> ET.Element:
@@ -310,12 +328,28 @@ check(
     "the root declares the OpenSearch description link",
 )
 check(any(l.get("rel") == "self" for l in links.get("self", [])), "the root carries a self link")
+root_starts = links.get("start", [])
+check(
+    len(root_starts) == 1
+    and str(root_starts[0].get("href") or "").rstrip("/").endswith("/opds")
+    and str(root_starts[0].get("type") or "") == ATOM_NAV_TYPE,
+    "the /opds root's start points at /opds with navigation kind (R2)",
+    str([(l.get("href"), l.get("type")) for l in root_starts]),
+)
 
 r12 = client.get("/opds/v1.2", headers=basic(ADMIN_NAME, ADMIN_PASS))
 check(r12.status_code == 200, "GET /opds/v1.2 is the same catalog", f"status={r12.status_code}")
 check(
     entry_titles(parse(r12.content)) == titles,
     "/opds/v1.2 mirrors the root feed",
+)
+v12_starts = link_map(parse(r12.content)).get("start", [])
+check(
+    len(v12_starts) == 1
+    and str(v12_starts[0].get("href") or "").rstrip("/").endswith("/opds")
+    and str(v12_starts[0].get("type") or "") == ATOM_NAV_TYPE,
+    "the /opds/v1.2 root's start also points at /opds with navigation kind (R2)",
+    str([(l.get("href"), l.get("type")) for l in v12_starts]),
 )
 r12_self = link_map(parse(r12.content)).get("self", [])
 check(
@@ -351,18 +385,23 @@ check({"self", "first", "next"} <= tags_rels1, "the tags feed page 1 carries sel
 r = client.get("/opds/tags?page=2&size=2", headers=basic(ADMIN_NAME, ADMIN_PASS))
 tags_p2 = parse(r.content)
 tags_rels2 = set(link_map(tags_p2))
-check(len(tags_p2.findall(f"{ATOM}entry")) == 2, "the tags feed page 2 holds the middle batch")
+check(len(tags_p2.findall(f"{ATOM}entry")) == 2, "the tags feed page 2 holds a full batch")
 check({"previous", "next"} <= tags_rels2, "the middle page carries previous AND next", str(sorted(tags_rels2)))
-r = client.get("/opds/tags?page=3&size=2", headers=basic(ADMIN_NAME, ADMIN_PASS))
-tags_p3 = parse(r.content)
-tags_rels3 = set(link_map(tags_p3))
-check(len(tags_p3.findall(f"{ATOM}entry")) == 2, "the tags feed's last page holds the remainder")
-check("next" not in tags_rels3 and "previous" in tags_rels3, "the tags feed's last page has previous but no next")
+# The index now holds 7 distinct tags -> page 4 is last with one entry.
+r = client.get("/opds/tags?page=4&size=2", headers=basic(ADMIN_NAME, ADMIN_PASS))
+tags_p4 = parse(r.content)
+tags_rels4 = set(link_map(tags_p4))
+check(len(tags_p4.findall(f"{ATOM}entry")) == 1, "the tags feed's last page holds the remainder")
+check("next" not in tags_rels4 and "previous" in tags_rels4, "the tags feed's last page has previous but no next")
 
 r = client.get("/opds/categories?page=1&size=1", headers=basic(ADMIN_NAME, ADMIN_PASS))
 cats_p1 = parse(r.content)
 check(len(cats_p1.findall(f"{ATOM}entry")) == 1, "the categories feed paginates")
-check("next" not in set(link_map(cats_p1)), "a single-category feed's page 1 has no next")
+check("next" in set(link_map(cats_p1)), "the two-category feed's page 1 has next")
+r = client.get("/opds/categories?page=2&size=1", headers=basic(ADMIN_NAME, ADMIN_PASS))
+cats_p2 = parse(r.content)
+check(len(cats_p2.findall(f"{ATOM}entry")) == 1, "the categories feed's page 2 holds the second category")
+check("next" not in set(link_map(cats_p2)), "the categories feed's last page has no next")
 
 # ---------------------------------------------------------------------------
 # Stage: acquisition feeds + escaping.
@@ -470,6 +509,105 @@ check(
 )
 
 # ---------------------------------------------------------------------------
+# Stage: R1 -- feed-level dynamic ids are legal IRIs (raw values never leak).
+# ---------------------------------------------------------------------------
+
+print("\n--- feed-level dynamic ids (R1) ---")
+
+
+def _href_path(href: str) -> str:
+    """Turn an absolute self/next link back into a TestClient path+query."""
+    parsed = urllib.parse.urlparse(str(href or ""))
+    return parsed.path + ("?" + parsed.query if parsed.query else "")
+
+
+def _feed_id(root: ET.Element) -> str:
+    return str(root.findtext(f"{ATOM}id") or "")
+
+
+# (index url, entry title, expected index entry id, expected feed id, target url)
+# The index entry and its target feed use distinct id namespaces; both must
+# be legal IRIs (RFC 4287 section 4.2.6) and encode the SAME raw value once.
+R1_CASES = (
+    (
+        "/opds/tags", SPACED_TAG,
+        "urn:zinglib:tag:spaced%20tag", "urn:zinglib:feed:tag:spaced%20tag",
+        "/opds/tags/spaced%20tag",
+    ),
+    (
+        "/opds/tags", SPECIAL_TAG,
+        "urn:zinglib:tag:sp%3Ce%3E%26%22q%27r", "urn:zinglib:feed:tag:sp%3Ce%3E%26%22q%27r",
+        "/opds/tags/sp%3Ce%3E%26%22q%27r",
+    ),
+    (
+        "/opds/tags",
+        # The index query lowercases tags (SQL `lower()`), so the id encodes
+        # the lowercased value: literal%2fslash -> literal%252fslash.
+        "literal%2fslash",
+        # The index encodes the value once; the {tag:path} route double-decodes
+        # `%252F` into a slash, so the target feed's id encodes that decoded
+        # value. Both are legal IRIs and stable across revisits/pages.
+        "urn:zinglib:tag:literal%252fslash", "urn:zinglib:feed:tag:literal%2Fslash",
+        "/opds/tags/literal%252fslash",
+    ),
+    (
+        "/opds/tags", "zing10tag/slash",
+        "urn:zinglib:tag:zing10tag%2Fslash", "urn:zinglib:feed:tag:zing10tag%2Fslash",
+        "/opds/tags/zing10tag%2Fslash",
+    ),
+    (
+        "/opds/categories", "two words",
+        "urn:zinglib:cat:two%20words", "urn:zinglib:feed:category:two%20words",
+        "/opds/categories/two%20words",
+    ),
+    (
+        "/opds/folders", "one two",
+        "urn:zinglib:folder:one%20two", "urn:zinglib:feed:folder:one%20two",
+        "/opds/folders/one%20two",
+    ),
+)
+for index_url, entry_title, expected_index_id, expected_feed_id, target_url in R1_CASES:
+    index_entries = parse(client.get(index_url, headers=AUTH_H).content).findall(f"{ATOM}entry")
+    indexed = next(
+        (e for e in index_entries if str(e.findtext(f"{ATOM}title") or "") == entry_title),
+        None,
+    )
+    check(indexed is not None, f"{index_url}: index lists {entry_title!r}")
+    if indexed is not None:
+        index_id = str(indexed.findtext(f"{ATOM}id") or "")
+        check(index_id == expected_index_id, f"{index_url}: index entry id is an encoded IRI", index_id)
+    target = client.get(target_url, headers=AUTH_H)
+    check(target.status_code == 200, f"the target feed opens: {target_url}", f"status={target.status_code}")
+    if target.status_code != 200:
+        continue
+    target_root = parse(target.content)
+    target_id = _feed_id(target_root)
+    check(target_id == expected_feed_id, f"{target_url}: feed id is an encoded IRI", target_id)
+    check(
+        not any(ch.isspace() for ch in target_id)
+        and "<" not in target_id and ">" not in target_id and '"' not in target_id,
+        f"{target_url}: the feed id has no bare spaces / illegal IRI chars",
+        target_id,
+    )
+    # Follow the self link and a later page: the feed's identity must stay put.
+    self_links = link_map(target_root).get("self", [])
+    check(bool(self_links), f"{target_url}: self link exists")
+    if self_links:
+        revisited = parse(client.get(_href_path(str(self_links[0].get("href") or "")), headers=AUTH_H).content)
+        check(
+            _feed_id(revisited) == target_id,
+            f"{target_url}: revisiting self keeps the feed id",
+            _feed_id(revisited),
+        )
+    paged = client.get(target_url + ("&" if "?" in target_url else "?") + "page=2&size=1", headers=AUTH_H)
+    if paged.status_code == 200:
+        check(
+            _feed_id(parse(paged.content)) == target_id,
+            f"{target_url}: paginating keeps the feed id",
+            _feed_id(parse(paged.content)),
+        )
+
+# ---------------------------------------------------------------------------
 # Stage: folders.
 # ---------------------------------------------------------------------------
 
@@ -540,10 +678,10 @@ while nav_page_url is not None and nav_pages < 8:
     nav_pages += 1
     next_links = [l for l in page_feed.findall(f"{ATOM}link") if l.get("rel") == "next"]
     nav_page_url = str(next_links[0].get("href") or "") if next_links else None
-check(nav_pages == 3, "the root folders feed has exactly 3 entries (2 sub-folders + works)", f"{nav_pages} pages")
+check(nav_pages == 4, "the root folders feed has exactly 4 entries (3 sub-folders + works)", f"{nav_pages} pages")
 check(len(nav_seen) == len(set(nav_seen)), "no nav entry repeats across pages", str(nav_seen))
 check(
-    set(nav_seen) == {"zing10-parent", "zing10-deep", "Works at library root"},
+    set(nav_seen) == {"zing10-parent", "zing10-deep", "one two", "Works at library root"},
     "the paginated nav stream holds exactly the folder structure",
     str(nav_seen),
 )
@@ -579,7 +717,7 @@ while works_page_url is not None and works_pages < 8:
     next_links = [l for l in page_feed.findall(f"{ATOM}link") if l.get("rel") == "next"]
     works_page_url = str(next_links[0].get("href") or "") if next_links else None
     works_pages += 1
-check(works_pages == 4, "the root works feed paginates 4 works one by one", f"{works_pages} pages")
+check(works_pages == 4, "the root works feed paginates 4 direct works one by one", f"{works_pages} pages")
 check(len(set(works_seen_ids)) == 4, "work ids are unique across the whole stream", str(works_seen_ids))
 dup_titles = [t for t in works_seen_titles if t == "Dup Title Gallery"]
 check(len(dup_titles) == 2, "two same-title works both appear", str(works_seen_titles))
@@ -674,11 +812,11 @@ rels2 = set(link_map(page2))
 check(len(page2.findall(f"{ATOM}entry")) == 2, "a middle page holds a full `size` batch")
 check({"self", "first", "previous", "next"} <= rels2, "a middle page carries self / first / previous / next", str(sorted(rels2)))
 
-# Seven works / size 2 -> page 4 is the last one and holds the remainder.
+# Eight works / size 2 -> page 4 is the last one and holds a full final batch.
 r = client.get("/opds/all?page=4&size=2", headers=basic(ADMIN_NAME, ADMIN_PASS))
 page4 = parse(r.content)
 rels4 = set(link_map(page4))
-check(len(page4.findall(f"{ATOM}entry")) == 1, "the last page holds the remainder")
+check(len(page4.findall(f"{ATOM}entry")) == 2, "the last page holds the final batch")
 check({"self", "first", "previous"} <= rels4, "the last page carries self / first / previous", str(sorted(rels4)))
 check("next" not in rels4, "the last page carries no next link")
 

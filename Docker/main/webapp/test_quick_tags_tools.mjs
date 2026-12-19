@@ -19,6 +19,9 @@ function quickDialog(api = async () => ({ items: [] })) {
     // The progress capsule joined `components` in round 62.
     CardProgressBadge: {},
     FeedCoverImage: {},
+    // ZING-15: the read-only rating badge and the extracted grid card.
+    CardRatingBadge: {},
+    FeedCard: {},
     useSettingsStore: () => ({ customNamespaceDefs: [{ key: "my-space", color: "#123456" }] }),
     getHomeTagSuggest: api,
     batchUpdateLocalMeta: async payload => saved.push(payload),

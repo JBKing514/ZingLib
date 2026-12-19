@@ -31,6 +31,13 @@ from starlette.responses import Response
 # check happens, while the 304 still saves the body transfer.
 THUMB_CACHE_CONTROL = "private, no-cache"
 
+# Cover thumbnails WITH a matching version fingerprint (`v=`): the fingerprint
+# changes exactly when the gallery's cover cache is invalidated, so the URL is
+# the cache key and the browser may keep the bytes without revalidating --
+# virtual-window rollback, fast return-to-top and reader returns then hit
+# `fromDiskCache` instead of queueing a 304 per card (ZING-19).
+THUMB_VERSIONED_CACHE_CONTROL = "private, max-age=86400, immutable"
+
 # Reader page URLs that carry the manifest revision (`v=<revision>`): the
 # revision changes whenever the gallery is updated or invalidated, so the
 # URL itself is the cache key and the browser may keep the bytes for a year.

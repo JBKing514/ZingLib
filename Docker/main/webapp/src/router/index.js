@@ -41,4 +41,12 @@ const routes = [
 export const router = createRouter({
   history: createWebHashHistory(),
   routes,
+  // ZING-19: the browser's OWN scroll restoration fights the app's anchor
+  // logic. On an Android Back (or any hash/query change) it restores the
+  // pixel offset saved on the old history entry -- a stale value from before
+  // the preview relayout -- and yanks the dashboard's `window.scrollY` away
+  // from the position the anchor restore just landed. Returning `false`
+  // leaves scrolling entirely to the app (feed anchor / pixel memory), which
+  // `main.js` reinforces with `history.scrollRestoration = "manual"`.
+  scrollBehavior: () => false,
 });

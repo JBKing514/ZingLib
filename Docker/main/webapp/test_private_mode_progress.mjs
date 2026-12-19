@@ -10,6 +10,7 @@ import { usePreviewProgressStore } from "./src/stores/previewProgressStore.js";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const dash = read("./src/views/DashboardScopePage.vue");
+const feedCard = read("./src/components/dashboard/FeedCard.vue");
 const reader = read("./src/views/ReaderPage.vue");
 const store = read("./src/stores/dashboardStore.js");
 const app = read("./src/App.vue");
@@ -118,13 +119,28 @@ test("compact cards request their own progress denominator", () => {
     "the progress path triggers the manifest lookup itself");
   assert.ok(helper.indexOf("requestWorkPageCount(item)") < helper.indexOf("progressPercent(item)"),
     "the denominator request starts before the percentage is read");
+  assert.match(helper, /inlinePageCount\(item\) <= 0/,
+    "a row carrying its own page_count never fires the fallback manifest");
+  assert.match(helper, /!pageCountCache\.has\(arcid\)/,
+    "an already resolved (or negative-cached) denominator is not requested again");
+  assert.match(helper, /!pageCountActive\.has\(arcid\)/,
+    "an in-flight request is shared instead of stacked");
 
   const requestAt = store.indexOf("function requestWorkPageCount(");
   const request = store.slice(requestAt, store.indexOf("\n  }\n", requestAt));
-  assert.match(request, /pageCountCache\.value\[arcid\] !== undefined/,
+  assert.match(request, /pageCountCache\.has\(arcid\)/,
     "already resolved manifests are not fetched again");
-  assert.match(request, /pageCountLoading\.value\[arcid\]/,
-    "concurrent renders share one in-flight manifest request");
+  assert.match(request, /pageCountActive\.has\(arcid\) \|\| pageCountPending\.has\(arcid\)/,
+    "concurrent renders share one in-flight or queued manifest request");
+
+  // The ZING-12 storm: one whole-object cache replacement per manifest answer
+  // re-rendered the entire feed. Per-key reactive Map writes replace it.
+  assert.doesNotMatch(store, /pageCountCache\.value = \{/,
+    "no whole-cache-object replacement per manifest answer");
+  assert.doesNotMatch(store, /pageCountLoading\.value/,
+    "the in-flight map is closure state, never a replaced ref");
+  assert.match(store, /const pageCountCache = reactive\(new Map\(\)\)/,
+    "the cache is a per-key reactive Map");
 });
 
 test("a row may carry its own page count without a session publish", () => {
@@ -162,9 +178,12 @@ test("folders never get a progress capsule", () => {
 });
 
 test("the capsule is rendered in all three card shapes", () => {
-  const badges = dash.match(/<CardProgressBadge/g) || [];
-  assert.ok(badges.length >= 2, `expected the grid card and the list row to carry it, saw ${badges.length}`);
-  assert.match(dash, /class="progress-badge-anchor"/, "the cover overlay placement");
+  // ZING-15: the grid card's capsule moved into FeedCard.vue; the list row's
+  // stays on the dashboard page. Both shapes must still carry it.
+  const badges = (dash.match(/<CardProgressBadge/g) || []).length
+    + (feedCard.match(/<CardProgressBadge/g) || []).length;
+  assert.ok(badges >= 2, `expected the grid card and the list row to carry it, saw ${badges}`);
+  assert.match(feedCard, /class="progress-badge-anchor"/, "the cover overlay placement");
   assert.match(dash, /class="progress-badge-inline"/, "the list metadata placement");
 });
 

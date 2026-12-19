@@ -15,6 +15,7 @@ test("reset during append reloads page one and ignores the stale append", async 
   const state = { items: ["first"], cursor: "24", loading: false, hasMore: true };
   const pending = [];
   let sequence = 0;
+  let rebinds = 0;
   const context = {
     activeHomeState: { value: state }, feedPaged: { value: false },
     FEED_INFINITE_LIMIT: 24,
@@ -24,6 +25,7 @@ test("reset during append reloads page one and ignores the stale append", async 
     isUploadTab: () => false, isLocalGalleryTab: () => true, isLocalFolderMode: () => false,
     _requestHomeFeed: params => new Promise(resolve => pending.push({ params, resolve })),
     markFeedFetched() {},
+    bindHomeInfiniteScroll() { rebinds += 1; },
     _applyHomeFeedPayload(res, { replace }) {
       state.items = replace ? res.items : [...state.items, ...res.items];
       state.cursor = res.next_cursor;
@@ -44,4 +46,10 @@ test("reset during append reloads page one and ignores the stale append", async 
   await reset;
   assert.deepEqual(state.items, ["first"]);
   assert.equal(state.loading, false);
+  // The landed append re-observes the sentinel: an append followed quickly
+  // by a scroll-back can outrun the IntersectionObserver's exit delivery and
+  // leave the feed idle with the sentinel still in view (the ZING-14 stall).
+  // The superseded append must not rebind -- only the one that actually
+  // landed a payload.
+  assert.equal(rebinds, 1, "exactly the landed append re-observes the sentinel");
 });

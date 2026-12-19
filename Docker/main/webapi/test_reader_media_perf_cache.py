@@ -41,7 +41,15 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from webapi.routers import media, reader
-from webapi.services import http_cache, local_lib_service as lib, thumb_service, thumb_warm
+from webapi.routers import local_lib as local_lib_router
+from webapi.services import (
+    http_cache,
+    local_lib_service as lib,
+    page_count_index,
+    search_service,
+    thumb_service,
+    thumb_warm,
+)
 
 APP_DIR = Path(os.environ["DATA_UI_LOCAL_LIB_DIR"])
 
@@ -263,9 +271,18 @@ class TestReaderPageCaching(PerfCacheBase, unittest.TestCase):
             self.assertEqual(first.headers["x-reader-derivative-cache"], "MISS")
 
             # The revision-gated URL picks the immutable header instead.
-            versioned = client.get(f"/api/reader/{self.DIR_KEY}/page/1?mode=high&v=rev1")
+            # ZING-19 review: the token is validated against the CURRENT
+            # manifest revision -- the current token strong-caches, a stale
+            # token (a feed row built before a gallery update) revalidates.
+            revision = str(client.get(f"/api/reader/{self.DIR_KEY}/manifest").json().get("revision") or "")
+            self.assertTrue(revision)
+            versioned = client.get(f"/api/reader/{self.DIR_KEY}/page/1?mode=high&v={revision}")
             self.assertEqual(versioned.headers["cache-control"], "private, max-age=31536000, immutable")
             self.assertEqual(versioned.headers["etag"], etag)
+            stale_token = client.get(f"/api/reader/{self.DIR_KEY}/page/1?mode=high&v=old-rev-token")
+            self.assertEqual(stale_token.status_code, 200)
+            self.assertEqual(stale_token.headers["cache-control"], "private, max-age=0, must-revalidate")
+            self.assertEqual(stale_token.headers["etag"], etag, "the bytes are unchanged -- only the header picks")
 
             # A derivative hit serves the cached bytes: no source read, no encode.
             reads = {"n": 0}
@@ -641,13 +658,16 @@ class TestCoverWarm(PerfCacheBase, unittest.TestCase):
         tracked_rel = "Zing8Dir"
         tracked_arcid = lib.local_arcid_from_dir(tracked_rel)
         fake_rows = [
-            {"arcid": tracked_arcid, "local_dir": tracked_rel},
-            {"arcid": "stale", "local_dir": "Gone"},
+            # ZING-19: the tracked-directory query now carries `source` --
+            # only rows the scan serves as 'local' are tracked (a 'missing'
+            # row is re-upserted by the next scan).
+            {"arcid": tracked_arcid, "local_dir": tracked_rel, "source": "local"},
+            {"arcid": "stale", "local_dir": "Gone", "source": "local"},
         ]
 
         def fake(sql, params=()):
             text = str(sql)
-            if "SELECT arcid, local_dir FROM works" in text:
+            if "SELECT arcid, local_dir" in text:
                 return [dict(r) for r in fake_rows]
             if text.startswith("SELECT source FROM works"):
                 return []
@@ -675,6 +695,157 @@ class TestWebpMethodDowngrade(unittest.TestCase):
         thumb_source = (Path(__file__).parent / "services" / "thumb_service.py").read_text(encoding="utf-8")
         self.assertNotIn("method=6", thumb_source)
         self.assertIn("method=WEBP_ENCODE_METHOD", thumb_source)
+
+
+class TestThumbVersionFingerprint(PerfCacheBase, unittest.TestCase):
+    """ZING-19: cover fingerprint strong caching + the shared gallery revision.
+
+    A thumb URL carrying the CURRENT cover fingerprint (`v=`) is a
+    content-versioned cache key -> `immutable` strong caching on both the 200
+    and the 304; a missing / stale fingerprint keeps the revalidating
+    `no-cache` semantics. The fingerprint rotates with every cover
+    invalidation (overwrite, global sweep, explicit thumb-cache clear), and
+    the feed row pins it while also carrying the gallery's SHARED revision
+    token -- the same one the reader manifest stamps, so the PreviewCard's
+    `mode=thumb` strip and the reader wheel share one browser cache key.
+    """
+
+    def test_versioned_thumb_url_gets_immutable_strong_cache(self):
+        with self.client() as client:
+            version = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+            self.assertTrue(version)
+            self.assertEqual(
+                version,
+                thumb_service.work_thumb_version(self.DIR_KEY, "mid"),
+                "the fingerprint must be stable across calls within one version",
+            )
+            first = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={version}")
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.headers["cache-control"], "private, max-age=86400, immutable")
+            etag = first.headers["etag"]
+            # The 304 keeps the strong-cache headers AND the ETag alike.
+            again = client.get(
+                f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={version}",
+                headers={"If-None-Match": etag},
+            )
+            self.assertEqual(again.status_code, 304)
+            self.assertEqual(again.headers["cache-control"], "private, max-age=86400, immutable")
+            self.assertEqual(again.headers["etag"], etag)
+
+    def test_missing_or_stale_v_keeps_revalidating_semantics(self):
+        with self.client() as client:
+            version = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+            plain = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid")
+            self.assertEqual(plain.status_code, 200)
+            self.assertEqual(plain.headers["cache-control"], "private, no-cache")
+            # An old / wrong fingerprint serves the CURRENT bytes but revalidates.
+            stale = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v=old-token")
+            self.assertEqual(stale.status_code, 200)
+            self.assertEqual(stale.headers["cache-control"], "private, no-cache")
+            self.assertEqual(stale.headers["x-thumb-cache"], "HIT")
+            self.assertTrue(version)
+
+    def test_fingerprint_rotates_on_invalidation_and_global_clear(self):
+        with self.client() as client:
+            before = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+            client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={before}")
+            thumb_service.invalidate_work_thumb_cache(self.DIR_KEY)
+            after = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+            self.assertNotEqual(after, before, "invalidation must mint a new fingerprint")
+            # The old versioned URL degrades to revalidation (no stale strong
+            # cache can keep the previous gallery's cover).
+            old = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={before}")
+            self.assertEqual(old.headers["cache-control"], "private, no-cache")
+            fresh = client.get(f"/api/thumb/work/{self.DIR_KEY}?preset=mid&v={after}")
+            self.assertEqual(fresh.headers["cache-control"], "private, max-age=86400, immutable")
+            # A global sweep rotates every gallery's fingerprints.
+            other_before = thumb_service.work_thumb_version(self.DIR2_KEY, "mid")
+            thumb_service.invalidate_work_thumb_cache("")
+            self.assertNotEqual(thumb_service.work_thumb_version(self.DIR2_KEY, "mid"), other_before)
+
+    def test_clear_local_thumb_cache_rotates_fingerprints(self):
+        before = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+        result = local_lib_router.clear_local_thumb_cache()
+        self.assertTrue(result.get("ok"))
+        self.assertNotEqual(
+            thumb_service.work_thumb_version(self.DIR_KEY, "mid"),
+            before,
+            "the explicit thumb-cache clear must also drop the fingerprints",
+        )
+
+    def test_item_from_work_pins_thumb_version_and_shared_revision(self):
+        row = {
+            "arcid": self.DIR_KEY,
+            "source": "local",
+            "local_dir": self.dir_rel,
+            "title": "Zing8 Dir",
+            "raw": {},
+        }
+        item = search_service._item_from_work(row, {})
+        version = thumb_service.work_thumb_version(self.DIR_KEY, "mid")
+        self.assertIn(f"&v={version}", item["thumb_url"])
+        revision = page_count_index.gallery_revision(self.DIR_KEY)
+        self.assertTrue(revision)
+        self.assertEqual(item["revision"], revision, "the feed row carries the shared token")
+        # The reader manifest stamps the SAME token: preview strip and wheel
+        # then pin one identical cache-version URL.
+        with self.client() as client:
+            manifest = client.get(f"/api/reader/{self.DIR_KEY}/manifest")
+            self.assertEqual(manifest.json().get("revision"), revision)
+        # Invalidating the gallery rotates the revision (feed and manifest with
+        # it); an untouched gallery keeps its token.
+        page_count_index.invalidate_page_count_cache(self.DIR_KEY)
+        self.assertNotEqual(page_count_index.gallery_revision(self.DIR_KEY), revision)
+        stable = page_count_index.gallery_revision(self.DIR2_KEY)
+        self.assertEqual(page_count_index.gallery_revision(self.DIR2_KEY), stable)
+
+    def test_preview_strip_shares_the_wheel_thumb_cache_key(self):
+        # ZING-19 review: the PreviewCard strip and the reader wheel pin the
+        # SAME revision token -- the mode=thumb URL of the shared token picks
+        # the immutable header and the wheel-thumb route, and a stale token
+        # (an old feed row surviving a gallery update) revalidates instead of
+        # strong-caching year-old imagery.
+        with self.client() as client:
+            # The CURRENT manifest entry's token -- the very token the route
+            # validates against (a row built from it pins the same key).
+            revision = str(client.get(f"/api/reader/{self.DIR_KEY}/manifest").json().get("revision") or "")
+            self.assertTrue(revision)
+            current = client.get(f"/api/reader/{self.DIR_KEY}/page/2?mode=thumb&v={revision}")
+            self.assertEqual(current.status_code, 200)
+            self.assertEqual(current.headers["cache-control"], "private, max-age=31536000, immutable")
+            self.assertEqual(current.headers["x-reader-session-cache"], "THUMB")
+            stale = client.get(f"/api/reader/{self.DIR_KEY}/page/2?mode=thumb&v=old-row-token")
+            self.assertEqual(stale.status_code, 200)
+            self.assertEqual(stale.headers["cache-control"], "private, max-age=0, must-revalidate")
+            self.assertEqual(stale.headers["x-reader-session-cache"], "THUMB")
+
+
+class TestDsnRoundTrip(unittest.TestCase):
+    """ZING-19 review: parse -> build is the identity for any credential."""
+
+    def test_round_trip_special_characters(self):
+        from webapi.services.db_service import _build_dsn, _parse_dsn_components
+        # `*_build_dsn` strips the credential first (pre-existing): the space
+        # case uses an INTERNAL space -- `unquote_plus` (not `unquote`) is the
+        # inverse that turns the DSN's `+` back into it.
+        for password in ("postgres", "p@ss*w%rd", "a b c", "100%%", "*@%", "x y*z%w@q", "日本語"):
+            values = {
+                "POSTGRES_HOST": "db.example",
+                "POSTGRES_DB": "zinglib_test",
+                "POSTGRES_USER": "zinguser",
+                "POSTGRES_PASSWORD": password,
+                "POSTGRES_PORT": "5432",
+                "POSTGRES_SSLMODE": "prefer",
+            }
+            dsn = _build_dsn(values)
+            parsed = _parse_dsn_components(dsn)
+            self.assertEqual(parsed.get("POSTGRES_PASSWORD"), password, f"password round trip: {password!r} -> {dsn}")
+            self.assertEqual(parsed.get("POSTGRES_USER"), "zinguser")
+            self.assertEqual(parsed.get("POSTGRES_HOST"), "db.example")
+            self.assertEqual(parsed.get("POSTGRES_DB"), "zinglib_test")
+            # And the cycle is stable: a second parse -> build adds no layer.
+            rebuilt = _build_dsn({**values, **parsed})
+            self.assertEqual(rebuilt, dsn, "parse -> build must be idempotent")
 
 
 if __name__ == "__main__":

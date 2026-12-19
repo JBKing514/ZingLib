@@ -30,6 +30,11 @@ from ..services.http_cache import (
     conditional_cache_response,
 )
 from ..services.local_lib_service import first_local_gallery_image, get_work_source_local_dir, list_local_gallery_pages, _safe_join_local_dir
+from ..services.page_count_index import (
+    gallery_revision,
+    invalidate_page_count_cache,
+    remember_page_count,
+)
 from ..services.rec_service_local import similar_items_for_gallery
 from ..services.thumb_service import WEBP_ENCODE_METHOD, invalidate_work_thumb_cache
 
@@ -344,6 +349,11 @@ def invalidate_reader_caches(arcid: str = "") -> None:
     cleanups are bounded (one gallery's directories).
     """
     key = str(arcid or "").strip()
+    # The page-count index is keyed by the same arcid (a hash of the gallery
+    # path): whatever changes a gallery's files or row must drop its cached
+    # count too, or a re-uploaded gallery keeps answering with the previous
+    # gallery's page count.
+    invalidate_page_count_cache(key)
     if not key:
         _reader_manifest_cache.clear()
         _reader_wheel_thumb_cache.clear()
@@ -771,9 +781,12 @@ def _process_read_event_sync(req_obj: dict[str, Any]) -> None:
 async def _reader_manifest_entry(arcid: str, *, force: bool = False) -> dict[str, Any]:
     """The cached manifest entry: pages, local_dir hint and a stable revision.
 
-    The revision is an opaque token generated once per cache entry; it changes
-    when the entry is invalidated (or the process restarts), which is exactly
-    when the reader's versioned image URLs must change. Within one entry it
+    The revision is the gallery's SHARED content token (ZING-19, the same one
+    the feed rows carry as `revision`): it changes when the entry is
+    invalidated (or the process restarts), which is exactly when the reader's
+    versioned image URLs must change -- and it lets the PreviewCard's
+    `mode=thumb` strip pin the very same cache-version token the wheel uses,
+    so both hit one browser disk-cache key. Within one gallery generation it
     is stable, so browser strong caching survives reader reloads.
     """
     key = str(arcid or "").strip()
@@ -791,11 +804,15 @@ async def _reader_manifest_entry(arcid: str, *, force: bool = False) -> dict[str
         return source_kind, local_dir, local_pages
 
     source_kind, local_dir, local_pages = await asyncio.to_thread(_load_sync)
+    # Share the computed page count with the feed's page-count index: the
+    # manifest is the reader's own authoritative count, so the feed can stop
+    # requesting manifests just to learn a number it already has.
+    remember_page_count(key, len(local_pages))
     entry = {
         "pages": list(local_pages),
         "mode": "local",
         "local_dir": str(local_dir or ""),
-        "revision": secrets.token_urlsafe(8),
+        "revision": gallery_revision(key),
     }
     async with _reader_manifest_lock:
         _reader_manifest_cache[key] = entry
@@ -1373,7 +1390,13 @@ async def reader_page(
     # clients, session URLs) the response revalidates instead. The revision
     # never gates correctness -- the server answers from the real source and
     # derivative keys either way; `v` only picks the cache header.
-    cache_control = READER_VERSIONED_CACHE_CONTROL if str(v or "").strip() else READER_REVALIDATE_CACHE_CONTROL
+    # ZING-19 review: the token is VALIDATED against the current manifest
+    # entry -- a stale `v` (a feed row built before a gallery update / cache
+    # clear still strong-caching its old bytes) falls back to the revalidating
+    # header instead of pinning a year of stale imagery.
+    current_revision = str(entry.get("revision") or "").strip()
+    versioned = str(v or "").strip() != "" and str(v).strip() == current_revision
+    cache_control = READER_VERSIONED_CACHE_CONTROL if versioned else READER_REVALIDATE_CACHE_CONTROL
     # Same wheel strip as the session route, for the case where the reader has no
     # session id yet: served from the shared wheel cache so the two routes agree.
     if safe_mode == "thumb":

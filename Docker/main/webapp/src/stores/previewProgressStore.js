@@ -7,6 +7,12 @@ export const usePreviewProgressStore = defineStore("previewProgress", () => {
   // Total page count per gallery, published by the reader once its manifest is
   // known. The capsule needs a denominator to render a percentage; without it a
   // page number alone cannot say how far through the gallery the user is.
+  //
+  // Both Maps are the ONLY reactivity channel: a reader of `pages.get(arcid)`
+  // / `totals.get(arcid)` -- a feed card's progress capsule, for example --
+  // re-renders when that key changes, and nothing else. No global version
+  // counter belongs here: it would turn one gallery's publish into a
+  // whole-list re-render (the ZING-14 review regression).
   const totals = reactive(new Map());
 
   function publish({ arcid, page, total } = {}) {
@@ -42,6 +48,7 @@ export const usePreviewProgressStore = defineStore("previewProgress", () => {
       ?? item?.page_count
       ?? item?.meta?.page_count
       ?? item?.raw?.page_count
+      ?? item?.raw?.pagecount
       ?? 0
     );
     if (!Number.isFinite(total) || total <= 0) return null;

@@ -10,6 +10,16 @@ import ServiceChip from "./components/ServiceChip.vue";
 import { registerSW } from "virtual:pwa-register";
 import { buildInitialThemes } from "./utils/themePalette";
 
+// ZING-19: take over native scroll restoration before the app mounts. The
+// router already answers `scrollBehavior: () => false`; this switches the
+// browser's OWN history scroll restoration off as well, so an Android Back
+// onto a `?pv=` / dashboard entry never restores the stale pixel offset the
+// old history entry saved. The feed's anchor / pixel memory is the single
+// source of "where the list stays".
+if (typeof window !== "undefined" && window.history && "scrollRestoration" in window.history) {
+  window.history.scrollRestoration = "manual";
+}
+
 // Every theme -- five presets plus custom, each in light / dark / dark-OLED --
 // is built by `utils/themePalette.js` with complete Vuetify 4 semantic colours
 // and variables. Registering them here (instead of a partial inline set) is

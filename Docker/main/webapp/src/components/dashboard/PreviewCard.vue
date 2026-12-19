@@ -11,11 +11,16 @@
     @pointerdown.stop
   >
     <div class="preview-cover-wrap mb-2" @contextmenu.prevent>
+      <!-- ZING-17: the cover is the first-frame priority -- eager (no lazy),
+           high fetch priority, async decode so the re-decode stays off the
+           main thread. The wrap's own background paints while it decodes. -->
       <img
         v-if="item?.thumb_url"
         :src="item.thumb_url"
         alt="cover"
         class="preview-cover"
+        decoding="async"
+        fetchpriority="high"
         draggable="false"
         @dragstart.prevent
         @error="emit('image-error', item)"
@@ -26,7 +31,12 @@
     <div class="text-body-2 font-weight-medium mb-1 cover-link-title">{{ getGalleryTitle(item) }}</div>
 
     <div v-if="canRateItem || resolvedRating !== null" class="d-flex align-center ga-1 mb-2">
+      <!-- ZING-17 (review #1): the interactive rating is the heaviest node in
+           the pane's first frame (93 nodes); the acceptance first frame keeps
+           cover, title, action buttons and tags, so the widget mounts one
+           frame later behind a same-height static glyph row. -->
       <v-rating
+        v-if="ratingReady"
         :model-value="resolvedRating ?? 0"
         :readonly="!canRateItem"
         :hover="canRateItem"
@@ -40,6 +50,14 @@
         half-icon="mdi-star-half-full"
         @update:model-value="onRatingChange"
       />
+      <span v-else class="preview-rating-glyphs" aria-hidden="true">
+        <span
+          v-for="i in 5"
+          :key="i"
+          class="preview-rating-star"
+          :class="i <= Math.round(Number(resolvedRating ?? 0)) ? 'on' : 'off'"
+        >★</span>
+      </span>
       <span class="text-caption text-medium-emphasis">{{ (resolvedRating ?? 0).toFixed(1) }}</span>
     </div>
 
@@ -180,22 +198,57 @@ const renderedCount = ref(0);
 const thumbLoading = ref(false);
 const initialThumbLoading = ref(false);
 const deferLoadingActive = ref(false);
+// ZING-17 (review #1): the interactive rating mounts one frame after the pane
+// (a same-height static glyph row holds the layout meanwhile) -- the pane's
+// first frame keeps only cover, title, buttons and tags.
+const ratingReady = ref(false);
+let ratingPaintTimer = 0;
+
+function armRatingPaint() {
+  ratingReady.value = false;
+  if (ratingPaintTimer) {
+    clearTimeout(ratingPaintTimer);
+    ratingPaintTimer = 0;
+  }
+  if (typeof setTimeout !== "function" || Number(props.deferThumbLoadMs || 0) <= 0) {
+    // Desktop hover ghost / non-browser: no deferred pane and no transition
+    // frame to protect -- the widget paints with the card.
+    ratingReady.value = true;
+    return;
+  }
+  // Past the pane's enter transition and outside the open/close measurement's
+  // frame budget (review round 3, blocker #1): the 93-node rating widget
+  // mounts on a timer, never inside the rAF2 window.
+  ratingPaintTimer = setTimeout(() => {
+    ratingPaintTimer = 0;
+    ratingReady.value = true;
+  }, 180);
+}
 // The card is its own scroll container, so it survives the gallery switch that
 // swaps `item` -- and would otherwise keep the previous gallery's offset.
 const cardEl = ref(null);
 let warmLoadTimer = null;
 
 // A preview only ever shows its page images in ~140px grid cells, while the
-// reader renders full quality (1080px / q85 WEBP) -- about 9x the pixels. The
-// page endpoint takes the quality per request and keeps no cache, so asking for
-// "low" (360px / q60) here cannot degrade or poison what the reader serves.
-const THUMB_PAGE_QUALITY = "low";
+// reader renders full quality (1080px / q85 WEBP). ZING-19 moved the strip to
+// the reader wheel's OWN cheap mode (`thumb`, 200px / q55): the wheel strip
+// already preloads those URLs for the same galleries, so a preview open hits
+// the browser disk cache AND the backend `_reader_wheel_thumb_cache` /
+// derivative disk cache instead of re-encoding a third size. `low` (360px)
+// stayed reachable for callers that need more detail; nothing in the preview
+// shows a strip cell larger than the thumb tier.
+const THUMB_PAGE_QUALITY = "thumb";
 // Bumped by every cancel. Async thumbnail work re-checks it before touching
 // state, so a manifest that lands after the user already left cannot refill the
 // grid behind their back.
 let loadGeneration = 0;
 // True while the grid is deliberately stopped (reader entry / deactivation).
 let thumbCancelled = false;
+// ZING-18: the manifest fallback's in-flight request. The generation bump
+// retires a late ANSWER; the abort retires the REQUEST itself, so a closing
+// pane (whose component stays mounted through the leave transition) stops
+// occupying the mobile connection pool and decode memory at once.
+let thumbAbort = null;
 const debugSignals = computed(() => (props.item && typeof props.item.signals === "object" ? props.item.signals : {}));
 const tagContribMap = computed(() => {
   const terms = Array.isArray(debugSignals.value?.tag_terms) ? debugSignals.value.tag_terms : [];
@@ -450,22 +503,55 @@ async function loadThumbs(generation) {
     return;
   }
   try {
-    const m = await getReaderManifest(arcid);
-    // The user may have opened the reader while this was still in flight;
-    // dropping the result leaves the <img> rows unmounted, and an unmounted
-    // <img> is how the browser is told to drop its queued page requests.
-    if (generation !== loadGeneration) return;
-    const n = Math.max(0, Number(m?.page_count || 0));
-    thumbItems.value = Array.from({ length: n }).map((_, i) => ({
-      page: i + 1,
-      mode: "image",
-      src: `/api/reader/${encodeURIComponent(arcid)}/page/${i + 1}?mode=${THUMB_PAGE_QUALITY}`,
-    }));
+    // v1.2.6-beta: feed rows carry `page_count` -- build the strip from it
+    // instead of a manifest round trip per preview open; the manifest stays
+    // the fallback for rows without a count.
+    let n = Math.max(0, Number(it.page_count || 0));
+    // ZING-19: the feed row carries the gallery's shared revision token; the
+    // manifest fallback carries the same one. Both pin the strip URLs with
+    // `v=` so they share one cache key with the reader wheel (see below).
+    let revision = String(it.revision || "").trim();
+    if (n <= 0) {
+      // ZING-18: carry an abort signal so `cancelThumbLoad` (close / switch /
+      // deactivate / unmount) retires the in-flight request, not just its
+      // late answer. The generation guard below still protects the state.
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      thumbAbort = controller;
+      const m = await getReaderManifest(arcid, controller ? { signal: controller.signal } : {});
+      // The user may have opened the reader while this was still in flight;
+      // dropping the result leaves the <img> rows unmounted, and an unmounted
+      // <img> is how the browser is told to drop its queued page requests.
+      if (generation !== loadGeneration) return;
+      n = Math.max(0, Number(m?.page_count || 0));
+      revision = String(m?.revision || "").trim();
+    }
+    buildThumbItems(n, revision);
   } catch {
     if (generation === loadGeneration) thumbItems.value = [];
   } finally {
-    if (generation === loadGeneration) initialThumbLoading.value = false;
+    if (generation === loadGeneration) {
+      initialThumbLoading.value = false;
+      thumbAbort = null;
+    }
   }
+}
+
+// The strip's rows, built from a page count: lazy, low-priority <img> targets
+// (the grid mounts them behind `renderedCount`, a bounded first batch).
+// ZING-19: when the row (or the manifest fallback) carries the gallery
+// revision token, every strip URL pins it with `v=` -- the SAME token the
+// reader wheel's `mode=thumb` URLs carry, so both hit one browser disk-cache
+// key and the backend's shared wheel-thumb / derivative caches. A row without
+// a revision keeps the revalidating URL shape (the version never gates
+// correctness, only the cache header).
+function buildThumbItems(n, revision = "") {
+  const arcid = String(props.item?.arcid || "").trim();
+  const revQuery = revision ? `&v=${encodeURIComponent(revision)}` : "";
+  thumbItems.value = Array.from({ length: n }).map((_, i) => ({
+    page: i + 1,
+    mode: "image",
+    src: `/api/reader/${encodeURIComponent(arcid)}/page/${i + 1}?mode=${THUMB_PAGE_QUALITY}${revQuery}`,
+  }));
 }
 
 /**
@@ -480,6 +566,21 @@ function cancelThumbLoad() {
   loadGeneration += 1;
   thumbCancelled = true;
   clearWarmLoadTimer();
+  // ZING-18: retire the in-flight manifest REQUEST too. The mobile pane's
+  // `v-if` flip unmounts this component SYNCHRONOUSLY at the close (Vue runs
+  // the unmount hooks immediately; only the DOM removal waits for the leave
+  // transition), so `onBeforeUnmount`/`onDeactivated`/the item switch all
+  // reach this abort at the close itself -- without it the manifest fetch
+  // (and the page images it would trigger) kept the mobile connection pool
+  // busy behind an already-closed pane.
+  if (thumbAbort) {
+    try {
+      thumbAbort.abort();
+    } catch {
+      // An already-settled controller: nothing to retire.
+    }
+    thumbAbort = null;
+  }
   thumbItems.value = [];
   renderedCount.value = 0;
   thumbLoading.value = false;
@@ -489,9 +590,27 @@ function cancelThumbLoad() {
 
 function armThumbLoad() {
   thumbCancelled = false;
-  renderedCount.value = placeholderCount;
+  // Idempotent re-arm: the activation / item-switch paths cancel before
+  // arming, so a re-arm always starts from clean loading flags.
+  initialThumbLoading.value = false;
+  thumbLoading.value = false;
+  deferLoadingActive.value = false;
+  const delay = Math.max(0, Number(props.deferThumbLoadMs || 0));
+  if (delay > 0) {
+    // ZING-17: the transition's first frame keeps ONLY the cover, the title,
+    // the action buttons and the tags -- the thumbnail strip (skeletons
+    // included) waits for the timer. The old path armed 20 placeholder nodes
+    // and a loading flag on the very first frame; that burst is exactly what
+    // the zero-black-screen open must not pay for.
+    deferLoadingActive.value = true;
+    scheduleWarmLoadTimer(delay);
+    return;
+  }
+  // Immediate path (no delay passed -- the desktop hover ghost keeps it):
+  // the historic behaviour, skeletons first.
   initialThumbLoading.value = true;
-  scheduleWarmLoadInBackground();
+  renderedCount.value = placeholderCount;
+  scheduleWarmLoadTimer(0);
 }
 
 function onStartReaderClick() {
@@ -527,6 +646,23 @@ function onCardScroll(event) {
 
 async function warmLoadInBackground() {
   const generation = loadGeneration;
+  const inlineCount = Math.max(0, Number(props.item?.page_count || 0));
+  if (inlineCount > 0) {
+    // ZING-17: the feed row already carries `page_count` -- no manifest round
+    // trip and no skeleton frame: build the strip and mount a bounded first
+    // batch directly (the rest follows on the card's own scroll).
+    // ZING-19: the row's shared revision token pins the strip URLs, so the
+    // preview strip and the reader wheel hit one browser cache key (see
+    // buildThumbItems). A row without a revision keeps the old shape.
+    const inlineRevision = String(props.item?.revision || "").trim();
+    buildThumbItems(inlineCount, inlineRevision);
+    await Promise.resolve();
+    if (generation !== loadGeneration) return;
+    renderedCount.value = Math.min(18, thumbItems.value.length);
+    return;
+  }
+  // Manifest fallback (rows without a count): the minimal loading state is
+  // the only honest first frame there is.
   initialThumbLoading.value = true;
   renderedCount.value = Math.max(Number(renderedCount.value || 0), placeholderCount);
   await loadThumbs(generation);
@@ -540,10 +676,8 @@ function clearWarmLoadTimer() {
   warmLoadTimer = null;
 }
 
-function scheduleWarmLoadInBackground() {
+function scheduleWarmLoadTimer(delay) {
   clearWarmLoadTimer();
-  const delay = Math.max(0, Number(props.deferThumbLoadMs || 0));
-  deferLoadingActive.value = delay > 0;
   if (delay <= 0) {
     warmLoadInBackground().catch(() => null);
     return;
@@ -607,6 +741,7 @@ watch(
     cancelThumbLoad();
     armThumbLoad();
     resetCardScroll();
+    armRatingPaint();
   },
   { immediate: true },
 );
@@ -617,6 +752,10 @@ watch(
 // buttons: browser Back/Forward and any programmatic navigation too.
 onDeactivated(() => {
   cancelThumbLoad();
+  if (ratingPaintTimer) {
+    clearTimeout(ratingPaintTimer);
+    ratingPaintTimer = 0;
+  }
 });
 
 // Fires on mount too, but by then the immediate watcher above has already armed
@@ -624,10 +763,15 @@ onDeactivated(() => {
 // the reader, where the grid was cancelled and needs re-arming.
 onActivated(() => {
   if (thumbCancelled) armThumbLoad();
+  if (!ratingReady.value) armRatingPaint();
 });
 
 onBeforeUnmount(() => {
   cancelThumbLoad();
+  if (ratingPaintTimer) {
+    clearTimeout(ratingPaintTimer);
+    ratingPaintTimer = 0;
+  }
 });
 </script>
 
@@ -871,5 +1015,24 @@ onBeforeUnmount(() => {
 @keyframes thumb-skeleton-shimmer {
   0% { background-position: 100% 0; }
   100% { background-position: -100% 0; }
+}
+
+/* ZING-17 (review #1): the one-frame stand-in for the interactive rating --
+   same row height so the layout does not jump when the widget mounts. */
+.preview-rating-glyphs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 20px;
+  line-height: 24px;
+  min-height: 24px;
+}
+
+.preview-rating-star.on {
+  color: #ffc107;
+}
+
+.preview-rating-star.off {
+  color: rgba(var(--v-theme-on-surface), 0.26);
 }
 </style>

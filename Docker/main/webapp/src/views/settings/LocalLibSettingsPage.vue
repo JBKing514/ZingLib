@@ -676,6 +676,7 @@ import { useLayoutStore } from "../../stores/layoutStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useDualScreen } from "../../composables/useDualScreen";
 import { useToastStore } from "../../stores/useToastStore";
+import { requestBackgroundPollWake } from "../../utils/appBackgroundPoll";
 import { ensureHexColor, shiftHex } from "../../utils/helpers";
 // The mode names, the offered page sizes and the normalisers come from the store
 // the dashboard reads: if the settings invented their own, a value could be
@@ -1482,6 +1483,10 @@ async function startReapplyNow(opts = {}) {
     translationNeedsReapply.value = false;
     reapplyDialog.value = true;
     startReapplyPolling();
+    // ZING-18: the re-apply job just started server-side -- wake the
+    // background poll (its notice lives in App.vue, visible from every page)
+    // so the new `running` state shows at the responsive cadence.
+    requestBackgroundPollWake({ channel: "reapply" });
   } catch (e) {
     toast.warning(String(e?.response?.data?.detail || e));
     await loadReapplyStatus();
@@ -1496,6 +1501,9 @@ async function cancelReapplyNow() {
     const res = await cancelTagReapply();
     reapplyState.value = { ...blankReapplyState(), ...(res?.state || {}) };
     toast.info(t("settings.local_lib.reapply.cancel_requested"));
+    // ZING-18: cancelling is an active state (`cancelling` drains in flight)
+    // -- wake the poll so the transition to idle is observed promptly.
+    requestBackgroundPollWake({ channel: "reapply" });
   } catch (e) {
     toast.warning(String(e?.response?.data?.detail || e));
   } finally {

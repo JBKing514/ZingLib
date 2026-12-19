@@ -131,12 +131,13 @@
           :ref="(el) => setContinuousPageRef(el, page - 1)"
         >
           <img
-            :src="continuousRenderUrl(page)"
+            :src="continuousSrc(page)"
             class="reader-image continuous-image"
             :class="`fit-${fitMode}`"
             :style="readerFilterStyle"
             alt="page"
-            loading="lazy"
+            :loading="continuousInWindow(page) ? 'eager' : 'lazy'"
+            :fetchpriority="page === Number(currentPage || 1) ? 'high' : 'auto'"
             draggable="false"
             @dragstart.prevent
             @load="onContinuousImageLoad(page)"
@@ -257,6 +258,7 @@ import ReaderEndPanel from "../components/reader/ReaderEndPanel.vue";
 import { canOpenReaderRabbitHole, readerEndScreenPage } from "../utils/readerPageActions";
 import { bindReaderShortcuts, parseTurnKeys, resolveKeyAction, resolveWheelAction } from "../utils/readerShortcuts";
 import { readerResParam } from "../utils/readerRes";
+import { continuousLoadWindow, continuousPageInWindow } from "../utils/readerContinuousWindow";
 
 const route = useRoute();
 const router = useRouter();
@@ -499,7 +501,13 @@ const renderRightPage = computed(() => trailingPageOf(renderState.value.page, re
 /* Decode the bytes before the turn reaches the screen. `decode()` is what makes
    "decoded" true rather than merely "downloaded": without it the swap can still
    paint a frame of nothing while the decoder catches up. */
-function preloadPageImage(url) {
+// ZING-19: the optional `{ signal }` lets the commit queue CANCEL a page turn
+// the user already skipped past: on abort the callbacks unbind first, then
+// `src` clears, so the browser frees the connection the skipped page was
+// holding and the finally-stopped page gets the bandwidth. The aborted
+// promise resolves false; the queue's token drops the late result either way.
+// A loader without the signal keeps the exact old behaviour.
+function preloadPageImage(url, opts = {}) {
   return new Promise((resolve) => {
     const src = String(url || "").trim();
     if (!src) {
@@ -508,11 +516,30 @@ function preloadPageImage(url) {
     }
     const img = new Image();
     let settled = false;
+    const signal = opts && typeof opts === "object" ? opts.signal : null;
+    const abortable = Boolean(signal) && typeof signal.addEventListener === "function";
+    const onAbort = () => {
+      if (settled) return;
+      img.onload = null;
+      img.onerror = null;
+      try {
+        img.src = "";
+      } catch {
+        // ignore
+      }
+      finish(false);
+    };
+    if (abortable && signal.aborted === true) {
+      resolve(false);
+      return;
+    }
     const finish = (ok) => {
       if (settled) return;
       settled = true;
+      if (abortable) signal.removeEventListener("abort", onAbort);
       resolve(ok);
     };
+    if (abortable) signal.addEventListener("abort", onAbort, { once: true });
     img.onload = () => {
       if (typeof img.decode === "function") img.decode().then(() => finish(true), () => finish(true));
       else finish(true);
@@ -557,22 +584,30 @@ const ghostPages = computed(() => {
   };
   const primary = Number(spreadLeftPage.value || 1);
   const secondary = Number(spreadRightPage.value || 0);
+  // ZING-19: wide screens (desktop / tablet / Duo) preload TWO spreads ahead
+  // AND behind so a fast turn finds its neighbours warm; narrow screens keep
+  // the baseline one-spread-each-side window so the decode memory does not
+  // regress on phones. Single mode widens from +-1 to +3 ahead.
+  const wide = typeof window === "undefined" ? true : Number(window.innerWidth || 0) >= 960;
   if (!spreadDouble.value) {
-    [primary - 1, primary + 1].forEach(pushPage);
+    [primary - 1, primary + 1, primary + 2, primary + 3].forEach(pushPage);
     return unique;
   }
   // Prefetch walks the *page* axis, not the slot axis, so the neighbours are
   // taken from the leading page and its partner rather than from "left/right".
   const step = 2;
   const lead = Number(currentPage.value || 1);
-  const prevPrimary = lead - step;
-  const nextPrimary = lead + step;
+  const spreadDepth = wide ? 2 : 1;
   pushPage(primary);
   if (secondary > 0) pushPage(secondary);
-  pushPage(prevPrimary);
-  pushPage(prevPrimary + 1);
-  pushPage(nextPrimary);
-  pushPage(nextPrimary + 1);
+  for (let k = spreadDepth; k >= 1; k -= 1) {
+    pushPage(lead - k * step);
+    pushPage(lead - k * step + 1);
+  }
+  for (let k = 1; k <= spreadDepth; k += 1) {
+    pushPage(lead + k * step);
+    pushPage(lead + k * step + 1);
+  }
   return unique;
 });
 const wheelRange = computed(() => {
@@ -629,7 +664,7 @@ const wheelPages = computed(() => {
 // The top-of-screen "12/12" preload indicator was removed as noise. The session
 // status itself is still polled -- it drives preloading and the page URLs.
 
-const { setContinuousPageRef, resetContinuousPageRefs, scrollToContinuousPage, onContinuousScroll, disposeContinuousScroll } = useContinuousScroll({
+const { setContinuousPageRef, resetContinuousPageRefs, scrollToContinuousPage, onContinuousScroll, disposeContinuousScroll, noteContinuousImageLoaded } = useContinuousScroll({
   continuousRootRef: continuousRoot,
   currentPageRef: currentPage,
   onPageChange: (nextPage) => {
@@ -689,6 +724,49 @@ function continuousRenderUrl(page) {
   return withNonce(pageImageUrl(page), Number(continuousRetryNonce.value?.[Number(page || 1)] || 0));
 }
 
+// ZING-19: the bounded continuous-loading window (pure math in
+// utils/readerContinuousWindow.js). Pages outside the window keep their bytes
+// once loaded and cancel their in-flight requests until they re-enter -- the
+// whole book's <img> queue used to starve the target page during a fast drag.
+const continuousLoadRange = computed(() => continuousLoadWindow(currentPage.value, totalPages.value));
+function continuousInWindow(page) {
+  return continuousPageInWindow(page, continuousLoadRange.value);
+}
+function continuousSrc(page) {
+  // ZING-19 review B2: `null` (Vue REMOVES the src attribute) instead of
+  // `""` -- an empty-string src still fires a synthetic `error` event in the
+  // browser, which used to flip every out-of-window page into the retry
+  // overlay (and storm hundreds of whole-state replacements). A removed src
+  // fires nothing: the page stays in its neutral state until it re-enters
+  // the window and gets a real URL.
+  if (!manifestReady.value) return null;
+  const p = Number(page || 0);
+  if (continuousInWindow(p)) return continuousRenderUrl(p);
+  const state = continuousImageState.value?.[p];
+  const loaded = Boolean(state) && state.loading !== true && state.error !== true;
+  return loaded ? continuousRenderUrl(p) : null;
+}
+
+// ZING-19 review B2: a page re-entering the load window gets its real src
+// again -- a previous REAL error must not keep the retry overlay painted
+// while the new load is in flight. Reset those pages to the loading state;
+// a page that fails again flips back to the error state on its own.
+function resetContinuousWindowErrors(range) {
+  if (!range || !manifestReady.value) return;
+  const state = continuousImageState.value || {};
+  let touched = false;
+  const next = { ...state };
+  for (let p = range.start; p <= range.end; p += 1) {
+    const s = state[p];
+    if (s && s.error === true) {
+      next[p] = { loading: true, error: false };
+      touched = true;
+    }
+  }
+  if (touched) continuousImageState.value = next;
+}
+watch(continuousLoadRange, resetContinuousWindowErrors);
+
 function pageThumbUrl(page) {
   return wheelThumbUrl(page);
 }
@@ -706,7 +784,11 @@ function pageThumbData(page) {
   };
 }
 
-function resetWheelThumbPreload() {
+// ZING-19: `clearAspect` is true ONLY on a gallery switch / unmount. A drag
+// that walks the wheel must not throw away the measured aspect ratios -- they
+// are per-GALLERY geometry, and losing them on every strip rebuild is what
+// made the strip flicker back to placeholder heights mid-drag.
+function resetWheelThumbPreload(clearAspect = false) {
   for (const img of wheelThumbPreloadLoaders.values()) {
     try {
       img.onload = null;
@@ -717,7 +799,7 @@ function resetWheelThumbPreload() {
     }
   }
   wheelThumbPreloadLoaders.clear();
-  wheelThumbAspectMap.value = {};
+  if (clearAspect === true) wheelThumbAspectMap.value = {};
 }
 
 // Measure only the strip that is on screen. This used to loop from page 1 to the
@@ -725,14 +807,33 @@ function resetWheelThumbPreload() {
 // querying the reader's quality mode: opening a 400-page gallery queued 400
 // full-size images ahead of the page the user was actually waiting on. Bounded to
 // the wheel's own window, and only for pages the strip is showing.
+// ZING-19: DIFFERENTIAL rebuild. A moving strip cancels only the loaders that
+// scrolled OUT of the new window and reuses every in-flight loader whose page
+// is still inside it; pages missing a loader get a fresh one (after a
+// look-ahead warmed them, usually a disk-cache hit). The old version reset
+// the whole loader map on every strip move -- each drag lost the measured
+// aspect ratios and re-queued the overlapping pages behind itself.
 function preloadWheelStripThumbs() {
-  resetWheelThumbPreload();
   const max = Math.max(1, Number(totalPages.value || 1));
   const range = Number(wheelRange.value || 4);
   const center = Math.max(1, Math.min(max, Number(wheelStripPage.value || currentPage.value || 1)));
   const start = Math.max(1, center - range);
   const end = Math.min(max, center + range);
+  const keep = new Set();
+  for (let p = start; p <= end; p += 1) keep.add(p);
+  for (const [p, img] of [...wheelThumbPreloadLoaders.entries()]) {
+    if (keep.has(p)) continue;
+    try {
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+    } catch {
+      // ignore
+    }
+    wheelThumbPreloadLoaders.delete(p);
+  }
   for (let p = start; p <= end; p += 1) {
+    if (wheelThumbPreloadLoaders.has(p)) continue;
     const src = pageThumbUrl(p);
     if (!src) continue;
     const img = new Image();
@@ -788,8 +889,12 @@ function preloadWheelLookAhead(livePage) {
     const max = Math.max(1, Number(totalPages.value || 1));
     const range = Number(wheelRange.value || 4);
     const center = Math.max(1, Math.min(max, Math.round(Number(livePage || 1))));
-    const start = Math.max(1, center - range - 2);
-    const end = Math.min(max, center + range + 2);
+    // ZING-19: the look-ahead rides the wider `+(range + 4)` window so the
+    // settle rebuild after a fast drag finds the strip's own pages already
+    // warm. The 120ms debounce and the bounded tail keep it from becoming a
+    // second full-book queue.
+    const start = Math.max(1, center - range - 4);
+    const end = Math.min(max, center + range + 4);
     for (let p = start; p <= end; p += 1) {
       if (wheelLookAheadLoaders.has(p)) continue;
       const src = pageThumbUrl(p);
@@ -1055,9 +1160,11 @@ function beginPagedProgress() {
   }, 110);
 }
 
-// The strip the user can actually see. When it moves, the previous strip's
-// in-flight requests are dropped -- `resetWheelThumbPreload` clears each loader's
-// `src`, which is what frees the connection slot for the page being read.
+// The strip the user can actually see. When it moves, `preloadWheelStripThumbs`
+// rebuilds DIFFERENTALLY (ZING-19): only the loaders that scrolled OUT of the
+// new window are cancelled -- their `src` clears, which is what frees the
+// connection slot for the page being read -- while the overlapping in-window
+// loaders and the measured aspect ratios survive the move.
 watch(wheelStripPage, () => {
   if (!manifestReady.value) return;
   preloadWheelStripThumbs();
@@ -1361,11 +1468,18 @@ function initContinuousState(page) {
 function onContinuousImageLoad(page) {
   const p = Number(page || 1);
   continuousImageState.value = { ...continuousImageState.value, [p]: { loading: false, error: false } };
+  // ZING-19: a long-jump landing corrects ONCE when the target page's real
+  // image height shifts the offsets below it.
+  noteContinuousImageLoaded(p);
 }
 
 function onContinuousImageError(page) {
   const p = Number(page || 1);
-  if (!manifestReady.value || !String(continuousRenderUrl(p) || "").trim()) {
+  // ZING-19 review B2: a page WITHOUT a real src (outside the load window --
+  // the attribute removed, or a load aborted when it left mid-flight) can
+  // still answer a synthetic error; it never ran a real fetch, so it keeps
+  // the neutral loading state instead of flipping into the retry overlay.
+  if (!manifestReady.value || !continuousInWindow(p) || !String(continuousRenderUrl(p) || "").trim()) {
     continuousImageState.value = { ...continuousImageState.value, [p]: { loading: true, error: false } };
     return;
   }
@@ -1418,7 +1532,9 @@ async function loadManifest() {
     return;
   }
   manifestRevision.value = String(res?.revision || "");
-  resetWheelThumbPreload();
+  // A gallery switch is the ONE moment the measured aspect ratios belong to
+  // the previous book: clear them here (ZING-19).
+  resetWheelThumbPreload(true);
   resetWheelLookAhead();
   const startPage = Math.max(1, Number(pageFromRoute() || 1));
   try {
@@ -1610,7 +1726,7 @@ onBeforeUnmount(() => {
   clearPagedProgressTimer();
   localPrefetchSeen.clear();
   clearWheelStripSettle();
-  resetWheelThumbPreload();
+  resetWheelThumbPreload(true);
   resetWheelLookAhead();
   clearLocalReaderStatusPolling();
   closeLocalReaderSession().catch(() => null);

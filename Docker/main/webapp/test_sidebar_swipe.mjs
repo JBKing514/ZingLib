@@ -307,19 +307,22 @@ test("a long-press in progress owns the pointer, whether or not the picker is up
 
 test("the pressed card preserves native vertical scrolling until the picker opens", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
+  // ZING-15: the card's scoped CSS moved to FeedCard.vue together with the
+  // card markup; the gesture bookkeeping stays on the page.
+  const card = read("./src/components/dashboard/FeedCard.vue");
   // `.card-pressing` remains useful for suppressing selection and callouts.
   assert.match(dash, /this\._pressedCardEl\?\.classList\?\.add\("card-pressing"\)/,
     "the class is applied to the pressed card element");
   assert.doesNotMatch(dash, /'card-pressing': cardPressingKey === previewItemKey\(item\)/,
     "the class is not a reactive binding that would rebuild the whole feed");
-  assert.match(dash, /\.home-card \{\s*touch-action: pan-y pinch-zoom;/,
+  assert.match(card, /\.home-card \{\s*touch-action: pan-y pinch-zoom;/,
     "cards allow native vertical panning from touchstart");
-  assert.doesNotMatch(dash, /\.home-card\.card-pressing\s*\{[^}]*touch-action:\s*none;/,
+  assert.doesNotMatch(card, /\.home-card\.card-pressing\s*\{[^}]*touch-action:\s*none;/,
     "waiting for a long press must not revoke native scrolling mid-gesture");
-  assert.match(dash, /\.home-card\.card-pressing,[\s\S]{0,120}user-select: none !important;/,
+  assert.match(card, /\.home-card\.card-pressing,[\s\S]{0,120}user-select: none !important;/,
     "and nothing inside it may be selected");
   // The callout is what a sustained press over text raises on mobile.
-  assert.match(dash, /-webkit-touch-callout: none !important;/, "the long-press callout is suppressed");
+  assert.match(card, /-webkit-touch-callout: none !important;/, "the long-press callout is suppressed");
   // The picker's own scrub axis needs the same protection.
   const host = dash.slice(dash.indexOf(".longpress-picker-host {"), dash.indexOf(".longpress-picker-card {"));
   assert.match(host, /touch-action: none;/, "the picker host does not let the browser claim the drag");

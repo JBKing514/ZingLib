@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,30 @@ def work_thumb_cache_file(arcid: str, preset: str) -> Path:
     return THUMB_GALLARY_DIR / f"{safe}_cover_{safe_preset}_box.webp"
 
 
+# ZING-19: a lightweight per-(arcid, preset) content fingerprint for the cover
+# cache. Lazily generated once per version and stable afterwards, so a feed row
+# can pin its thumb URL with `v=<fingerprint>` and the browser strong-caches
+# the bytes; `invalidate_work_thumb_cache` drops the fingerprint, which makes
+# the next URL (and therefore the cache key) change by itself. Plain dict
+# operations under one lock -- no disk work on the request path.
+_thumb_version_lock = threading.Lock()
+_thumb_versions: dict[tuple[str, str], str] = {}
+
+
+def work_thumb_version(arcid: str, preset: str) -> str:
+    """Stable short content token for one gallery cover cache entry."""
+    safe = re.sub(r"[^0-9A-Za-z._-]+", "_", str(arcid or "").strip())
+    if not safe:
+        safe = "work"
+    key = (safe, normalize_thumb_preset(preset))
+    with _thumb_version_lock:
+        token = _thumb_versions.get(key)
+        if token is None:
+            token = secrets.token_urlsafe(8)
+            _thumb_versions[key] = token
+        return token
+
+
 def invalidate_work_thumb_cache(arcid: str = "") -> int:
     """Drop cached cover thumbnails, and return how many files were removed.
 
@@ -84,6 +109,11 @@ def invalidate_work_thumb_cache(arcid: str = "") -> int:
     (every preset) and any leftover ``.tmp`` are removed; with "" every work
     cover goes. Staged-review thumbnails (``staged_*``) live in the same
     directory under a different naming scheme and are deliberately untouched.
+
+    The per-(arcid, preset) version fingerprints are dropped together with the
+    files: the next ``work_thumb_version`` call mints a fresh token, so every
+    versioned thumb URL changes and the browser strong cache cannot keep
+    serving the previous gallery's cover (ZING-19).
     """
     removed = 0
     try:
@@ -106,6 +136,12 @@ def invalidate_work_thumb_cache(arcid: str = "") -> int:
             removed += 1
         except OSError:
             logger.debug("cover cache unlink failed for %s", path, exc_info=True)
+    with _thumb_version_lock:
+        if safe:
+            for version_key in [k for k in _thumb_versions if k[0] == safe]:
+                _thumb_versions.pop(version_key, None)
+        else:
+            _thumb_versions.clear()
     return removed
 
 

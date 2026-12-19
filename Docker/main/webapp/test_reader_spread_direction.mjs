@@ -90,8 +90,12 @@ test("the start page and the step are untouched by the side swap", () => {
   // the leading page -- never `spreadLeftPage ± 2`, which would walk the slots.
   const ghost = page.slice(page.indexOf("const ghostPages"), page.indexOf("const wheelRange"));
   assert.match(ghost, /const lead = Number\(currentPage\.value \|\| 1\);/);
-  assert.match(ghost, /const prevPrimary = lead - step;/);
-  assert.match(ghost, /const nextPrimary = lead \+ step;/);
+  // ZING-19 widened the window (two spreads each way on wide screens, one on
+  // narrow; single mode +3 ahead) but the AXIS is unchanged: spreads step out
+  // from the leading page in units of `step`, never from the slots.
+  assert.match(ghost, /const spreadDepth = wide \? 2 : 1;/);
+  assert.match(ghost, /for \(let k = spreadDepth; k >= 1; k -= 1\) \{\s*pushPage\(lead - k \* step\);\s*pushPage\(lead - k \* step \+ 1\);\s*\}/);
+  assert.match(ghost, /for \(let k = 1; k <= spreadDepth; k \+= 1\) \{\s*pushPage\(lead \+ k \* step\);\s*pushPage\(lead \+ k \* step \+ 1\);\s*\}/);
   assert.doesNotMatch(ghost, /renderLeftPage\.value - step/);
 });
 

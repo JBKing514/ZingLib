@@ -19,6 +19,7 @@ from ..services.local_embedding_service import (
     stop_local_embedding_worker_until_restart,
 )
 
+from ..services.page_count_index import hydrate_page_counts
 from ..services.rec_service_local import get_local_recommendation_items_cached
 from ..services.schedule_service import sync_scheduler
 from ..services.search_service import _item_from_work
@@ -294,6 +295,10 @@ def home_history(
     cfg, _ = resolve_config()
     items = [_item_from_work(r, cfg) for r in rows[: int(limit)]]
     items = _filter_by_min_rating(items, min_rating)
+    # Bounded slice backfill: every served row carries a positive page_count
+    # when the gallery has one, so the feed never asks the reader for a
+    # manifest per card (the ZING-12 O(N^2) storm).
+    items = hydrate_page_counts(items)
     next_cursor = str(offset + int(limit)) if has_more else ""
     return {
         "items": items,
@@ -441,6 +446,12 @@ def home_local(
                 tail_served = min(tail_need, len(tail_rows))
             more_ahead = end < len(all_items) or tail_more
             next_cursor = str(offset + len(all_items[offset:end]) + tail_served) if more_ahead else ""
+            # Refresh the served slice's page counts even when the shared XP
+            # ranking cache was built before the scan persisted raw.page_count:
+            # hydrate_page_counts resolves + remembers per arcid and updates
+            # the cached row dicts in place, so a stale 0 cannot outlive one
+            # response.
+            items = hydrate_page_counts(items)
             return {
                 "items": items,
                 "next_cursor": next_cursor,
@@ -491,6 +502,7 @@ def home_local(
     rows = query_rows(sql, tuple(params))
     items = [_item_from_work(r, cfg) for r in rows]
     items = _filter_by_min_rating(items, min_rating)
+    items = hydrate_page_counts(items)
     next_cursor = str(offset + int(limit)) if len(rows) >= int(limit) else ""
     return {
         "items": items,
@@ -553,6 +565,7 @@ def home_favorite(
     has_more = len(rows) > int(limit)
     items = [_item_from_work(r, cfg) for r in rows[: int(limit)]]
     items = _filter_by_min_rating(items, min_rating)
+    items = hydrate_page_counts(items)
 
     next_cursor = str(offset + int(limit)) if has_more else ""
     return {
@@ -594,7 +607,7 @@ def home_favorite_toggle(payload: HomeFavoriteTogglePayload) -> dict[str, Any]:
         )
         if not rows:
             raise HTTPException(status_code=404, detail="work not found")
-        item = _item_from_work(rows[0], cfg)
+        item = hydrate_page_counts([_item_from_work(rows[0], cfg)])[0]
         return {"ok": True, "favorited": bool(set_on), "item": item}
 
     raise HTTPException(status_code=400, detail="invalid source")
@@ -621,7 +634,7 @@ def home_rating_set(payload: HomeRatingSetPayload) -> dict[str, Any]:
         )
         if not rows:
             raise HTTPException(status_code=404, detail="work not found")
-        return {"ok": True, "item": _item_from_work(rows[0], cfg)}
+        return {"ok": True, "item": hydrate_page_counts([_item_from_work(rows[0], cfg)])[0]}
 
     raise HTTPException(status_code=400, detail="invalid source")
 

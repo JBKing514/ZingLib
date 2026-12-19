@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { createPageCommitQueue } from "./src/utils/pageCommitQueue.js";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 /** A loader whose every call is resolved by hand, so a test can decide the order. */
 function manualLoader() {
@@ -117,4 +120,80 @@ test("asking for the page already on screen does not reload it", async () => {
   await q.request("s:2", ["/page/2"]);
   assert.equal(calls.length, 1, "no second request for the same page");
   assert.deepEqual(committed, ["s:2"]);
+});
+
+// --- ZING-19: cancellation of superseded page turns --------------------------
+
+test("a superseding request aborts the previous in-flight loads", async () => {
+  const signals = [];
+  const load = (url, opts) => new Promise((resolve) => {
+    signals.push({ url, signal: opts?.signal, resolve });
+  });
+  const committed = [];
+  const q = createPageCommitQueue({ load, onCommit: (k) => committed.push(k) });
+
+  q.request("s:2", ["/page/2"]);
+  q.request("s:3", ["/page/3"]);
+  await flush();
+
+  assert.equal(signals.length, 2);
+  assert.equal(signals[0].signal.aborted, true, "the skipped page's load is cancelled");
+  assert.equal(signals[1].signal.aborted, false, "the newest request keeps its connection");
+  // The aborted loader resolves false (ReaderPage clears src on abort); the
+  // queue's token drops it either way -- only the final target commits.
+  signals[0].resolve(false);
+  signals[1].resolve(true);
+  await flush();
+  assert.deepEqual(committed, ["s:3"]);
+});
+
+test("reset() aborts the in-flight request too", async () => {
+  const signals = [];
+  const load = (url, opts) => new Promise((resolve) => {
+    signals.push({ url, signal: opts?.signal, resolve });
+  });
+  const q = createPageCommitQueue({ load, onCommit: () => {} });
+
+  q.request("s:4", ["/page/4"]);
+  await flush();
+  assert.equal(signals[0].signal.aborted, false);
+  q.reset("s:9");
+  assert.equal(signals[0].signal.aborted, true, "the route-enter reset retires the request");
+  signals[0].resolve(true);
+  await flush();
+});
+
+test("a loader without signal support keeps the historic behaviour", async () => {
+  // An old-style loader ignores the optional second argument entirely.
+  const calls = [];
+  const load = (url) => new Promise((resolve) => {
+    calls.push({ url, resolve });
+  });
+  const committed = [];
+  const q = createPageCommitQueue({ load, onCommit: (k) => committed.push(k) });
+
+  q.request("s:2", ["/page/2"]);
+  q.request("s:3", ["/page/3"]);
+  await flush();
+  assert.equal(calls.length, 2, "both requests still run to completion");
+  calls[0].resolve(true);
+  calls[1].resolve(true);
+  await flush();
+  assert.deepEqual(committed, ["s:3"], "the token drop is unchanged");
+});
+
+test("ZING-19: ReaderPage's page preload honours the abort signal", () => {
+  const page = read("./src/views/ReaderPage.vue");
+  // The loader takes the queue's `{ signal }`, unbinds its callbacks and
+  // clears `src` on abort -- freeing the browser connection the skipped
+  // page was holding for the finally-stopped page.
+  assert.match(page, /function preloadPageImage\(url, opts = \{\}\) \{/);
+  assert.match(page, /const signal = opts && typeof opts === "object" \? opts\.signal : null;/);
+  assert.match(page, /signal\.addEventListener\("abort", onAbort, \{ once: true \}\);/);
+  assert.match(page, /const onAbort = \(\) => \{[\s\S]*?img\.onload = null;[\s\S]*?img\.src = "";/);
+  // The queue itself is wired to pass the signal through.
+  const queue = read("./src/utils/pageCommitQueue.js");
+  assert.match(queue, /load\(url, loadOptions\)/);
+  assert.match(queue, /const controller = typeof AbortController === "function" \? new AbortController\(\) : null;/);
+  assert.match(queue, /function abortInFlight\(\)/);
 });

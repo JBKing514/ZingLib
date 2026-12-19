@@ -32,6 +32,7 @@ import {
   parsePinnedCategoryKeys,
 } from "../utils/categoryPresets";
 import { BUILTIN_NAMESPACE_DEFS, parseCustomNamespaceConfig } from "../utils/tagNamespaces";
+import { requestBackgroundPollWake } from "../utils/appBackgroundPoll";
 
 export const useSettingsStore = defineStore("settings", () => {
   const toast = useToastStore();
@@ -954,6 +955,11 @@ export const useSettingsStore = defineStore("settings", () => {
       } else {
         await disableVisualTask();
       }
+      // ZING-18: the worker state just changed -- wake the background poll so
+      // the enable/disable result is confirmed at the responsive cadence
+      // (enable: does it enter `processing`? disable: clear the stale notice)
+      // instead of waiting out an idle back-off timer.
+      requestBackgroundPollWake({ channel: "visual" });
       await saveConfig();
       notify(t(next ? "settings.siglip_worker.enabled_toast" : "settings.siglip_worker.disabled_toast"), next ? "success" : "warning");
     } catch (e) {

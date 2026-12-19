@@ -126,16 +126,38 @@ export const useLayoutStore = defineStore("layout", () => {
   }
 
   function pushNotice(type, title, text, options = {}) {
-    const id = `${type}-${Date.now()}`;
     const actionLabel = String(options?.actionLabel || "").trim();
     const onAction = typeof options?.onAction === "function" ? options.onAction : null;
-    notices.value = (notices.value || []).filter((x) => x.type !== type);
+    const current = notices.value || [];
+    const existing = current.find((x) => x.type === type);
+    if (existing
+      && existing.title === title
+      && existing.text === text
+      && existing.actionLabel === actionLabel) {
+      // ZING-18 idempotency: the background poll re-pushes the same notice
+      // every round while work runs (or while an idle round re-dismisses).
+      // Identical content must NOT rebuild the reactive array -- a new id /
+      // new object / re-order would re-render the notice center for nothing.
+      // The id and position stay; the action closure is refreshed in place
+      // (including a deliberate `null`: the old implementation replaced the
+      // closure on every push, so a stale non-null action must not survive a
+      // same-content push that carries none). No template reads it, so the
+      // in-place write triggers no re-render.
+      existing.onAction = onAction;
+      return;
+    }
+    const id = `${type}-${Date.now()}`;
+    notices.value = current.filter((x) => x.type !== type);
     notices.value.unshift({ id, type, title, text, actionLabel, onAction, ts: Date.now() });
     notices.value = notices.value.slice(0, 100);
   }
 
   function dismissNotice(id) {
-    notices.value = (notices.value || []).filter((x) => x.id !== id);
+    const current = notices.value || [];
+    // No match: keep the same array reference -- an idle poll round must not
+    // replace `notices.value` (and re-render dependents) for an empty result.
+    if (!current.some((x) => x.id === id)) return;
+    notices.value = current.filter((x) => x.id !== id);
   }
 
   function clearAllNotices() {
@@ -143,7 +165,9 @@ export const useLayoutStore = defineStore("layout", () => {
   }
 
   function dismissNoticeType(type) {
-    notices.value = (notices.value || []).filter((x) => x.type !== type);
+    const current = notices.value || [];
+    if (!current.some((x) => x.type === type)) return;
+    notices.value = current.filter((x) => x.type !== type);
   }
 
   async function runNoticeAction(id) {

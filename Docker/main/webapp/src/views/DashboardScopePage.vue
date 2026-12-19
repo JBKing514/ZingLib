@@ -1360,11 +1360,13 @@ export default {
     // baseline owns it (fixed 190/220px in pure auto mode, the aspect-driven
     // dense rule, list rows and the duo -- its cards are inherently small and
     // the reviewer's regression evidence was single-screen). Explicit / preset
-    // density scales the cover with the card width at a PORTRAIT ratio (the
-    // box matches the cover art's own shape, so `object-fit: contain` fills
-    // it instead of letterboxing) between sane bounds -- a 1- or 2-column
-    // gallery gets a proportional cover instead of the old 190px letterbox;
-    // the auto-mode breakpoints keep the exact old look.
+    // density scales the cover with the card width at a 4:3 landscape ratio
+    // between sane bounds: the library's covers and screenshot assets fill the
+    // box edge to edge (`object-fit: contain`, never cropped), portrait art
+    // keeps the same side-margin treatment the auto mode already uses at every
+    // breakpoint. A 1- or 2-column gallery gets a proportional cover instead
+    // of the old 190px letterbox; auto-mode breakpoints keep the exact old
+    // look.
     feedCoverHeightPx() {
       const mode = String(this.homeViewMode || "wide");
       if (mode === "list") return null;
@@ -1380,7 +1382,7 @@ export default {
       const cols = Math.max(1, Number(d.columns) || 1);
       const gap = Math.max(0, Number(d.gapPx || 0));
       const cardW = Math.max(0, (cw - 48 - (cols - 1) * gap) / cols);
-      return Math.round(Math.min(1400, Math.max(150, cardW * 1.3)));
+      return Math.round(Math.min(1400, Math.max(150, cardW * 0.75)));
     },
     // The toolbar menu's chip state: normalized so a hand-edited config value
     // still highlights its nearest legal option instead of none.

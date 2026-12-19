@@ -482,31 +482,31 @@ test("the cover height scales with the card width only under explicit density", 
     homeViewMode: "wide", feedGridDensity: density({ columnsSource: "breakpoint", gapSource: "auto" }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   }), null, "auto mode keeps 190/220px");
-  // Explicit 1 / 2 columns: the cover scales with the (very wide) card,
-  // at the portrait ratio, clamped at the 1400px ceiling instead of the old
+  // Explicit 1 / 2 columns: the cover scales with the (very wide) card at the
+  // 4:3 landscape ratio, clamped at the 1400px ceiling instead of the old
   // 190px letterbox.
   const oneCol = run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 1, gapPx: 0 }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   });
-  assert.equal(oneCol, 1400, "1 column: proportional cover, clamped at the ceiling");
+  assert.equal(oneCol, 813, "1 column: proportional cover (1084px card * 0.75)");
   const twoCol = run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 2, gapPx: 24 }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   });
-  assert.equal(twoCol, 689, "2 columns: proportional cover (530px card * 1.3)");
+  assert.equal(twoCol, 398, "2 columns: proportional cover (530px card * 0.75)");
   // Mid densities stay inside the bounds and follow the width ladder.
   const threeCol = run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 3, gapPx: 12 }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   });
-  assert.equal(threeCol, Math.round(Math.min(1400, Math.max(150, ((1132 - 48 - 24) / 3) * 1.3))),
-    "3 columns: cardW * 1.3 inside the bounds");
+  assert.equal(threeCol, Math.round(Math.min(1400, Math.max(150, ((1132 - 48 - 24) / 3) * 0.75))),
+    "3 columns: cardW * 0.75 inside the bounds");
   const fiveCol = run({
     homeViewMode: "wide", feedGridDensity: density({ columns: 5, gapPx: 4 }),
     feedGridDense: false, dualScreenActive: false, feedContentWidthPx: 1132,
   });
-  assert.ok(fiveCol >= 150 && fiveCol <= 1400 && fiveCol > 190, `5 columns keep a portrait cover: ${fiveCol}`);
+  assert.ok(fiveCol >= 150 && fiveCol <= 1400 && fiveCol < 190, `5 columns shrink the cover with the card: ${fiveCol}`);
   // The dense rule, the list view and the duo keep their own geometry.
   assert.equal(run({
     homeViewMode: "wide", feedGridDensity: density(), feedGridDense: true,

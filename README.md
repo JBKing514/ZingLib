@@ -22,6 +22,7 @@
 * `ComicInfo.xml` 双向读写，与 Komga、LANraragi 等工具的元数据互认
 * SigLIP 视觉检索：以图搜图、找相似
 * 阅读器：单页 / 双页 / 连续滚动、预加载、缩略图导航、利手设置
+* OPDS 1.2 + PSE 流式阅读目录：Tachiyomi / Mihon、Panels 等第三方阅读客户端可直接浏览、搜索与逐页阅读（HTTP Basic / API Key 鉴权）
 * 阅读历史、收藏、自定义分类，以及基于阅读行为的偏好图（KMeans + PCA + KDE）
 * 接上本地 LLM 后可用：自然语言搜本、画廊文字描述、AI 助理
 
@@ -95,7 +96,7 @@ ZINGLIB_IMAGE=zinglib:local docker compose -f Docker/quick_deploy_docker-compose
 > 部署细节、目录结构、代理设置 → [**STARTUP.md**](STARTUP.md)
 > 换机器 / 库搬家 / 重建数据库后，怎么找回算了几小时的向量与阅读历史 → [**BACKUP.md**](BACKUP.md)
 > 哪些改动进当前小版本、哪些要等下一个大版本 → [**ROADMAP.md**](ROADMAP.md)
-> Web API 鉴权（Cookie / API Key）、Scope 权限表与调用示例 → [**API.md**](API.md)
+> Web API 鉴权（Cookie / API Key）、Scope 权限表、调用示例与 OPDS 接入 → [**API.md**](API.md)
 
 ---
 

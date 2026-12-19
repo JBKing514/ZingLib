@@ -122,4 +122,40 @@ while True:
 - **对外稳定 API**：`home`、`health`、`media`、`reader`、`search`、`xp`、`auth` —— `read` / `opds` Scope 的底座，OPDS（ZING-10）在其上扩展；
 - **内部管理 API**：`local-lib`、`settings`、`system`、`tasks`、`api-keys` —— 由 `write` / `admin` Scope 与管理员门禁约束。
 
-Security Schemes：`BearerAuth`（HTTP Bearer）与 `ApiKeyAuth`（`X-API-Key` 头）均已在 `components.securitySchemes` 注册，可在 `/docs` 中直接试用。
+Security Schemes：`BearerAuth`（HTTP Bearer）、`ApiKeyAuth`（`X-API-Key` 头）与 `BasicAuth`（HTTP Basic，ZING-10 的 OPDS 凭证）均已在 `components.securitySchemes` 注册，可在 `/docs` 中直接试用。
+
+## 7. OPDS 目录（`/opds`）
+
+ZING-10 提供 **OPDS 1.2 + OPDS-PSE 1.0 + OpenSearch** 目录，供 Tachiyomi / Mihon、Panels、KyBook、Moon+ Reader 等第三方阅读客户端浏览、搜索、分页与逐页流式阅读（无需整包下载）。全部路由**只读**（GET/HEAD），受 `OPDS_ENABLED` 开关约束（默认开启；关闭时 `/opds/*` 一律 `404`，且先于鉴权判定）；开关在 **设置 → API Keys → OPDS 接入** 卡片中随时切换。
+
+### 7.1 鉴权
+
+`/opds/*` 不走 Cookie 会话旁路，接受三类凭证（缺失或无效时返回 `401` + `WWW-Authenticate: Basic realm="ZingLib OPDS"`）：
+
+1. **HTTP Basic**：密码可以是 API Key（须具备 `opds` 或 `read` Scope；仅含 `write` / `admin` 的 Key 不放行），用户名填 Key 所属账号名或约定占位符 `opds`；也可以是 `ui_users` 的账号用户名 + 密码（兼容传统客户端）。
+2. `Authorization: Bearer <api_key>`；
+3. `X-API-Key: <api_key>`（与 2 同一 Scope 规则）。
+
+```bash
+curl -u "opds:zgl_xxxxxxxx" http://<host>:8501/opds     # API Key 作密码
+curl -u "jbking:********"   http://<host>:8501/opds     # 账号密码
+```
+
+### 7.2 目录结构
+
+| 路径 | 说明 |
+|---|---|
+| `GET /opds`（等价 `/opds/v1.2`） | 导航根：全部作品、最近更新、最近阅读、收藏、分类、标签、文件夹，以及 `rel="search"` 的 OpenSearch 声明 |
+| `GET /opds/all` / `/opds/recent` / `/opds/recently-read` / `/opds/favorites` | Acquisition feed（分页） |
+| `GET /opds/categories` / `/opds/categories/{cat}` | 分类浏览 / 分类 feed |
+| `GET /opds/tags` / `/opds/tags/{tag}` | 标签浏览 / 标签 feed |
+| `GET /opds/folders` / `/opds/folders/{path}` | 本地文件夹浏览，支持多级子目录导航 |
+| `GET /opds/search?q=...` | 标题 + 标签检索（分页） |
+| `GET /opds/opensearch.xml` | OpenSearch 描述文档（模板 `/opds/search?q={searchTerms}`） |
+| `GET /opds/books/{arcid}/page/{n}` | OPDS-PSE 流式读页（ETag / Cache-Control / 304，复用阅读器异步读页） |
+| `GET /opds/books/{arcid}/cover` / `.../thumbnail` | 封面与缩略图（复用缩略图服务与条件缓存） |
+| `GET /opds/books/{arcid}/download` | `.cbz` 下载：归档分块流式直出；文件夹画廊按需动态打包为 `.cbz`（逐页写入临时文件，内存有上界） |
+
+分页约定：所有 feed 支持 `page`（默认 1）/ `size`（默认 20，上限 100），输出 `rel="self"` / `"first"` / `"previous"` / `"next"` 链接（无下页时不输出 `next`），链接保留其余查询参数。
+
+每个作品条目携带：封面链接（`http://opds-spec.org/image`、`image/thumbnail`）、下载链接（`http://opds-spec.org/acquisition`）与 PSE 流链接模板（`http://vaemendis.net/opds-pse/stream`，`pse:count` 为准确页数）。注意：标准 OPDS 1.2 **不包含客户端到服务端的双向阅读进度回写**，进度只保存在各客户端本地。

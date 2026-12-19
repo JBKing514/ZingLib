@@ -122,4 +122,40 @@ The `/openapi.json` tags split the surface in two:
 - **Stable external API**: `home`, `health`, `media`, `reader`, `search`, `xp`, `auth` -- what the `read` / `opds` scopes unlock; OPDS (ZING-10) builds on top.
 - **Internal management API**: `local-lib`, `settings`, `system`, `tasks`, `api-keys` -- governed by the `write` / `admin` scopes and the administrator gate.
 
-Security schemes: `BearerAuth` (HTTP bearer) and `ApiKeyAuth` (the `X-API-Key` header) are both registered in `components.securitySchemes` and usable directly from `/docs`.
+Security schemes: `BearerAuth` (HTTP bearer), `ApiKeyAuth` (the `X-API-Key` header) and `BasicAuth` (HTTP Basic -- the ZING-10 OPDS credential) are all registered in `components.securitySchemes` and usable directly from `/docs`.
+
+## 7. The OPDS catalog (`/opds`)
+
+ZING-10 ships an **OPDS 1.2 + OPDS-PSE 1.0 + OpenSearch** catalog for third-party reading clients (Tachiyomi / Mihon, Panels, KyBook, Moon+ Reader): browse, search, paginate and read page by page without downloading whole books. Every route is **read-only** (GET/HEAD) and governed by the `OPDS_ENABLED` switch (on by default; when off, every `/opds/*` path answers `404`, checked before authentication); the switch lives on the settings page under **API Keys -> OPDS access**.
+
+### 7.1 Authentication
+
+`/opds/*` does not take the cookie-session bypass and accepts three credentials (a missing or invalid one answers `401` + `WWW-Authenticate: Basic realm="ZingLib OPDS"`):
+
+1. **HTTP Basic**: the password may be an API Key (needs the `opds` or `read` scope; a `write`/`admin`-only key does not pass), with the username being the key's owning account name or the agreed placeholder `opds`; it may also be a `ui_users` username + password (for traditional clients).
+2. `Authorization: Bearer <api_key>`;
+3. `X-API-Key: <api_key>` (same scope rule as 2).
+
+```bash
+curl -u "opds:zgl_xxxxxxxx" http://<host>:8501/opds     # an API Key as the password
+curl -u "jbking:********"   http://<host>:8501/opds     # an account password
+```
+
+### 7.2 Catalog layout
+
+| Path | What it is |
+|---|---|
+| `GET /opds` (alias `/opds/v1.2`) | The navigation root: all works, recently updated, recently read, favorites, categories, tags, folders, plus the `rel="search"` OpenSearch declaration |
+| `GET /opds/all` / `/opds/recent` / `/opds/recently-read` / `/opds/favorites` | Acquisition feeds (paginated) |
+| `GET /opds/categories` / `/opds/categories/{cat}` | Category browse / one category's feed |
+| `GET /opds/tags` / `/opds/tags/{tag}` | Tag browse / one tag's feed |
+| `GET /opds/folders` / `/opds/folders/{path}` | Local-folder browse with multi-level sub-directory navigation |
+| `GET /opds/search?q=...` | Title + tag search (paginated) |
+| `GET /opds/opensearch.xml` | The OpenSearch description document (template `/opds/search?q={searchTerms}`) |
+| `GET /opds/books/{arcid}/page/{n}` | OPDS-PSE page streaming (ETag / Cache-Control / 304, riding the reader's async page pipeline) |
+| `GET /opds/books/{arcid}/cover` / `.../thumbnail` | Cover and thumbnail (the shared thumb service and conditional caching) |
+| `GET /opds/books/{arcid}/download` | `.cbz` download: archives stream chunk by chunk; folder galleries are packed into a temp `.cbz` on demand, one page at a time (bounded memory) |
+
+Pagination: every feed takes `page` (default 1) / `size` (default 20, max 100) and emits `rel="self"` / `"first"` / `"previous"` / `"next"` links (no `next` on the last page); the links keep the feed's other query parameters.
+
+Every work entry carries: cover links (`http://opds-spec.org/image`, `image/thumbnail`), an acquisition link (`http://opds-spec.org/acquisition`) and a PSE stream link template (`http://vaemendis.net/opds-pse/stream`, with an accurate `pse:count`). Note: standard OPDS 1.2 has **no client-to-server reading-progress sync** -- progress lives in each client locally.

@@ -22,6 +22,7 @@ Point it at folders as they are -- no repacking into CBZ. SigLIP visual vectors 
 * Reads and writes `ComicInfo.xml`, interoperable with Komga, LANraragi and friends
 * SigLIP visual search: reverse image search and "more like this"
 * Reader: single page / double page / continuous scroll, preloading, thumbnail navigation, dominant-hand setting
+* OPDS 1.2 + PSE page-streaming catalog: third-party reading clients such as Tachiyomi / Mihon and Panels browse, search and read page by page (HTTP Basic / API Key auth)
 * Reading history, favourites, custom categories, and a preference map (KMeans + PCA + KDE) built from your reading behaviour
 * With a local LLM attached: natural-language search, gallery descriptions, an AI assistant
 
@@ -99,7 +100,7 @@ create the first admin account. On Option 1/2 the database host is `zinglib-db` 
 > Deployment details, directory layout, proxy settings -> [**STARTUP_EN.md**](STARTUP_EN.md)
 > New machine, relocated library, or a rebuilt database -- how to get back the hours of embeddings and your reading history -> [**BACKUP_EN.md**](BACKUP_EN.md)
 > Which changes go into the current patch line and which wait for the next minor -> [**ROADMAP_EN.md**](ROADMAP_EN.md)
-> Web API auth (Cookie / API Key), the scope table and call examples -> [**API_EN.md**](API_EN.md)
+> Web API auth (Cookie / API Key), the scope table, call examples and the OPDS catalog -> [**API_EN.md**](API_EN.md)
 
 ---
 

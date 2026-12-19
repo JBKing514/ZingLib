@@ -486,6 +486,8 @@
                 :is-favorited="isFavorited(desktopHoverPreviewItem)"
                 :item-rating-value="itemRatingValue"
                 :allow-delete-local="isLocalScope()"
+                :action-handedness="previewDrawerSide"
+                :action-layout-context="previewActionLayoutContext"
                 @start-reader="startReader"
                 @start-reader-at-page="startReaderAtPage"
                 @favorite-toggle="requestFavoriteToggle"
@@ -510,7 +512,11 @@
               @touchend.stop="onMobilePreviewTouchEnd"
               @touchcancel.stop="onMobilePreviewTouchCancel"
             >
-              <div class="mobile-preview-toolbar">
+              <!-- ZING-21: left-handed users get the [←][⌂] control group
+                   mirrored to the right edge -- the same side the phone
+                   sheet's mirrored action row docks at. Right-handed keeps
+                   the historic arrangement. -->
+              <div class="mobile-preview-toolbar" :class="{ 'mobile-preview-toolbar-mirror': previewDrawerSide === 'left' }">
                 <div class="d-flex ga-2 align-center">
                   <v-btn size="small" icon="mdi-arrow-left" color="primary" variant="tonal" @click="closeMobilePreview" />
                   <v-btn size="small" icon="mdi-home-variant-outline" color="secondary" variant="tonal" @click="closeAllOverlayPanels" />
@@ -530,6 +536,8 @@
                   :is-favorited="isFavorited(resolvedMobilePreviewItem)"
                   :item-rating-value="itemRatingValue"
                   :allow-delete-local="isLocalScope()"
+                  :action-handedness="previewDrawerSide"
+                  :action-layout-context="previewActionLayoutContext"
                   @start-reader="startReader"
                   @start-reader-at-page="startReaderAtPage"
                   @favorite-toggle="requestFavoriteToggle"
@@ -1170,6 +1178,17 @@ export default {
     previewDrawerSide() {
       const side = String(this.config?.REC_PREVIEW_DRAWER_SIDE || "right").trim().toLowerCase();
       return side === "left" ? "left" : "right";
+    },
+    // ZING-21: the layout context PreviewCard's action row mirrors against.
+    // The tablet drawer and the duo right panel are edge-aligned panes (their
+    // button rows dock at the screen edge); the phone sheet and the desktop
+    // hover ghost keep the full-width row. Same order as the pane classes:
+    // duo wins over the drawer, the drawer over the phone sheet.
+    previewActionLayoutContext() {
+      if (this.dualScreenActive) return "duo";
+      if (this.isTabletDrawerPreview) return "tablet-drawer";
+      if (this.effectivePreviewUiMode === "desktop") return "desktop";
+      return "phone";
     },
     mobilePreviewPaneClass() {
       return {
@@ -4604,6 +4623,15 @@ export default {
   padding: 10px 12px;
   background: rgb(var(--v-theme-surface));
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+/* ZING-21: left-handed mirror -- `row-reverse` swaps the two children under
+   the existing `space-between`, moving the [←][⌂] group to the right edge
+   (the side the phone sheet's mirrored action row docks at) and the caption
+   to the left. The background, the border and the buttons' a11y are
+   untouched; right-handed keeps the rule-free historic arrangement. */
+.mobile-preview-toolbar.mobile-preview-toolbar-mirror {
+  flex-direction: row-reverse;
 }
 
 .mobile-preview-body {

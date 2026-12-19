@@ -1,0 +1,178 @@
+// ZING-21: the PreviewCard action row mirrors with the handedness setting
+// (REC_PREVIEW_DRAWER_SIDE) and docks by layout context:
+// - full-width contexts (phone sheet, desktop hover ghost): right hands keep
+//   the historic left-aligned row, left hands mirror it to the right edge;
+// - edge-aligned contexts (tablet drawer, duo right panel): right hands get
+//   the mirrored right-aligned row (开始阅读 closest to the right thumb,
+//   删除 kept inboard), left hands the plain left-aligned one.
+// The mirror is ONE pure rule shared by every layout, so feat 5/7's edit
+// button (inserted between favorite and delete in the DOM order) adapts
+// automatically. Embedders that pass neither prop keep the current look.
+//
+// The resolver is sliced out of the SFC and run directly -- the real function,
+// not a replica -- across the full handedness x layout matrix, and the
+// template/style contract is asserted against the SFC sources.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const CARD = read("./src/components/dashboard/PreviewCard.vue");
+const DASH = read("./src/views/DashboardScopePage.vue");
+const TAG_OVERLAY = read("./src/components/dashboard/TagExploreOverlay.vue");
+const LONG_PRESS = read("./src/components/reader/ReaderLongPressSearch.vue");
+
+/** Slice a top-level `function name(...) {...}` out of the SFC (verbatim). */
+function sliceFn(source, name) {
+  const at = new RegExp(`^(?:async\\s+)?function ${name}\\(`, "m").exec(source);
+  if (!at) throw new Error(`function not found: ${name}`);
+  let depth = 0;
+  for (let i = at.index; i < source.length; i += 1) {
+    const c = source[i];
+    if (c === "{") depth += 1;
+    else if (c === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(at.index, i + 1);
+    }
+  }
+  throw new Error(`unbalanced: ${name}`);
+}
+
+// Run the REAL resolver from the component.
+const resolveActionsRowMirror = new Function(
+  `${sliceFn(CARD, "resolveActionsRowMirror")}; return resolveActionsRowMirror;`,
+)();
+
+const FULL_WIDTH_CONTEXTS = ["phone", "desktop", "", null, undefined, "bogus-context"];
+const EDGE_ALIGNED_CONTEXTS = ["tablet-drawer", "duo"];
+
+test("the resolver mirrors the full-width row for left hands only", () => {
+  for (const ctx of FULL_WIDTH_CONTEXTS) {
+    assert.equal(resolveActionsRowMirror("right", ctx), false, `right hand stays plain in ${String(ctx)}`);
+    assert.equal(resolveActionsRowMirror("left", ctx), true, `left hand mirrors in ${String(ctx)}`);
+  }
+});
+
+test("the edge-aligned layouts dock the mirrored row for right hands", () => {
+  for (const ctx of EDGE_ALIGNED_CONTEXTS) {
+    assert.equal(resolveActionsRowMirror("right", ctx), true, `right hand mirrors (docks right) in ${ctx}`);
+    assert.equal(resolveActionsRowMirror("left", ctx), false, `left hand stays plain (docks left) in ${ctx}`);
+  }
+});
+
+test("missing / invalid handedness reads as right everywhere", () => {
+  for (const hand of ["", null, undefined, "bogus", "LEFT ", " left"]) {
+    // " left" / "LEFT " normalize to left; the truly invalid ones read right.
+    const normalized = String(hand || "").trim().toLowerCase();
+    const expectLeft = normalized === "left";
+    for (const ctx of FULL_WIDTH_CONTEXTS) {
+      assert.equal(resolveActionsRowMirror(hand, ctx), expectLeft, `full-width hand=${JSON.stringify(hand)}`);
+    }
+    for (const ctx of EDGE_ALIGNED_CONTEXTS) {
+      assert.equal(resolveActionsRowMirror(hand, ctx), !expectLeft, `edge hand=${JSON.stringify(hand)}`);
+    }
+  }
+  // Unspecified embedder contract: no props at all -> the historic row.
+  assert.equal(resolveActionsRowMirror("", ""), false);
+  assert.equal(resolveActionsRowMirror(undefined, undefined), false);
+});
+
+test("the component wires the resolver into the action-row class", () => {
+  assert.match(CARD, /const actionsRowMirror = computed\(\(\) => resolveActionsRowMirror\(props\.actionHandedness, props\.actionLayoutContext\)\);/);
+  assert.match(CARD, /actionHandedness: \{ type: String, default: "" \}/);
+  assert.match(CARD, /actionLayoutContext: \{ type: String, default: "" \}/);
+  // The row carries the contract class and the mirror binding; the Vuetify
+  // utilities (d-flex / ga-2 / mb-2 / flex-wrap) stay untouched.
+  assert.match(
+    CARD,
+    /class="preview-actions-row d-flex ga-2 mb-2 flex-wrap" :class="\{ 'preview-actions-mirror': actionsRowMirror \}"/,
+  );
+});
+
+test("the row keeps ONE DOM order the edit slot slots into (feat 5/7)", () => {
+  // 开始阅读 -> 继续 -> 收藏 -> [编辑位] -> 删除: every mirror branch is a
+  // visual flip, so inserting the edit button between favorite and delete is
+  // the only ordering work feat 5/7 has to do.
+  const rowAt = CARD.indexOf('class="preview-actions-row');
+  assert.ok(rowAt > 0, "action row must exist");
+  const row = CARD.slice(rowAt, CARD.indexOf("</div>", CARD.indexOf("mdi-delete-outline", rowAt)));
+  const order = ["reader.start", "reader.resume_at", "home.favorite.", "common.delete"].map((key) => {
+    const at = row.indexOf(`t('${key}`);
+    assert.ok(at >= 0, `button for ${key} must stay in the action row`);
+    return at;
+  });
+  for (let i = 1; i < order.length; i += 1) {
+    assert.ok(order[i] > order[i - 1], "DOM order must stay start -> resume -> favorite -> delete");
+  }
+  assert.match(CARD, /feat 5\/7 编辑位/, "the reserved edit slot must be documented at the row");
+});
+
+test("the mirror CSS docks the row right without touching sizing", () => {
+  assert.match(
+    CARD,
+    /\.preview-actions-row \{\s*\n\s*justify-content: flex-start;\s*\n\}/,
+    "the plain row packs at its start edge",
+  );
+  assert.match(
+    CARD,
+    /\.preview-actions-row\.preview-actions-mirror \{\s*\n\s*flex-direction: row-reverse;\s*\n\s*justify-content: flex-start;\s*\n\}/,
+    "the mirrored row flips direction only (row-reverse + flex-start = docks right)",
+  );
+  // Mirror vs compaction must not collide: the mirror rule carries no sizing,
+  // and the compaction block carries no direction.
+  const mirrorRule = CARD.slice(CARD.indexOf(".preview-actions-row.preview-actions-mirror"));
+  assert.doesNotMatch(mirrorRule.slice(0, mirrorRule.indexOf("}")), /padding|font-size/);
+});
+
+test("narrow phones compact the row instead of clipping it", () => {
+  const mediaAt = CARD.indexOf("@media (max-width: 480px)");
+  assert.ok(mediaAt > 0, "the narrow-screen compaction media query must exist");
+  const block = CARD.slice(mediaAt, CARD.indexOf("\n}", CARD.indexOf("min-width: 0;", mediaAt)) + 2);
+  assert.match(block, /\.preview-card \.preview-actions-row \{\s*\n\s*gap: 4px;/, "tighter gap");
+  assert.match(block, /:deep\(\.v-btn\) \{\s*\n\s*padding-inline: 8px;\s*\n\s*font-size: 0\.72rem;\s*\n\s*min-width: 0;/, "compact buttons that may shrink");
+  // Last-resort wrap stays: a long resume label drops a line, never clips.
+  assert.match(CARD, /class="preview-actions-row d-flex ga-2 mb-2 flex-wrap"/);
+  assert.doesNotMatch(block, /flex-direction/, "compaction must not fight the mirror direction");
+  assert.doesNotMatch(block, /height/, "the touch height must not shrink");
+});
+
+test("DashboardScopePage passes handedness + layout context to both panes", () => {
+  // Desktop hover ghost AND the mobile pane (phone sheet / tablet drawer /
+  // duo right panel) -- exactly two PreviewCard embeds on this page.
+  const handednessBinds = DASH.match(/:action-handedness="previewDrawerSide"/g) || [];
+  const contextBinds = DASH.match(/:action-layout-context="previewActionLayoutContext"/g) || [];
+  assert.equal(handednessBinds.length, 2, "both PreviewCard embeds pass the handedness");
+  assert.equal(contextBinds.length, 2, "both PreviewCard embeds pass the layout context");
+  assert.match(
+    DASH,
+    /previewActionLayoutContext\(\) \{\s*\n\s*if \(this\.dualScreenActive\) return "duo";\s*\n\s*if \(this\.isTabletDrawerPreview\) return "tablet-drawer";\s*\n\s*if \(this\.effectivePreviewUiMode === "desktop"\) return "desktop";\s*\n\s*return "phone";\s*\n\s*\}/,
+    "duo wins over the drawer, the drawer over the phone sheet",
+  );
+  // The handedness source stays the existing setting -- no new config item.
+  assert.match(DASH, /previewDrawerSide\(\) \{\s*\n\s*const side = String\(this\.config\?\.REC_PREVIEW_DRAWER_SIDE \|\| "right"\)/);
+});
+
+test("the preview toolbar mirrors its control group for left hands", () => {
+  assert.match(
+    DASH,
+    /class="mobile-preview-toolbar" :class="\{ 'mobile-preview-toolbar-mirror': previewDrawerSide === 'left' \}"/,
+  );
+  assert.match(
+    DASH,
+    /\.mobile-preview-toolbar\.mobile-preview-toolbar-mirror \{\s*\n\s*flex-direction: row-reverse;\s*\n\}/,
+  );
+  // The historic toolbar contract survives: space-between + surface background.
+  assert.match(DASH, /\.mobile-preview-toolbar \{[\s\S]*?justify-content: space-between;[\s\S]*?background: rgb\(var\(--v-theme-surface\)\);/);
+  assert.match(DASH, /:global\(html\.zgl-theme-oled \.mobile-preview-fullscreen \.mobile-preview-toolbar\)\s*\{[^}]*background:\s*#000000/);
+  // The [←][⌂] group keeps its buttons and handlers.
+  assert.match(DASH, /icon="mdi-arrow-left"[^>]*@click="closeMobilePreview"/);
+  assert.match(DASH, /icon="mdi-home-variant-outline"[^>]*@click="closeAllOverlayPanels"/);
+});
+
+test("embedders that pass neither prop keep the current appearance", () => {
+  for (const [name, src] of [["TagExploreOverlay", TAG_OVERLAY], ["ReaderLongPressSearch", LONG_PRESS]]) {
+    assert.doesNotMatch(src, /action-handedness|action-layout-context/, `${name} must not pass the new props`);
+  }
+  // No new dependency, no new size listener: the mirror is pure CSS + props.
+  assert.doesNotMatch(CARD, /ResizeObserver|addEventListener\("resize"/);
+});

@@ -62,7 +62,12 @@
     </div>
 
 
-    <div class="d-flex ga-2 mb-2 flex-wrap">
+    <!-- ZING-21: the action row mirrors with the handedness setting. The DOM
+         order stays 开始阅读 -> 从第N页继续 -> 收藏 -> [feat 5/7 编辑位] -> 删除;
+         `preview-actions-mirror` flips only the VISUAL order (row-reverse), so
+         inserting the edit button between favorite and delete adapts every
+         layout automatically -- no per-layout ordering work. -->
+    <div class="preview-actions-row d-flex ga-2 mb-2 flex-wrap" :class="{ 'preview-actions-mirror': actionsRowMirror }">
       <v-btn
         v-if="canStartReader"
         size="small"
@@ -187,6 +192,12 @@ const props = defineProps({
   itemRatingValue: { type: Function, default: null },
   allowDeleteLocal: { type: Boolean, default: false },
   deferThumbLoadMs: { type: Number, default: 0 },
+  // ZING-21: the handedness preference and the layout context that drive the
+  // action row's alignment/mirroring (see resolveActionsRowMirror). Both are
+  // optional -- embedders that pass neither (the tag-explore overlay, the
+  // reader long-press search) keep the historic left-aligned row.
+  actionHandedness: { type: String, default: "" },
+  actionLayoutContext: { type: String, default: "" },
 });
 
 const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated", "quick-add-tag"]);
@@ -351,6 +362,25 @@ const canStartReader = computed(() => {
   return false;
 });
 const resumePage = computed(() => previewProgressStore.resumePage(props.item));
+
+/**
+ * ZING-21: the ONE mirror rule for the action row. The row's primary button
+ * (开始阅读 / start reading) always sits on the thumb side:
+ * - full-width contexts (phone sheet, desktop hover ghost): right hands keep
+ *   the historic left-aligned row; left hands mirror it to the right edge;
+ * - edge-aligned contexts (tablet drawer, duo right panel): the row docks at
+ *   the screen edge, so the rule inverts -- right hands get the mirrored
+ *   right-aligned row (primary button closest to the right thumb, delete kept
+ *   inboard against mis-taps), left hands the plain left-aligned one.
+ * An empty, missing or invalid handedness reads as RIGHT (the historic
+ * default), so embedders that pass nothing keep the current appearance.
+ */
+function resolveActionsRowMirror(handedness, layoutContext) {
+  const left = String(handedness || "").trim().toLowerCase() === "left";
+  const edgeAligned = ["tablet-drawer", "duo"].includes(String(layoutContext || "").trim().toLowerCase());
+  return left !== edgeAligned;
+}
+const actionsRowMirror = computed(() => resolveActionsRowMirror(props.actionHandedness, props.actionLayoutContext));
 
 function isTagActive(tag) {
   return props.isTagFilterActive(tag);
@@ -787,6 +817,39 @@ onBeforeUnmount(() => {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y pinch-zoom;
+}
+
+/* ZING-21: the action row's alignment contract. `flex-start` packs toward the
+   row's start edge; under `row-reverse` the start edge IS the right edge, so
+   the mirrored row docks right with one rule and no second justify value.
+   The mirror flips only the VISUAL order -- the DOM order (and therefore the
+   tab/a11y order) stays 开始阅读 -> 继续 -> 收藏 -> [编辑位] -> 删除. */
+.preview-actions-row {
+  justify-content: flex-start;
+}
+
+.preview-actions-row.preview-actions-mirror {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+
+/* ZING-21: narrow-phone compaction -- 4-5 action buttons must stay visible on
+   a 360-480px portrait screen without horizontal clipping. Compact gap /
+   padding / font shrink every button and `min-width: 0` lets the row shrink
+   instead of overflowing; the `flex-wrap` utility stays as the last-resort
+   guard (a long resume label drops to a second line rather than clipping), and
+   the buttons keep their `size="small"` touch height. The mirrored row
+   compacts identically -- row-reverse changes direction, never sizing. */
+@media (max-width: 480px) {
+  .preview-card .preview-actions-row {
+    gap: 4px;
+  }
+
+  .preview-card .preview-actions-row :deep(.v-btn) {
+    padding-inline: 8px;
+    font-size: 0.72rem;
+    min-width: 0;
+  }
 }
 
 @media (max-width: 960px) {

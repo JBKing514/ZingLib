@@ -8,8 +8,10 @@ Mihon, Panels, KyBook, Moon+ Reader):
   per-category / per-tag / per-folder / search). EVERY feed -- navigation
   included -- paginates with ``page`` / ``size`` and the standard
   ``self`` / ``first`` / ``previous`` / ``next`` links built on the
-  requested path (so ``/opds/v1.2``'s self link stays on /opds/v1.2) and
-  keeping the feed's other query parameters.
+  requested path in its raw percent-encoded form (so ``/opds/v1.2``'s self
+  link stays on /opds/v1.2 and a tag's encoded slash survives the revisit)
+  and keeping the feed's other query parameters. Every feed and every entry
+  carries the Atom author construct and meaningful ``atom:content`` text.
 * **OPDS-PSE 1.0** page streaming: every work entry carries a
   ``rel="http://vaemendis.net/opds-pse/stream"`` link template with an
   accurate ``pse:count``. PSE numbers pages from 0 to N-1, and the spec
@@ -22,10 +24,12 @@ Mihon, Panels, KyBook, Moon+ Reader):
   ride the shared cover thumbnail service and cache, and the acquisition
   link streams ``.cbz`` / ``.zip`` archives chunk by chunk -- a folder
   gallery is packed into a temp ``.cbz`` one page at a time, so memory
-  stays bounded regardless of the book's size. Folder feeds list the
-  folder's SUB-FOLDERS and its DIRECT galleries together (the file
-  manager's rule), paginated as one entry stream -- sub-folder navigation
-  entries are never repeated across pages.
+  stays bounded regardless of the book's size. Folder feeds mirror the
+  file manager's classification: a folder WITH sub-folders serves a
+  navigation feed (sub-folder entries plus a "works at this level" entry
+  at ``/opds/works``), a folder WITHOUT sub-folders serves the acquisition
+  feed of its direct works -- the two streams paginate independently and
+  every directory / gallery appears exactly once.
 * **OpenSearch**: ``/opds/opensearch.xml`` plus the root's ``rel="search"``
   link, so clients can search the library in-app.
 
@@ -83,6 +87,7 @@ from .reader import (
     _arcid_bucket,
     _locate_reader_page_source_sync,
     _read_reader_page_bytes_sync,
+    _reader_derivative_epoch,
     _reader_manifest_entry,
 )
 
@@ -166,6 +171,28 @@ def _base_origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
+def _request_encoded_path(request: Request) -> str:
+    """The request path AS THE CLIENT WROTE IT (percent-encoding preserved).
+
+    `request.url.path` is the DECODED path: rebuilding pagination hrefs from
+    it would rewrite a tag's `a%2Fb` back into `a/b` on every self/next link
+    (and leave bare spaces in hrefs for tags containing spaces). The scope's
+    `raw_path` is the encoded form both uvicorn and the test client carry,
+    so the self/first/previous/next links revisit the feed byte for byte.
+    """
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, dict):
+        raw = scope.get("raw_path")
+        if isinstance(raw, (bytes, bytearray)) and raw:
+            try:
+                return raw.decode("ascii")
+            except UnicodeDecodeError:
+                pass
+        elif isinstance(raw, str) and raw:
+            return raw
+    return str(getattr(getattr(request, "url", None), "path", "") or "/opds")
+
+
 def _link_href(request: Request, path: str, params: dict[str, Any] | None = None) -> str:
     """An absolute, parameter-preserving href for one catalog path."""
     url = _base_origin(request) + str(path or "")
@@ -208,7 +235,7 @@ def _add_link(parent: ET.Element, rel: str, href: str, type_: str = "", title: s
 
 
 def _nav_entry_element(entry_id: str, title: str, href: str, link_type: str, updated: str) -> ET.Element:
-    """One navigation entry: id/title/updated/author plus a `subsection` link.
+    """One navigation entry: id/title/updated/author/content plus a `subsection` link.
 
     `rel="subsection"` is the OPDS navigation rel every catalog client
     (Tachiyomi / Mihon included) follows to descend into a sub-feed. The
@@ -221,6 +248,10 @@ def _nav_entry_element(entry_id: str, title: str, href: str, link_type: str, upd
     ET.SubElement(entry, f"{{{ATOM_NS}}}updated").text = updated
     author = ET.SubElement(entry, f"{{{ATOM_NS}}}author")
     ET.SubElement(author, f"{{{ATOM_NS}}}name").text = "ZingLib"
+    # RFC 4287: an entry carries meaningful text (atom:content) -- a title or
+    # an author alone does not satisfy the entry constraints.
+    content = ET.SubElement(entry, f"{{{ATOM_NS}}}content", {"type": "text"})
+    content.text = f"ZingLib OPDS catalog: {title}."
     _add_link(entry, "subsection", href, link_type)
     return entry
 
@@ -242,13 +273,15 @@ def _page_size(page: Any, size: Any) -> tuple[int, int]:
 def _feed_links(feed: ET.Element, request: Request, page: int, size: int, total: int, content_type: str) -> None:
     """self / first / previous / next over the REQUESTED path.
 
-    The links are built on `request.url.path`, so `/opds/v1.2` paginates
-    against /opds/v1.2 and a folder feed's links keep its concrete path; the
-    feed's other query parameters (search `q`, ...) are preserved. `next` is
-    emitted only when a page exists beyond this one -- a client following it
-    blindly must not land on an empty repeat of the last page.
+    The links are built on the REQUESTED path in its raw, percent-encoded
+    form (see `_request_encoded_path`), so `/opds/v1.2` paginates against
+    /opds/v1.2, a folder feed's links keep its concrete path, and a tag's
+    encoded slash / space survives the revisit unchanged; the feed's other
+    query parameters (search `q`, ...) are preserved. `next` is emitted only
+    when a page exists beyond this one -- a client following it blindly must
+    not land on an empty repeat of the last page.
     """
-    path = str(getattr(getattr(request, "url", None), "path", "") or "/opds")
+    path = _request_encoded_path(request)
     base_params = {
         k: v
         for k, v in dict(getattr(request, "query_params", {}) or {}).items()
@@ -274,7 +307,7 @@ def _feed_links(feed: ET.Element, request: Request, page: int, size: int, total:
 
 _WORK_COLS = (
     "w.arcid, w.title, w.tags, w.eh_posted, w.date_added, w.lastreadtime, "
-    "w.local_dir, w.source, w.raw"
+    "w.local_dir, w.source, w.raw, w.description"
 )
 
 # Orderings: the COALESCE fallbacks keep "by date added / by activity" stable
@@ -330,6 +363,24 @@ async def _work_entry(feed: ET.Element, row: dict[str, Any], request: Request) -
     ET.SubElement(entry, f"{{{ATOM_NS}}}updated").text = updated
     author = ET.SubElement(entry, f"{{{ATOM_NS}}}author")
     ET.SubElement(author, f"{{{ATOM_NS}}}name").text = "ZingLib"
+
+    # RFC 4287: meaningful entry text. A stored description (when the library
+    # has one) is the best candidate; otherwise a title + tag summary -- not
+    # an empty content element.
+    description = str(row.get("description") or "").strip()
+    if description:
+        content_text = description[:500]
+    else:
+        shown_tags = [
+            str(t).strip()
+            for t in (row.get("tags") or [])
+            if str(t).strip() and str(t).strip().lower() != "favorited"
+        ]
+        content_text = f"ZingLib gallery: {title}."
+        if shown_tags:
+            content_text += f" Tags: {', '.join(shown_tags[:10])}."
+    content = ET.SubElement(entry, f"{{{ATOM_NS}}}content", {"type": "text"})
+    content.text = content_text
 
     for tag in row.get("tags") or []:
         tag_s = str(tag or "").strip()
@@ -468,6 +519,10 @@ async def _mixed_feed_response(
 
 def _root_nav_elements(request: Request, updated: str) -> list[ET.Element]:
     origin = _base_origin(request)
+    # The Folders entry's link type matches the target feed's kind: the root
+    # folder feed is a navigation feed while the root owns sub-folders, and
+    # the acquisition feed of root-level works when it does not.
+    folders_type = ATOM_NAV_TYPE if _folder_children("") else ATOM_ACQ_TYPE
     return [
         _nav_entry_element("urn:zinglib:feed:all", "All Works", f"{origin}/opds/all", ATOM_ACQ_TYPE, updated),
         _nav_entry_element("urn:zinglib:feed:recent", "Recently Updated", f"{origin}/opds/recent", ATOM_ACQ_TYPE, updated),
@@ -475,9 +530,7 @@ def _root_nav_elements(request: Request, updated: str) -> list[ET.Element]:
         _nav_entry_element("urn:zinglib:feed:favorites", "Favorites", f"{origin}/opds/favorites", ATOM_ACQ_TYPE, updated),
         _nav_entry_element("urn:zinglib:feed:categories", "Categories", f"{origin}/opds/categories", ATOM_NAV_TYPE, updated),
         _nav_entry_element("urn:zinglib:feed:tags", "Tags", f"{origin}/opds/tags", ATOM_NAV_TYPE, updated),
-        # The folders feed mixes sub-folder navigation with direct galleries,
-        # so it is an acquisition-kind catalog (like the folder sub-feeds).
-        _nav_entry_element("urn:zinglib:feed:folders", "Folders", f"{origin}/opds/folders", ATOM_ACQ_TYPE, updated),
+        _nav_entry_element("urn:zinglib:feed:folders", "Folders", f"{origin}/opds/folders", folders_type, updated),
     ]
 
 
@@ -634,7 +687,7 @@ async def opds_categories(
             continue
         label = cat.split(":", 1)[1].strip() or cat
         href = f"{origin}/opds/categories/{urllib.parse.quote(label)}"
-        nav.append(_nav_entry_element(f"urn:zinglib:cat:{label}", label, href, ATOM_ACQ_TYPE, updated))
+        nav.append(_nav_entry_element(f"urn:zinglib:cat:{_quote_id(label)}", label, href, ATOM_ACQ_TYPE, updated))
     return await _paged_nav_feed(
         request,
         feed_id="urn:zinglib:feed:categories",
@@ -693,7 +746,7 @@ async def opds_tags(
         if not tag:
             continue
         href = f"{origin}/opds/tags/{urllib.parse.quote(tag)}"
-        nav.append(_nav_entry_element(f"urn:zinglib:tag:{tag}", tag, href, ATOM_ACQ_TYPE, updated))
+        nav.append(_nav_entry_element(f"urn:zinglib:tag:{_quote_id(tag)}", tag, href, ATOM_ACQ_TYPE, updated))
     return await _paged_nav_feed(
         request,
         feed_id="urn:zinglib:feed:tags",
@@ -733,40 +786,50 @@ async def opds_tag_feed(
 # ---------------------------------------------------------------------------
 
 
-def _folder_child_rows(rel: str) -> list[dict[str, Any]]:
-    """Direct sub-folder names under one relative folder path, with counts.
+def _folder_children(rel: str) -> list[tuple[str, bool]]:
+    """Immediate children of `rel`: ``(name, is_subfolder)``.
 
-    Mirrors the file manager's rule set: only `local` rows with a local_dir
-    count, and the scanner's hidden prefixes (.staging / .zinglib_meta) stay
-    invisible. `rel` "" is the library root.
+    The file manager's classification (`local_lib.py::_folder_list_payload`):
+    strip the parent prefix; a child whose remaining path is a SINGLE
+    segment is a DIRECT gallery / archive -- a work of `rel`'s works feed,
+    never a navigation entry. A child whose remaining path continues with
+    '/' owns a deeper tree and is a sub-FOLDER -- a navigation entry.
+    `rel` "" is the library root (its children are all sub-folders by
+    definition: the query only matches nested local_dirs). The scanner's
+    hidden prefixes (.staging / .zinglib_meta) stay invisible.
     """
-    # NB: the child expression is computed in a subquery and grouped on the
-    # resulting column. Grouping on the expression itself does not survive the
-    # driver's parameter positions (two `%s` slots of "the same" expression are
-    # not textually equal to PostgreSQL), and an output alias is invisible to
-    # ORDER BY expression matching.
     if not rel:
         rows = query_rows(
-            "SELECT child, COUNT(*)::bigint AS n FROM ("
-            "SELECT split_part(local_dir, '/', 1) AS child "
+            "SELECT split_part(local_dir, '/', 1) AS child, local_dir AS rest "
             "FROM works "
             "WHERE source = 'local' AND COALESCE(local_dir, '') <> '' "
             "AND position('/' in local_dir) > 0"
-            ") sub GROUP BY child ORDER BY lower(child)"
         )
     else:
         rows = query_rows(
-            "SELECT child, COUNT(*)::bigint AS n FROM ("
-            "SELECT split_part(substring(local_dir from %s), '/', 1) AS child "
+            "SELECT split_part(substring(local_dir from %s), '/', 1) AS child, "
+            "substring(local_dir from %s) AS rest "
             "FROM works "
             "WHERE source = 'local' AND COALESCE(local_dir, '') <> '' "
             "AND substring(local_dir from 1 for %s) = %s "
-            "AND substring(local_dir from %s for 1) = '/'"
-            ") sub GROUP BY child ORDER BY lower(child)",
-            (len(rel) + 2, len(rel), rel, len(rel) + 1),
+            "AND substring(local_dir from %s for 1) = '/'",
+            (len(rel) + 2, len(rel) + 2, len(rel), rel, len(rel) + 1),
         )
+    grouped: dict[str, bool] = {}
+    for row in rows:
+        child = str((row or {}).get("child") or "").strip()
+        rest = str((row or {}).get("rest") or "")
+        if not child:
+            continue
+        # `rest` is the child's own path minus the parent prefix: longer than
+        # the child name means the child's path continues -- it owns deeper
+        # rows and is a sub-folder; equal means a single-segment gallery.
+        grouped[child] = grouped.get(child, False) or len(rest) > len(child)
     skipped = {str(p).strip().strip("/").lower() for p in SCAN_SKIP_PREFIXES}
-    return [r for r in rows if str((r or {}).get("child") or "").strip().lower() not in skipped]
+    return sorted(
+        [(child, is_subfolder) for child, is_subfolder in grouped.items() if child.lower() not in skipped],
+        key=lambda item: item[0].lower(),
+    )
 
 
 def _direct_gallery_sql(rel: str) -> tuple[str, tuple[Any, ...]]:
@@ -776,10 +839,15 @@ def _direct_gallery_sql(rel: str) -> tuple[str, tuple[Any, ...]]:
     exact local_dir, plus children whose remaining path holds no further
     '/' (a sub-folder's galleries live one level deeper and belong to that
     sub-folder's feed). For the root (rel "") it is every local_dir with no
-    '/' -- root-level folder galleries AND root-level .cbz/.zip archives.
+    '/' -- root-level folder galleries AND root-level .cbz/.zip archives --
+    with the file manager's empty-local_dir exclusion.
     """
     if not rel:
-        return ("w.source = 'local' AND position('/' in w.local_dir) = 0", ())
+        return (
+            "w.source = 'local' AND COALESCE(w.local_dir, '') <> '' "
+            "AND position('/' in w.local_dir) = 0",
+            (),
+        )
     return (
         "w.source = 'local' AND ("
         "w.local_dir = %s OR ("
@@ -791,17 +859,92 @@ def _direct_gallery_sql(rel: str) -> tuple[str, tuple[Any, ...]]:
     )
 
 
-def _folder_nav_elements(request: Request, rel: str, updated: str) -> list[ET.Element]:
+def _works_feed_title(rel: str) -> str:
+    return f"Works in {rel}" if rel else "Works at library root"
+
+
+def _quote_id(value: str) -> str:
+    """A dynamic id component as a stable, legal IRI reference (no bare
+    spaces, no double-decoding traps: the id is never re-parsed)."""
+    return urllib.parse.quote(str(value or ""), safe="")
+
+
+def _folder_feed_payload(
+    request: Request, rel: str, updated: str
+) -> tuple[list[tuple[str, bool]], list[ET.Element], int]:
+    """Build one folder's (sub-folder list, nav entries, direct-work count).
+
+    The nav entries are the SUB-FOLDER navigation entries -- each one's
+    `subsection` link type matches the TARGET feed's kind (a child that owns
+    sub-folders serves navigation, a child that does not serves the
+    acquisition feed of its direct works) -- plus, when the folder has
+    direct works, one "works at this level" entry pointing at the folder's
+    /opds/works feed. Single-segment children (galleries / archives) are
+    never nav entries: they belong to the works stream, so every directory
+    and gallery appears exactly once and the pagination totals count each
+    item once. The two streams then paginate independently.
+    """
     origin = _base_origin(request)
+    children = _folder_children(rel)
+    subfolder_children = [(child, is_sub) for child, is_sub in children if is_sub]
+    where_sql, where_params = _direct_gallery_sql(rel)
+    count_rows = query_rows(f"SELECT COUNT(*) AS n FROM works w WHERE {where_sql}", where_params)
+    works_total = int((count_rows[0] or {}).get("n") or 0) if count_rows else 0
+
     nav: list[ET.Element] = []
-    for row in _folder_child_rows(rel):
-        child = str((row or {}).get("child") or "").strip()
-        if not child:
-            continue
+    for child, _is_sub in subfolder_children:
         child_rel = f"{rel}/{child}" if rel else child
         href = f"{origin}/opds/folders/{urllib.parse.quote(child_rel)}"
-        nav.append(_nav_entry_element(f"urn:zinglib:folder:{child_rel}", child, href, ATOM_ACQ_TYPE, updated))
-    return nav
+        # Does the child own sub-folders of its own? That decides the child's
+        # feed kind, and therefore this entry's link type.
+        child_own_subfolders = any(
+            is_sub for _grandchild, is_sub in _folder_children(child_rel)
+        )
+        link_type = ATOM_NAV_TYPE if child_own_subfolders else ATOM_ACQ_TYPE
+        nav.append(
+            _nav_entry_element(
+                f"urn:zinglib:folder:{_quote_id(child_rel)}",
+                child,
+                href,
+                link_type,
+                updated,
+            )
+        )
+    if works_total > 0:
+        works_path = f"/opds/works/{urllib.parse.quote(rel)}" if rel else "/opds/works"
+        works_id = f"urn:zinglib:feed:works:{_quote_id(rel)}" if rel else "urn:zinglib:feed:works"
+        nav.append(
+            _nav_entry_element(
+                works_id,
+                _works_feed_title(rel),
+                f"{origin}{works_path}",
+                ATOM_ACQ_TYPE,
+                updated,
+            )
+        )
+    return subfolder_children, nav, works_total
+
+
+async def _works_feed_route(request: Request, rel: str, page: int, size: int) -> Response:
+    """The acquisition feed of one folder's DIRECT works (paginated alone)."""
+    where_sql, where_params = _direct_gallery_sql(rel)
+    origin = _base_origin(request)
+    start_el = ET.Element(
+        f"{{{ATOM_NS}}}link",
+        {"rel": "start", "href": f"{origin}/opds", "type": ATOM_NAV_TYPE},
+    )
+    return await _mixed_feed_response(
+        request,
+        feed_id=f"urn:zinglib:feed:works:{_quote_id(rel)}" if rel else "urn:zinglib:feed:works",
+        title=_works_feed_title(rel),
+        content_type=ATOM_ACQ_TYPE,
+        where_sql=where_sql,
+        where_params=where_params,
+        order_sql=_FOLDER_ORDER,
+        page=page,
+        size=size,
+        extra_feed_links=[start_el],
+    )
 
 
 @router.get("/opds/folders", summary="Folder browse (library root)")
@@ -810,18 +953,34 @@ async def opds_folders(
     page: int = Query(default=1, ge=1),
     size: int = Query(default=DEFAULT_FEED_SIZE, ge=1, le=MAX_FEED_SIZE),
 ) -> Response:
-    # The root folder feed lists sub-folders AND the root's direct galleries
-    # / archives -- otherwise a root-level folder gallery or .cbz work is
-    # undiscoverable from Folders (only All Works would show it).
+    # OPDS 1.2 §2: a folder WITH sub-folders serves a navigation feed (the
+    # sub-entries plus a "works at this level" entry); a folder WITHOUT
+    # sub-folders serves the acquisition feed of its direct works. The root
+    # is the file manager's root: root-level galleries stay reachable through
+    # the works entry (and through /opds/all).
     updated = _now_iso()
-    nav = _folder_nav_elements(request, "", updated)
+    children, nav, _works_total = _folder_feed_payload(request, "", updated)
+    if children:
+        origin = _base_origin(request)
+        start_el = ET.Element(
+            f"{{{ATOM_NS}}}link",
+            {"rel": "start", "href": f"{origin}/opds", "type": ATOM_NAV_TYPE},
+        )
+        return await _paged_nav_feed(
+            request,
+            feed_id="urn:zinglib:feed:folders",
+            title="Folders",
+            nav_elements=nav,
+            page=page,
+            size=size,
+            extra_feed_links=[start_el],
+        )
     where_sql, where_params = _direct_gallery_sql("")
     return await _mixed_feed_response(
         request,
         feed_id="urn:zinglib:feed:folders",
         title="Folders",
         content_type=ATOM_ACQ_TYPE,
-        nav_elements=nav,
         where_sql=where_sql,
         where_params=where_params,
         order_sql=_FOLDER_ORDER,
@@ -830,7 +989,7 @@ async def opds_folders(
     )
 
 
-@router.get("/opds/folders/{folder:path}", summary="One folder's sub-folders and galleries")
+@router.get("/opds/folders/{folder:path}", summary="One folder's sub-folders and works")
 async def opds_folder_feed(
     folder: str,
     request: Request,
@@ -839,21 +998,55 @@ async def opds_folder_feed(
 ) -> Response:
     rel = str(folder or "").strip().strip("/").replace("\\", "/")
     updated = _now_iso()
-    nav = _folder_nav_elements(request, rel, updated)
-    where_sql, where_params = _direct_gallery_sql(rel)
+    children, nav, _works_total = _folder_feed_payload(request, rel, updated)
     title = f"Folder: {rel}" if rel else "Folders"
+    if children:
+        origin = _base_origin(request)
+        start_el = ET.Element(
+            f"{{{ATOM_NS}}}link",
+            {"rel": "start", "href": f"{origin}/opds", "type": ATOM_NAV_TYPE},
+        )
+        return await _paged_nav_feed(
+            request,
+            feed_id=f"urn:zinglib:feed:folder:{rel}",
+            title=title,
+            nav_elements=nav,
+            page=page,
+            size=size,
+            extra_feed_links=[start_el],
+        )
+    where_sql, where_params = _direct_gallery_sql(rel)
     return await _mixed_feed_response(
         request,
-        feed_id=f"urn:zinglib:feed:folder:{rel}" if rel else "urn:zinglib:feed:folders",
+        feed_id=f"urn:zinglib:feed:folder:{rel}",
         title=title,
         content_type=ATOM_ACQ_TYPE,
-        nav_elements=nav,
         where_sql=where_sql,
         where_params=where_params,
         order_sql=_FOLDER_ORDER,
         page=page,
         size=size,
     )
+
+
+@router.get("/opds/works", summary="Direct works at the library root")
+async def opds_works(
+    request: Request,
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=DEFAULT_FEED_SIZE, ge=1, le=MAX_FEED_SIZE),
+) -> Response:
+    return await _works_feed_route(request, "", page, size)
+
+
+@router.get("/opds/works/{folder:path}", summary="Direct works of one folder")
+async def opds_works_folder(
+    folder: str,
+    request: Request,
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=DEFAULT_FEED_SIZE, ge=1, le=MAX_FEED_SIZE),
+) -> Response:
+    rel = str(folder or "").strip().strip("/").replace("\\", "/")
+    return await _works_feed_route(request, rel, page, size)
 
 
 # ---------------------------------------------------------------------------
@@ -913,8 +1106,16 @@ async def opds_search(
 def _pse_cache_digest(source: Any) -> str:
     """Source-metadata key for one page's JPEG derivative (no content hash:
     a hit costs one stat-free file read and never touches the source image).
+
+    The reader's derivative epoch is part of the key: an archive member
+    rewritten in place keeps its mtime/size, and only the explicit epoch
+    invalidation covers that -- without the epoch here the OPDS JPEG cache
+    would keep serving the previous generation's page bytes.
     """
-    payload = f"{source.arcid}|{source.page_path}|{source.mtime_ns}|{source.size}|psev1|jpeg{PSE_JPEG_QUALITY}"
+    payload = (
+        f"{source.arcid}|{source.page_path}|{source.mtime_ns}|{source.size}"
+        f"|{_reader_derivative_epoch(source.arcid)}|psev1|jpeg{PSE_JPEG_QUALITY}"
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:40]
 
 

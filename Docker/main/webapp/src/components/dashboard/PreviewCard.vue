@@ -214,7 +214,7 @@ const props = defineProps({
   actionLayoutContext: { type: String, default: "" },
 });
 
-const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated"]);
+const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated", "edit-mode-changed"]);
 const settingsStore = useSettingsStore();
 const previewProgressStore = usePreviewProgressStore();
 
@@ -312,6 +312,11 @@ const canEditItem = computed(() => {
 // node budget (ZING-17/18/19). Every exit path -- card switch, deactivation,
 // unmount -- clears it, so a draft never bleeds into the next gallery.
 const editMode = ref(false);
+// ZING-22: the embedder needs the edit state too -- the desktop hover ghost
+// closes on mouseleave, and while the edit form is up the pointer legitimately
+// leaves the ghost (its select menus teleport to the body). The page holds the
+// ghost open while this flag is true.
+watch(editMode, (v) => emit("edit-mode-changed", v));
 const resolvedRating = computed(() => {
   if (typeof props.itemRatingValue === "function") {
     const v = Number(props.itemRatingValue(props.item || null));

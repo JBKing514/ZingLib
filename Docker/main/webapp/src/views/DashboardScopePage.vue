@@ -498,6 +498,7 @@
                 @hydrated="onPreviewHydrated"
                 @image-error="onImageError"
                 @meta-updated="onPreviewMetaUpdated"
+                @edit-mode-changed="onGhostEditModeChange"
               />
             </v-card>
           </div>
@@ -936,6 +937,10 @@ export default {
       desktopHoverPreviewX: 0,
       desktopHoverPreviewY: 0,
       desktopHoverPreviewKey: 0,
+      // ZING-22: while the ghost's card is in its edit variant, the pointer
+      // legitimately leaves the ghost (the form's select menus teleport to the
+      // body) -- the ghost must not close out from under the form.
+      desktopGhostEditActive: false,
       _hoverLeaveTimer: null,
       _hoverOpenTimer: null,
       _hoverPendingItem: null,
@@ -3273,6 +3278,7 @@ export default {
       this._hoverPendingPos = null;
       this._hoverTargetRect = null;
       this._hoverInsidePreview = false;
+      this.desktopGhostEditActive = false;
       this.showDesktopHoverPreview = false;
       this.desktopHoverPreviewItem = null;
     },
@@ -3292,6 +3298,9 @@ export default {
       this.desktopHoverPreviewY = Number(p.y || 8);
       this.showDesktopHoverPreview = !!item;
       this.desktopHoverPreviewKey = Number(this.desktopHoverPreviewKey || 0) + 1;
+      // A new ghost card starts in the browse state; the fresh PreviewCard
+      // instance does not emit an edit-mode change of its own.
+      this.desktopGhostEditActive = false;
     },
     _scheduleDesktopHoverOpen(item, event) {
       const pos = this.positionDesktopHoverPreview(event);
@@ -3363,7 +3372,7 @@ export default {
       this._hoverPendingPos = null;
       if (this._hoverLeaveTimer) clearTimeout(this._hoverLeaveTimer);
       this._hoverLeaveTimer = setTimeout(() => {
-        if (!this._hoverInsidePreview) {
+        if (!this._hoverInsidePreview && !this.desktopGhostEditActive) {
           this.showDesktopHoverPreview = false;
           this.desktopHoverPreviewItem = null;
         }
@@ -3378,8 +3387,14 @@ export default {
     },
     onGhostPreviewLeave() {
       this._hoverInsidePreview = false;
-      this.showDesktopHoverPreview = false;
-      this.desktopHoverPreviewItem = null;
+      if (!this.desktopGhostEditActive) {
+        this.showDesktopHoverPreview = false;
+        this.desktopHoverPreviewItem = null;
+      }
+    },
+    // ZING-22: the ghost's card entered/left its edit variant.
+    onGhostEditModeChange(active) {
+      this.desktopGhostEditActive = !!active;
     },
     positionDesktopHoverPreview(event = null) {
       let rect = this._hoverTargetRect;

@@ -74,6 +74,31 @@ test("the edit form mounts lazily and the browse state stays node-cheap", () => 
   assert.match(EDITOR, /t\('common\.cancel'\)/);
 });
 
+test("the edit variant keeps the desktop ghost open while the form is up", () => {
+  // The form's select menus teleport to the body, so the pointer legitimately
+  // LEAVES the hover ghost while editing -- the ghost must not close out from
+  // under the form. The card reports its edit state; the page holds the ghost.
+  assert.match(CARD, /watch\(editMode, \(v\) => emit\("edit-mode-changed", v\)\);/);
+  assert.match(DASH, /@edit-mode-changed="onGhostEditModeChange"/);
+  assert.match(DASH, /onGhostEditModeChange\(active\) \{\s*\n\s*this\.desktopGhostEditActive = !!active;\s*\n\s*\}/);
+  // Both ghost-close guards honour the flag ...
+  assert.match(DASH, /if \(!this\._hoverInsidePreview && !this\.desktopGhostEditActive\) \{/);
+  const leaveStart = DASH.indexOf("onGhostPreviewLeave() {");
+  const leave = DASH.slice(leaveStart, DASH.indexOf("onGhostEditModeChange", leaveStart));
+  assert.match(leave, /if \(!this\.desktopGhostEditActive\) \{/);
+  // ... and every ghost (re)open resets it: a fresh card starts in browse.
+  const openStart = DASH.indexOf("_openDesktopHoverPreview(item, pos) {");
+  const open = DASH.slice(openStart, DASH.indexOf("_scheduleDesktopHoverOpen", openStart));
+  assert.match(open, /this\.desktopGhostEditActive = false;/);
+  const closeStart = DASH.indexOf("closeDesktopHoverPreview() {");
+  const close = DASH.slice(closeStart, DASH.indexOf("clearDesktopHoverTimer() {", closeStart));
+  assert.match(close, /this\.desktopGhostEditActive = false;/);
+  // The editor's two selects (category + composer namespace) stack ABOVE the
+  // preview pane (2500) and the reader long-press dialog (3500): without the
+  // lifted z-index the menus render BEHIND the pane and clicks never land.
+  assert.equal((EDITOR.match(/:z-index="3600"/g) || []).length, 2, "both editor selects carry the lifted z-index");
+});
+
 test("card switch, deactivation and unmount all leave the edit state", () => {
   // The identity watcher clears the flag BEFORE re-arming the strip, so a
   // draft never bleeds into the next gallery.

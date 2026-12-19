@@ -1,0 +1,122 @@
+# ZingLib Web API 使用文档（API.md）
+
+> 英文版 → [API_EN.md](API_EN.md) · 交互文档：部署实例的 `/docs`（Swagger UI）、`/redoc` 与 `/openapi.json`。
+
+ZingLib 的 Web API 由 FastAPI 提供，全部业务路由位于 `/api/*` 下。本文档说明三种调用姿势：**浏览器会话（Cookie + CSRF）**、**API Key（无状态）**、以及两者的权限边界。接口清单以实例自身的 `/openapi.json` 为准（版本号即 `version.json` 的应用版本）。
+
+## 1. 鉴权方式
+
+### 1.1 浏览器会话（默认）
+
+设置页与前端使用既有的会话机制，行为自 1.0 起保持不变：
+
+- 登录（`POST /api/auth/login`）下发 `zgl_session`（HttpOnly）与 `zgl_csrf`（JS 可读）两个 Cookie；
+- 所有 `POST` / `PUT` / `PATCH` / `DELETE` 请求必须携带与 `zgl_csrf` Cookie 一致的 `x-csrf-token` 头；
+- 未登录访问受保护接口返回 `401`；普通用户访问管理/写接口返回 `403`（自助类接口除外，如修改自己的密码）。
+
+### 1.2 API Key（无状态）
+
+在 **设置 → API Keys** 中创建（也可 `POST /api/api-keys`）。明文 Key **只在创建时返回一次**，库中只保存加盐哈希与展示前缀（`zgl_xxxx…`）。请求时二选一：
+
+```bash
+curl -H "Authorization: Bearer zgl_xxxxxxxx" http://<host>:8501/api/health
+# 或
+curl -H "X-API-Key: zgl_xxxxxxxx" http://<host>:8501/api/health
+```
+
+API Key 请求**免 Cookie 与 CSRF 校验**（无状态），并受 Scope 权限表约束（见下）。Key 可设有效期；吊销、过期或所属用户被禁用后立即失效（`401`）。`last_used_at` 按分钟节流更新，供列表页展示"最近使用"。
+
+### 1.3 文档端点的访问控制
+
+`/docs`、`/redoc`、`/openapi.json` **默认要求已登录会话或有效 API Key**，匿名探测返回 `401`。管理员可在 **设置 → API Keys → API 文档可见性** 打开开关（`DATA_UI_DOCS_ANONYMOUS`，默认关闭），显式开启后允许匿名访问。
+
+## 2. Scope 权限表
+
+创建 Key 时勾选 Scope（`read` / `opds` / `write` / `admin`），中间件按"方法 + 路径"集中判定：
+
+| Scope | 可访问 | 说明 |
+|---|---|---|
+| `read` | 稳定对外只读接口（GET）：`/api/health*`、`/api/home/{history,local,favorite}`、`/api/home/filter/*`、`/api/reader/*`（GET）、`/api/thumb/*`、`/api/xp-map`、`/api/auth/me` | 任何写方法与配置/系统/管理接口一律 `403` |
+| `opds` | 同 `read` | 预留给 OPDS 阅读端的只读凭证，权限面与 `read` 相同 |
+| `write` | 上述读接口 + 写接口（POST/PUT/PATCH/DELETE） | 写接口仍受既有管理员门禁：所属用户须为 `admin`（自助类接口除外） |
+| `admin` | 全部，含配置/系统/管理接口（`/api/config*`、`/api/setup/*`、`/api/system/*`、`/api/tasks*`、`/api/audit/*`、`/api/models/*`、`/api/provider/*`、`/api/translation/*`、`/api/internal/*`、`/api/visual-task/*`、`/api/db/*`、`/api/local-lib/*`、`/api/api-keys*`） | 须同时满足：Key 含 `admin` Scope **且**所属用户角色为 `admin` |
+
+补充规则：
+
+- `write` / `admin` 隐含读能力；仅含 `read` / `opds` 的 Key 访问任何写方法（含 POST 型查询，如 `/api/home/search/*`）会被拒绝。
+- 普通用户只能创建/吊销/删除**自己的** Key；不能授予 `admin` Scope；管理员可 `GET /api/api-keys?include_all=true` 查看全实例的 Key。
+- 用 API Key 调用 `/api/api-keys*` 管理接口本身，需要 `admin` Scope 且用户为管理员。
+
+## 3. 分页 / 筛选约定
+
+- 列表类接口（`/api/home/*`、`/api/reader/{arcid}/similar` 等）统一返回 `{items, next_cursor, has_more, meta}`；
+- 翻页用 `cursor`（不透明字符串，上一页的 `next_cursor`）与 `limit`（1–100）；
+- 筛选参数（`include_categories`、`include_tags`、`min_rating` 等）为逗号分隔的字符串或标量，详见各接口的 OpenAPI 描述；
+- 排序类参数（`sort_by`、`sort_order`）非法值回落默认，不报错。
+
+## 4. 错误结构
+
+所有错误统一为：
+
+```json
+{ "detail": "human readable reason", "request_id": "a1b2c3d4e5f6" }
+```
+
+- `request_id` 同时出现在响应头 `X-Request-Id`，与服务端日志一一对应；
+- `detail` 可能是字符串或结构化对象（如登录凭证错误的 `{code, field, min_length, message}`）；
+- 默认不回传堆栈；`DATA_UI_EXPOSE_TRACEBACK` 开启时附带 `traceback` 字段。
+- 常见状态码：`401` 未登录/Key 无效、`403` Scope 或角色门禁、`404` 资源不存在、`422` 参数校验、`503` 数据库未配置。
+
+## 5. 调用示例
+
+### 5.1 curl
+
+```bash
+BASE=http://<host>:8501
+KEY=zgl_xxxxxxxx
+
+# 健康检查（read/opds/write/admin 任意 Scope）
+curl -H "X-API-Key: $KEY" "$BASE/api/health"
+
+# 库列表（第一页 24 条）
+curl -H "Authorization: Bearer $KEY" "$BASE/api/home/local?limit=24"
+
+# 阅读器清单（OPDS 类客户端的核心接口）
+curl -H "X-API-Key: $KEY" "$BASE/api/reader/<arcid>/manifest"
+
+# 创建一把只读 Key（会话 + CSRF，见 1.1）
+curl -X POST "$BASE/api/api-keys" \
+  -H "Content-Type: application/json" \
+  -H "x-csrf-token: <csrf>" -b "zgl_session=<token>; zgl_csrf=<csrf>" \
+  -d '{"name": "opds-client", "scopes": ["read", "opds"]}'
+# → {"ok": true, "key": {...}, "plaintext_key": "zgl_...", "notice": "..."}
+```
+
+### 5.2 Python
+
+```python
+import requests
+
+BASE = "http://<host>:8501"
+KEY = "zgl_xxxxxxxx"
+s = requests.Session()
+s.headers["X-API-Key"] = KEY
+
+health = s.get(f"{BASE}/api/health").json()
+cursor, page = "", []
+while True:
+    data = s.get(f"{BASE}/api/home/local", params={"limit": 24, "cursor": cursor}).json()
+    page.extend(data["items"])
+    if not data.get("has_more"):
+        break
+    cursor = data["next_cursor"]
+```
+
+## 6. OpenAPI 标签约定
+
+`/openapi.json` 的 tags 把接口面分为两组：
+
+- **对外稳定 API**：`home`、`health`、`media`、`reader`、`search`、`xp`、`auth` —— `read` / `opds` Scope 的底座，OPDS（ZING-10）在其上扩展；
+- **内部管理 API**：`local-lib`、`settings`、`system`、`tasks`、`api-keys` —— 由 `write` / `admin` Scope 与管理员门禁约束。
+
+Security Schemes：`BearerAuth`（HTTP Bearer）与 `ApiKeyAuth`（`X-API-Key` 头）均已在 `components.securitySchemes` 注册，可在 `/docs` 中直接试用。

@@ -1,4 +1,5 @@
 import os
+import re
 from typing import Any
 
 from fastapi import Request, Response
@@ -12,11 +13,15 @@ from ..services.auth_service import (
     verify_recovery_csrf,
     verify_csrf,
 )
+from ..services.api_key_service import resolve_api_key, touch_api_key_last_used
 from ..services.db_service import db_dsn
 from ..services.config_service import resolve_config
 
 AUTH_COOKIE_NAME = "zgl_session"
 AUTH_CSRF_COOKIE_NAME = "zgl_csrf"
+API_KEY_HEADER = "X-API-Key"
+_BEARER_RE = re.compile(r"(?i)^bearer\s+(.+)$")
+MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 AUTH_ALLOW_PATHS = {
     "/api/auth/bootstrap",
     "/api/auth/register-admin",
@@ -52,7 +57,163 @@ SELF_SERVICE_PATHS = {
     "/api/auth/profile",
     "/api/auth/recovery-password-change",
     "/api/auth/verify-password",
+    # ZING-9: a key panel manages the caller's OWN credentials and nothing
+    # else -- the same "acts only on the caller's own account" contract as
+    # the paths above, so an ordinary user may create and revoke their own
+    # keys without the administrator gate.
+    "/api/api-keys",
+    "/api/api-keys/{key_id}",
 }
+
+# ---------------------------------------------------------------------------
+# ZING-9: API Key scope groups, centralized so the rule lives in one place.
+#
+# A request that carries an API Key (Bearer or X-API-Key) is checked against
+# these groups BEFORE the route runs:
+#
+#   * API_KEY_ADMIN_PREFIXES -- configuration / system / management surface.
+#     Needs the `admin` scope AND the owning user's `admin` role, so a key
+#     can never widen the account behind it.
+#   * any mutating method outside those prefixes -- needs `write`.
+#   * GETs on the stable external read surface (feeds, reader, thumbs,
+#     health, XP) -- need `read` or `opds` (or `write`/`admin`, which imply
+#     reading). A read-only key touching a write method or a management
+#     prefix is refused; that is the OPDS-shaped guarantee ZING-10 builds on.
+#
+# Cookie sessions keep their original path through the guard untouched: these
+# groups only apply to stateless key requests.
+# ---------------------------------------------------------------------------
+API_KEY_ADMIN_PREFIXES = (
+    "/api/api-keys",
+    "/api/config",
+    "/api/setup/",
+    "/api/system/",
+    "/api/tasks",
+    "/api/task/",
+    "/api/schedule",
+    "/api/audit/",
+    "/api/models/",
+    "/api/provider/",
+    "/api/translation/",
+    "/api/internal/",
+    "/api/visual-task/",
+    "/api/db/",
+    "/api/local-lib/",
+)
+API_KEY_READ_STABLE_PREFIXES = (
+    "/api/health",
+    "/api/home/history",
+    "/api/home/local",
+    "/api/home/favorite",
+    "/api/home/filter/",
+    "/api/reader/",
+    "/api/thumb/",
+    "/api/xp-map",
+    "/api/auth/me",
+)
+
+# Documentation endpoints: the OpenAPI surface is part of the API, not part of
+# the app shell, so anonymous probes are refused unless an administrator turns
+# `DATA_UI_DOCS_ANONYMOUS` on (default off).
+DOCS_PATHS = frozenset({"/docs", "/redoc", "/openapi.json"})
+DOCS_PATH_PREFIXES = ("/docs/",)
+
+
+def _path_in_prefixes(path: str, prefixes: tuple[str, ...]) -> bool:
+    return any(path == p or path.startswith(p) for p in prefixes)
+
+
+def _extract_api_key(request: Request) -> str:
+    """The presented credential, from either accepted header, or ""."""
+    auth = str(request.headers.get("authorization") or "").strip()
+    if auth:
+        m = _BEARER_RE.match(auth)
+        if m:
+            return str(m.group(1) or "").strip()
+    return str(request.headers.get(API_KEY_HEADER) or "").strip()
+
+
+def api_key_scope_denial(scopes: Any, role: str, path: str, method: str) -> str:
+    """Why a key may not make this request -- "" when it may.
+
+    Centralized per the plan: one (method, path) rule table, no per-route
+    scope annotations to forget. Returns the refusal detail for the 403 body.
+    """
+    scope_set = {str(s) for s in (scopes or [])}
+    can_read = bool(scope_set & {"read", "opds", "write", "admin"})
+    can_write = bool(scope_set & {"write", "admin"})
+    is_admin = str(role or "").strip() == "admin"
+
+    if _path_in_prefixes(path, API_KEY_ADMIN_PREFIXES):
+        if "admin" not in scope_set:
+            return "admin scope required for this endpoint"
+        if not is_admin:
+            return "administrator role required for this endpoint"
+        return ""
+    if method.upper() in MUTATING_METHODS:
+        if not can_write:
+            return "write scope required for this endpoint"
+        # The cookie flow's admin gate applies to keys as well: writes stay
+        # administrator-only except the self-service paths above.
+        if not is_admin and path not in SELF_SERVICE_PATHS:
+            return "administrator required"
+        return ""
+    if _path_in_prefixes(path, API_KEY_READ_STABLE_PREFIXES):
+        if not can_read:
+            return "read scope required for this endpoint"
+        return ""
+    return "api key scope does not cover this endpoint"
+
+
+def _api_key_auth_user(key: dict[str, Any]) -> dict[str, Any]:
+    """The `request.state.auth_user` shape routes already read."""
+    return {
+        "sid": "",
+        "uid": str(key.get("uid") or ""),
+        "username": str(key.get("username") or ""),
+        "role": str(key.get("role") or "user"),
+        "expires_at": str(key.get("expires_at") or ""),
+        "extended": False,
+        "api_key_id": str(key.get("key_id") or ""),
+    }
+
+
+def _docs_anonymous_enabled() -> bool:
+    try:
+        cfg, _ = resolve_config()
+    except Exception:
+        return False
+    return _as_bool(cfg.get("DATA_UI_DOCS_ANONYMOUS"), False)
+
+
+async def _docs_guard(request: Request, call_next):
+    """Gate /docs, /redoc and /openapi.json (ZING-9).
+
+    Default: a logged-in session or a valid API Key. The admin switch
+    `DATA_UI_DOCS_ANONYMOUS` opens the endpoints to anonymous probes.
+    """
+    if _docs_anonymous_enabled():
+        return await call_next(request)
+    token = str(request.cookies.get(AUTH_COOKIE_NAME) or "").strip()
+    if token and not token.startswith("RECV::"):
+        dsn = db_dsn()
+        if dsn:
+            try:
+                user = auth_get_session_user(dsn, token)
+            except Exception:
+                user = None
+            if user:
+                request.state.auth_user = user
+                return await call_next(request)
+    raw_key = _extract_api_key(request)
+    if raw_key:
+        dsn = db_dsn()
+        if dsn:
+            key = resolve_api_key(dsn, raw_key)
+            if key:
+                request.state.auth_user = _api_key_auth_user(key)
+                return await call_next(request)
+    return _deny(request, 401, "authentication required for API docs")
 
 
 def _deny(request: Request, status: int, detail: str) -> JSONResponse:
@@ -145,7 +306,35 @@ def _auth_clear_cookie(resp: Response, cfg: dict[str, Any]) -> None:
 async def auth_guard(request: Request, call_next):
     p = str(request.url.path or "")
     method = str(request.method or "GET").upper()
+    # ZING-9: the documentation endpoints are part of the API surface, gated
+    # like one (session, key, or the admin's anonymous switch) instead of
+    # being served to whatever probes them.
+    if p in DOCS_PATHS or any(p.startswith(pre) for pre in DOCS_PATH_PREFIXES):
+        return await _docs_guard(request, call_next)
     if p.startswith("/api") and p not in AUTH_ALLOW_PATHS:
+        # --- ZING-9: stateless API Key requests ---------------------------
+        # Bearer / X-API-Key credentials skip cookies and CSRF entirely; the
+        # scope groups above are the whole authorization story for them.
+        raw_key = _extract_api_key(request)
+        if raw_key:
+            dsn = db_dsn()
+            if not dsn:
+                return _deny(request, 503, "database is not configured")
+            key = resolve_api_key(dsn, raw_key)
+            if not key:
+                return _deny(request, 401, "invalid api key")
+            denial = api_key_scope_denial(key.get("scopes"), key.get("role"), p, method)
+            if denial:
+                return _deny(request, 403, denial)
+            request.state.auth_user = _api_key_auth_user(key)
+            request.state.auth_api_key = {
+                "key_id": str(key.get("key_id") or ""),
+                "scopes": list(key.get("scopes") or []),
+                "name": str(key.get("name") or ""),
+            }
+            touch_api_key_last_used(dsn, str(key.get("key_id") or ""))
+            return await call_next(request)
+        # --- cookie sessions: unchanged behaviour --------------------------
         token = str(request.cookies.get(AUTH_COOKIE_NAME) or "").strip()
         if token and token.startswith("RECV::"):
             user = auth_get_session_user("", token)

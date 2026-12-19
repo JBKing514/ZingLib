@@ -9,6 +9,8 @@ from ..core.schemas import (
     AuthRecoveryPasswordChangeRequest,
     AuthRegisterRequest,
     AuthUpdateProfileRequest,
+    AuthMeResponse,
+    BootstrapResponse,
 )
 from ..core.middleware import AUTH_COOKIE_NAME, _auth_clear_cookie, _auth_set_cookie, _auth_ttl_hours
 from ..services.auth_service import (
@@ -39,7 +41,12 @@ from ..services.db_service import db_dsn
 router = APIRouter(tags=["auth"])
 
 
-@router.get("/api/auth/bootstrap")
+@router.get(
+    "/api/auth/bootstrap",
+    response_model=BootstrapResponse,
+    summary="Bootstrap status",
+    description="Whether the database is ready, configured and initialized -- the first call every client makes. Open before authentication.",
+)
 def auth_bootstrap(request: Request) -> dict[str, Any]:
     dsn = db_dsn()
     if not dsn:
@@ -221,13 +228,33 @@ def auth_logout(request: Request, response: Response) -> dict[str, Any]:
     return {"ok": True}
 
 
-@router.get("/api/auth/me")
+@router.get(
+    "/api/auth/me",
+    response_model=AuthMeResponse,
+    summary="The current caller",
+    description="The session user -- or, for a stateless request, the API Key's user. Open to any valid credential.",
+)
 def auth_me(request: Request) -> dict[str, Any]:
     dsn = db_dsn()
     if not dsn:
         raise HTTPException(status_code=503, detail="database is not configured")
     token = str(request.cookies.get(AUTH_COOKIE_NAME) or "").strip()
     if not token:
+        # ZING-9: a request authenticated by API Key carries its user on the
+        # request state instead of a session cookie; answer from that.
+        key_user = dict(getattr(request.state, "auth_user", {}) or {})
+        if str(key_user.get("uid") or "") and str(key_user.get("api_key_id") or ""):
+            st = auth_bootstrap_status(dsn)
+            return {
+                "ok": True,
+                "user": {
+                    "uid": str(key_user.get("uid") or ""),
+                    "username": str(key_user.get("username") or ""),
+                    "role": str(key_user.get("role") or ""),
+                    "auth_method": "api_key",
+                },
+                "initialized": bool(st.get("initialized")),
+            }
         raise HTTPException(status_code=401, detail="not logged in")
     user = auth_get_session_user(dsn, token)
     if not user:

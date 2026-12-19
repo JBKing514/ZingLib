@@ -1,6 +1,121 @@
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+# ---------------------------------------------------------------------------
+# ZING-9: OpenAPI response models.
+#
+# The rule for this file's response models is "annotate, never clip": the
+# 104 `/api/*` routes predate them and their bodies are the contract, so the
+# models below declare only the fields that are structurally guaranteed and
+# carry `extra="allow"` -- a response with fields nobody thought of yet still
+# serialises in full. `ErrorResponse` pins the one error shape every route
+# answers with: `{detail, request_id}`.
+# ---------------------------------------------------------------------------
+
+
+class _LenientModel(BaseModel):
+    """Base for response models that must not clip unknown fields."""
+
+    model_config = ConfigDict(extra="allow", protected_namespaces=())
+
+
+class ErrorResponse(_LenientModel):
+    """The unified error body: a human detail plus the log-correlating id."""
+
+    detail: Any = ""
+    request_id: str = ""
+
+
+class HealthResponse(_LenientModel):
+    database: dict[str, Any] = Field(default_factory=dict)
+    services: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConfigResponse(_LenientModel):
+    """GET /api/config: every known setting plus the secret-presence flags."""
+
+    values: dict[str, Any] = Field(default_factory=dict)
+    secret_state: dict[str, bool] = Field(default_factory=dict)
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class FeedResponse(_LenientModel):
+    """The shape every paginated list endpoint answers with."""
+
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    next_cursor: str = ""
+    has_more: bool = False
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReaderManifestResponse(_LenientModel):
+    arcid: str = ""
+    title: str = ""
+    page_count: int = 0
+    bookmark: int = 1
+    revision: str = ""
+
+
+class TaskListResponse(_LenientModel):
+    tasks: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AuthMeResponse(_LenientModel):
+    ok: bool = True
+    user: dict[str, Any] = Field(default_factory=dict)
+    initialized: bool = False
+
+
+class BootstrapResponse(_LenientModel):
+    ok: bool = True
+    db_ready: bool = False
+    configured: bool = False
+    initialized: bool = False
+    user_configured: bool = False
+    user_count: int = 0
+    is_admin_session: bool = False
+    setup_required: bool = True
+
+
+class ApiKeyPublic(_LenientModel):
+    """One API Key as the management endpoints list it -- never plaintext."""
+
+    key_id: str = ""
+    user_uid: str = ""
+    username: str = ""
+    name: str = ""
+    key_prefix: str = ""
+    scopes: list[str] = Field(default_factory=list)
+    created_at: str = ""
+    last_used_at: str | None = None
+    expires_at: str | None = None
+    revoked_at: str | None = None
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str = ""
+    scopes: list[str] = Field(default_factory=lambda: ["read"])
+    expires_in_days: int | None = None
+
+
+class ApiKeyCreateResponse(_LenientModel):
+    ok: bool = True
+    key: ApiKeyPublic = Field(default_factory=ApiKeyPublic)
+    plaintext_key: str = ""
+    notice: str = ""
+
+
+class ApiKeyListResponse(_LenientModel):
+    ok: bool = True
+    items: list[ApiKeyPublic] = Field(default_factory=list)
+
+
+class ApiKeyRevokeResponse(_LenientModel):
+    ok: bool = True
+    key_id: str = ""
+    purged: bool = False
 
 
 class ConfigUpdateRequest(BaseModel):

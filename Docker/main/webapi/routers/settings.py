@@ -13,6 +13,7 @@ from ..core.config_values import normalize_value as _normalize_value
 from ..core.constants import APP_CONFIG_FILE, CONFIG_SPECS, RUNTIME_DIR, TRANSLATION_DIR
 from ..core.runtime_state import model_dl_lock, model_dl_state
 from ..core.schemas import ConfigUpdateRequest, ProviderModelsRequest, SetupValidateDbRequest
+from ..core.schemas import ConfigResponse, ErrorResponse, HealthResponse
 from ..services.ai_provider import _provider_models
 from ..services.auth_service import bootstrap_status as auth_bootstrap_status
 from ..services.auth_service import set_initialized
@@ -45,6 +46,10 @@ from ..services.vision_service import (
 )
 
 router = APIRouter(tags=["settings"])
+
+_HEALTH_ERROR_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
+}
 
 
 def _db_health_payload(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -155,7 +160,14 @@ def setup_complete() -> dict[str, Any]:
     return {"ok": True, "recovery_codes": codes}
 
 
-@router.get("/api/health")
+@router.get(
+    "/api/health",
+    response_model=HealthResponse,
+    tags=["health"],
+    summary="Liveness probe",
+    description="Process liveness plus the database health block. A read/opds API Key is accepted.",
+    responses=_HEALTH_ERROR_RESPONSES,
+)
 def health() -> dict[str, Any]:
     cfg, _ = resolve_config()
     payload = _db_health_payload(cfg)
@@ -170,7 +182,14 @@ def health() -> dict[str, Any]:
     return payload
 
 
-@router.get("/api/health/db")
+@router.get(
+    "/api/health/db",
+    response_model=HealthResponse,
+    tags=["health"],
+    summary="Database health probe",
+    description="The database health block alone. A read/opds API Key is accepted.",
+    responses=_HEALTH_ERROR_RESPONSES,
+)
 def health_db() -> dict[str, Any]:
     cfg, _ = resolve_config()
     return _db_health_payload(cfg)
@@ -193,7 +212,13 @@ def provider_models(req: ProviderModelsRequest) -> dict[str, Any]:
     return {"ok": bool(models), "models": models, "error": err}
 
 
-@router.get("/api/config")
+@router.get(
+    "/api/config",
+    response_model=ConfigResponse,
+    summary="Read the resolved configuration",
+    description="Every known setting with its resolved value; secrets answer only as presence flags. Management endpoint: an API Key caller needs the admin scope and an admin user.",
+    responses={401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."}, 403: {"model": ErrorResponse, "description": "Admin scope or role gate refused."}},
+)
 def get_config() -> dict[str, Any]:
     cfg, meta = resolve_config()
     values: dict[str, Any] = {}

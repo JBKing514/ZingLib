@@ -4,6 +4,7 @@ import logging
 import os
 import traceback
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,10 +14,128 @@ from fastapi.staticfiles import StaticFiles
 from .core.constants import APP_CONFIG_FILE, STATIC_DIR
 from .core.middleware import auth_guard
 from .core.redact import redact_text, redact_value
-from .routers import auth, local_lib, media, reader, search, settings, system, tasks, xp
+from .routers import api_keys, auth, local_lib, media, reader, search, settings, system, tasks, xp
 from .services.config_service import apply_runtime_timezone, ensure_dirs
 
-app = FastAPI(title="ZingLib Web API", version="1.0.0")
+# ---------------------------------------------------------------------------
+# ZING-9: the OpenAPI surface.
+#
+# * The version is read from the shipped `version.json` (the same file
+#   `/version.json` serves) instead of a hardcoded string that had already
+#   drifted four releases behind. A missing file falls back to the repository
+#   copy used in development, then to a neutral placeholder -- the guard
+#   scripts pin the real value, this only keeps the schema honest at runtime.
+# * The tags split the surface in two: the stable external API (feeds,
+#   reader, media, search, health, XP -- what an API Key's `read`/`opds`
+#   scopes unlock) and the management API (config, system, tasks, local
+#   library, keys -- what `write`/`admin` scopes and the admin gate govern).
+# * Both auth schemes are registered in `components.securitySchemes` so the
+#   docs UI can exercise either credential against any endpoint.
+# ---------------------------------------------------------------------------
+
+OPENAPI_TAGS = [
+    {
+        "name": "auth",
+        "description": "Accounts, sessions, CSRF and the current user. Login and bootstrap are open; everything else needs a session cookie or an API Key.",
+    },
+    {
+        "name": "api-keys",
+        "description": "Management API: API Key credentials -- create (plaintext shown once), list, revoke. Callers with a key itself need the admin scope and an admin user.",
+    },
+    {
+        "name": "home",
+        "description": "Stable external API: library feeds (history / local / favorite), favorites and ratings. Read endpoints accept read/opds API Key scopes.",
+    },
+    {
+        "name": "health",
+        "description": "Stable external API: liveness and database probes.",
+    },
+    {
+        "name": "media",
+        "description": "Stable external API: gallery cover thumbnails with content-versioned caching.",
+    },
+    {
+        "name": "reader",
+        "description": "Stable external API: reader manifests, page images, sessions and reading progress.",
+    },
+    {
+        "name": "search",
+        "description": "Stable external API: text / image / hybrid search. These are POST queries, so they need a write-capable key.",
+    },
+    {
+        "name": "xp",
+        "description": "Stable external API: reading statistics (the XP map).",
+    },
+    {
+        "name": "local-lib",
+        "description": "Management API: local library scan, upload, metadata editing, folders and deletes.",
+    },
+    {
+        "name": "settings",
+        "description": "Management API: configuration, setup wizard, provider models and translation tables.",
+    },
+    {
+        "name": "system",
+        "description": "Management API: process restart and the visual worker.",
+    },
+    {
+        "name": "tasks",
+        "description": "Management API: scheduled tasks, manual runs and the audit logs.",
+    },
+]
+
+SECURITY_SCHEMES = {
+    "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Stateless API Key credential: `Authorization: Bearer <api_key>` (the `zgl_...` value shown once at creation).",
+    },
+    "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "The same API Key credential in the `X-API-Key` header, for clients without bearer support.",
+    },
+}
+
+
+def _app_version() -> str:
+    """The version this process serves, read -- not hardcoded.
+
+    Order: the shipped `webapi/static/version.json` (the Dockerfile copies the
+    built bundle there), then the repository's `webapp/public/version.json`
+    (development checkouts, where `static/` does not exist yet), then a
+    neutral placeholder.
+    """
+    candidates = [
+        STATIC_DIR / "version.json",
+        Path(__file__).resolve().parents[1] / "webapp" / "public" / "version.json",
+    ]
+    for cand in candidates:
+        try:
+            payload = json.loads(cand.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        version = str(payload.get("version") or "").strip()
+        if version:
+            return version
+    return "0.0.0"
+
+
+app = FastAPI(title="ZingLib Web API", version=_app_version(), openapi_tags=OPENAPI_TAGS)
+
+_base_openapi = app.openapi
+
+
+def _openapi_with_security_schemes() -> dict:
+    schema = _base_openapi()
+    schemes = schema.setdefault("components", {}).setdefault("securitySchemes", {})
+    for name, scheme in SECURITY_SCHEMES.items():
+        schemes.setdefault(name, scheme)
+    return schema
+
+
+app.openapi = _openapi_with_security_schemes
 
 logger = logging.getLogger("zinglib.http")
 REQUEST_ID_HEADER = "X-Request-Id"
@@ -169,6 +288,7 @@ app.middleware("http")(auth_guard)
 app.middleware("http")(_attach_request_id)
 
 app.include_router(auth.router)
+app.include_router(api_keys.router)
 app.include_router(search.router)
 app.include_router(media.router)
 app.include_router(reader.router)

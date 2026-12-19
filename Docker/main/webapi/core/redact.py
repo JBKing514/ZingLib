@@ -41,8 +41,19 @@ _KEY_VALUE = re.compile(
     r"(?P<val>\"[^\"]*\"|'[^']*'|[^\s,;&\"'\]\)]+)"
 )
 
-# Authorization: Bearer <token>
-_BEARER = re.compile(r"(?i)\b(?P<head>bearer\s+)(?P<tok>[A-Za-z0-9._\-]{8,})")
+# Authorization: Bearer <token>. The token class includes `_` because the
+# ZingLib API keys (`zgl_...`) carry underscores in their urlsafe suffix.
+_BEARER = re.compile(r"(?i)\b(?P<head>bearer\s+)(?P<tok>[A-Za-z0-9_.\-]{8,})")
+
+# X-API-Key: <token> -- the header form of the same credential. `_KEY_VALUE`
+# above cannot match it: the key name's hyphens break its `[A-Za-z0-9_]*`
+# prefix, so the shape gets its own pattern.
+_X_API_KEY = re.compile(r"(?i)\bx[-_]api[-_]key(?P<sep>\s*[:=]\s*)(?P<val>\"[^\"]*\"|'[^']*'|[^\s,;&\"'\]\)]+)")
+
+# A bare ZingLib API key wherever it appears: logs of request headers, an
+# exception that quotes one, an error body that echoes it. The prefix is part
+# of the match so the replacement keeps the recognisable shape.
+_ZGL_TOKEN = re.compile(r"(?P<tok>zgl_[A-Za-z0-9_\-]{6,})")
 
 
 def redact_text(value: Any) -> str:
@@ -53,6 +64,8 @@ def redact_text(value: Any) -> str:
     text = _DSN_USERINFO.sub(lambda m: f"{m.group('scheme')}{m.group('user')}:{REPLACEMENT}@", text)
     text = _KEY_VALUE.sub(lambda m: f"{m.group('key')}{m.group('sep')}{REPLACEMENT}", text)
     text = _BEARER.sub(lambda m: f"{m.group('head')}{REPLACEMENT}", text)
+    text = _X_API_KEY.sub(lambda m: f"X-API-Key{m.group('sep')}{REPLACEMENT}", text)
+    text = _ZGL_TOKEN.sub(lambda m: f"{m.group('tok').split('_', 1)[0]}_{REPLACEMENT}", text)
     return text
 
 

@@ -1,7 +1,13 @@
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 
 from ..core.config_values import as_bool as _as_bool
-from ..core.schemas import HomeHybridSearchRequest, HomeImageSearchRequest, HomeTextSearchRequest
+from ..core.schemas import (
+    ErrorResponse,
+    FeedResponse,
+    HomeHybridSearchRequest,
+    HomeImageSearchRequest,
+    HomeTextSearchRequest,
+)
 from ..services.ai_provider import _extract_tags_by_llm
 from ..services.config_service import resolve_config
 from ..services.db_service import query_rows
@@ -20,8 +26,19 @@ from ..services.search_service import (
 
 router = APIRouter(tags=["search"])
 
+_SEARCH_ERROR_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
+    403: {"model": ErrorResponse, "description": "Scope gate refused the request (search is a POST: write-capable)."},
+}
 
-@router.post("/api/home/search/image")
+
+@router.post(
+    "/api/home/search/image",
+    response_model=FeedResponse,
+    summary="Search by reference gallery",
+    description="Visual search against a local gallery's cover vector. A POST query: write-capable keys or a session.",
+    responses=_SEARCH_ERROR_RESPONSES,
+)
 def home_image_search(req: HomeImageSearchRequest) -> dict:
     scope = "works"
     limit = max(1, min(500, int(req.limit or 24)))
@@ -51,7 +68,13 @@ def home_image_search(req: HomeImageSearchRequest) -> dict:
     )
 
 
-@router.post("/api/home/search/image/upload")
+@router.post(
+    "/api/home/search/image/upload",
+    response_model=FeedResponse,
+    summary="Search by uploaded image",
+    description="Embed an uploaded image and search with its vector. A POST query: write-capable keys or a session.",
+    responses=_SEARCH_ERROR_RESPONSES,
+)
 async def home_image_search_upload(
     file: UploadFile = File(...),
     scope: str = Form(default="both"),
@@ -81,7 +104,13 @@ async def home_image_search_upload(
     )
 
 
-@router.post("/api/home/search/text")
+@router.post(
+    "/api/home/search/text",
+    response_model=FeedResponse,
+    summary="Text search",
+    description="Keyword / tag search over the library, optionally LLM-assisted. A POST query: write-capable keys or a session.",
+    responses=_SEARCH_ERROR_RESPONSES,
+)
 def home_text_search(req: HomeTextSearchRequest) -> dict:
     cfg, _ = resolve_config()
     query = str(req.query or "").strip()
@@ -113,7 +142,13 @@ def home_text_search(req: HomeTextSearchRequest) -> dict:
     )
 
 
-@router.post("/api/home/search/hybrid")
+@router.post(
+    "/api/home/search/hybrid",
+    response_model=FeedResponse,
+    summary="Hybrid search",
+    description="Combined text + visual search. A POST query: write-capable keys or a session.",
+    responses=_SEARCH_ERROR_RESPONSES,
+)
 def home_hybrid_search(req: HomeHybridSearchRequest) -> dict:
     cfg, _ = resolve_config()
     scope = "works"
@@ -198,7 +233,12 @@ def home_hybrid_search(req: HomeHybridSearchRequest) -> dict:
     }
 
 
-@router.get("/api/home/filter/tag-suggest")
+@router.get(
+    "/api/home/filter/tag-suggest",
+    summary="Tag suggestions for filters",
+    description="Suggests tags for the filter chips. A read/opds API Key is accepted.",
+    responses={401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."}},
+)
 def home_filter_tag_suggest(
     q: str = Query(default=""),
     limit: int = Query(default=8, ge=1, le=30),

@@ -54,6 +54,10 @@ CONFIG_SPECS: dict[str, dict[str, Any]] = {
     "DATA_UI_THEME_OLED": {"type": "bool", "default": False},
     "AUTH_SESSION_TTL_HOURS": {"type": "int", "default": 72, "min": 1, "max": 720},
     "AUTH_COOKIE_SECURE": {"type": "bool", "default": False},
+    # ZING-9: whether /docs, /redoc and /openapi.json answer anonymous probes.
+    # Off by default: the API surface stays listed only for logged-in sessions
+    # and valid API Keys until an administrator opens it explicitly.
+    "DATA_UI_DOCS_ANONYMOUS": {"type": "bool", "default": False},
     # Debug switch. Off by default: an error response carries a short request id
     # and the server log carries the traceback. Turning it on puts the traceback
     # (and the raw exception text) back into the HTTP response, which is what you

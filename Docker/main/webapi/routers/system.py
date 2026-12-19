@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from ..core.constants import MAX_HOME_FEED_LIMIT, STATIC_DIR
 from ..core.runtime_state import scheduler
+from ..core.schemas import ErrorResponse, FeedResponse
 from ..services.auth_service import ensure_auth_schema
 from ..services.config_service import apply_runtime_timezone, ensure_dirs, resolve_config
 from ..services.db_service import db_dsn, query_rows
@@ -26,6 +27,11 @@ from ..services.search_service import _item_from_work
 from ..services.vision_service import warmup_siglip_model, _embed_image_siglip
 
 router = APIRouter(tags=["system"])
+
+_HOME_ERROR_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
+    403: {"model": ErrorResponse, "description": "Scope or role gate refused the request."},
+}
 
 
 def _warmup_siglip_model_in_background(model_id: str) -> None:
@@ -248,7 +254,14 @@ def disable_visual_task() -> dict[str, Any]:
     return {"ok": True, "message": "visual task worker disabled"}
 
 
-@router.get("/api/home/history")
+@router.get(
+    "/api/home/history",
+    response_model=FeedResponse,
+    tags=["home"],
+    summary="Reading-history feed",
+    description="Galleries ordered by the caller's most recent read time. Paginated with `cursor` / `limit`; a read/opds API Key is accepted.",
+    responses=_HOME_ERROR_RESPONSES,
+)
 def home_history(
     cursor: str = Query(default=""),
     limit: int = Query(default=24, ge=1, le=MAX_HOME_FEED_LIMIT),
@@ -352,7 +365,14 @@ def _local_feed_tail_rows(
     return query_rows(sql, tuple(params))
 
 
-@router.get("/api/home/local")
+@router.get(
+    "/api/home/local",
+    response_model=FeedResponse,
+    tags=["home"],
+    summary="Library feed",
+    description="The full local library, ranked (XP) or ordered by date/title. Paginated with `cursor` / `limit`; a read/opds API Key is accepted.",
+    responses=_HOME_ERROR_RESPONSES,
+)
 def home_local(
     request: Request,
     cursor: str = Query(default=""),
@@ -517,7 +537,14 @@ def home_local(
     }
 
 
-@router.get("/api/home/favorite")
+@router.get(
+    "/api/home/favorite",
+    response_model=FeedResponse,
+    tags=["home"],
+    summary="Favorites feed",
+    description="The caller's favorite galleries, paginated. A read/opds API Key is accepted.",
+    responses=_HOME_ERROR_RESPONSES,
+)
 def home_favorite(
     cursor: str = Query(default=""),
     limit: int = Query(default=24, ge=1, le=MAX_HOME_FEED_LIMIT),
@@ -576,7 +603,13 @@ def home_favorite(
     }
 
 
-@router.post("/api/home/favorite/toggle")
+@router.post(
+    "/api/home/favorite/toggle",
+    tags=["home"],
+    summary="Toggle a favorite",
+    description="Write endpoint: needs a write-capable key (or a session); the administrator gate applies.",
+    responses=_HOME_ERROR_RESPONSES,
+)
 def home_favorite_toggle(payload: HomeFavoriteTogglePayload) -> dict[str, Any]:
     source = str(payload.source or "").strip().lower()
     set_on = payload.favorited
@@ -613,7 +646,13 @@ def home_favorite_toggle(payload: HomeFavoriteTogglePayload) -> dict[str, Any]:
     raise HTTPException(status_code=400, detail="invalid source")
 
 
-@router.post("/api/home/rating/set")
+@router.post(
+    "/api/home/rating/set",
+    tags=["home"],
+    summary="Set a gallery rating",
+    description="Write endpoint: needs a write-capable key (or a session); the administrator gate applies.",
+    responses=_HOME_ERROR_RESPONSES,
+)
 def home_rating_set(payload: HomeRatingSetPayload) -> dict[str, Any]:
     source = str(payload.source or "").strip().lower()
     rating = _norm_rating(payload.rating)

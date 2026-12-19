@@ -14,7 +14,13 @@ from fastapi.responses import StreamingResponse
 
 from ..core.constants import RUN_HISTORY_FILE, TASK_LOG_DIR
 from ..core.runtime_state import task_proc_lock, task_proc_state, task_state, task_state_lock
-from ..core.schemas import ScheduleUpdateRequest, TaskRunRequest, TaskStopRequest
+from ..core.schemas import (
+    ErrorResponse,
+    ScheduleUpdateRequest,
+    TaskListResponse,
+    TaskRunRequest,
+    TaskStopRequest,
+)
 from ..services.config_service import build_runtime_env, ensure_dirs, now_iso
 from ..services.db_service import db_dsn
 from ..services.schedule_service import (
@@ -30,6 +36,11 @@ from ..services.schedule_service import (
 )
 
 router = APIRouter(tags=["tasks"])
+
+_TASK_ERROR_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
+    403: {"model": ErrorResponse, "description": "Admin scope or role gate refused."},
+}
 
 
 def _require_db_dsn() -> str:
@@ -188,7 +199,13 @@ def stop_task(req: TaskStopRequest) -> dict[str, Any]:
     return {"ok": True, "task_id": task_id}
 
 
-@router.get("/api/tasks")
+@router.get(
+    "/api/tasks",
+    response_model=TaskListResponse,
+    summary="List running and recent tasks",
+    description="The task table (newest first, capped at 200). Management endpoint: an API Key caller needs the admin scope and an admin user.",
+    responses=_TASK_ERROR_RESPONSES,
+)
 def list_tasks() -> dict[str, Any]:
     with task_state_lock:
         items = [

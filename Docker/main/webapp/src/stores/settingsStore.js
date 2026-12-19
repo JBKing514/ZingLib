@@ -473,6 +473,14 @@ export const useSettingsStore = defineStore("settings", () => {
     if (config.value.LOCAL_LIB_CUSTOM_NAMESPACES === undefined || config.value.LOCAL_LIB_CUSTOM_NAMESPACES === null || config.value.LOCAL_LIB_CUSTOM_NAMESPACES === "") {
       config.value.LOCAL_LIB_CUSTOM_NAMESPACES = "[]";
     }
+    // ZING-24: gallery grid density keys. Only the MISSING-value fallback lives
+    // here -- the settings selects bind these strings verbatim, and
+    // `utils/feedGridDensity.js` normalizes case / out-of-range values again at
+    // resolve time, so a hand-edited value degrades to "auto" instead of
+    // breaking the select binding.
+    if (!config.value.FEED_GRID_DENSITY) config.value.FEED_GRID_DENSITY = "auto";
+    if (!config.value.FEED_GRID_COLUMNS) config.value.FEED_GRID_COLUMNS = "auto";
+    if (!config.value.FEED_GRID_GAP) config.value.FEED_GRID_GAP = "auto";
     // Memory defaults
     if (config.value.MEMORY_SHORT_TERM_ENABLED === undefined) config.value.MEMORY_SHORT_TERM_ENABLED = true;
     if (config.value.MEMORY_LONG_TERM_ENABLED === undefined) config.value.MEMORY_LONG_TERM_ENABLED = true;

@@ -31,6 +31,7 @@ import {
 } from "./src/utils/feedVirtualGrid.js";
 import { duoFeedCellStyle } from "./src/utils/duoFeedGrid.js";
 import { galleryPickerLayout } from "./src/utils/galleryPickerLayout.js";
+import { resolveFeedGridDensity } from "./src/utils/feedGridDensity.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const dash = read("./src/views/DashboardScopePage.vue");
@@ -326,8 +327,9 @@ test("sliceFeedVirtualItems pairs every entry with its global index", () => {
   // and hands the GLOBAL index to FeedCard -- never the loop-local one.
   assert.match(dash, /v-for="\(\{ item, itemIndex \}, localIndex\) in feedVirtualCards"/);
   assert.match(dash, /v-for="\(\{ item, itemIndex \}\) in feedVirtualCards"/);
-  const virtualCard = /<v-col\s+v-for="\(\{ item, itemIndex \}, localIndex\)[\s\S]*?<FeedCard[\s\S]*?:item-index="itemIndex"/.exec(dash);
-  assert.ok(virtualCard, "the virtual FeedCard receives :item-index=itemIndex (the global index)");
+  // ZING-24: the cell is a plain grid div now (the `v-col` is gone).
+  const virtualCell = /<div\s+v-for="\(\{ item, itemIndex \}, localIndex\) in feedVirtualCards"[\s\S]*?<FeedCard[\s\S]*?:item-index="itemIndex"/.exec(dash);
+  assert.ok(virtualCell, "the virtual FeedCard receives :item-index=itemIndex (the global index)");
 });
 
 // ---------------------------------------------------------------------------
@@ -395,7 +397,9 @@ test("duo cells keep their column mapping and relative rows inside the window", 
 
   // The template contract: the virtual row keeps the duo style binding and
   // the cell style takes the window-relative local index.
-  assert.match(dash, /<v-row v-else[^>]*:style="duoFeedGridStyle\(\)"/);
+  // ZING-24: the container is the CSS Grid div now; `feedGridStyle()` carries
+  // the duo geometry on a dual screen (and the single-screen split otherwise).
+  assert.match(dash, /class="feed-grid"[^>]*:style="feedGridStyle\(\)"/);
   assert.match(dash, /:style="feedCellStyle\(itemIndex, localIndex\)"/);
   assert.match(dash, /feedCellStyle\(index, localIndex = index\)/,
     "the paged branch's single-argument call keeps the old global behaviour");
@@ -479,7 +483,7 @@ test("the measurement takes the painted viewport row, not the intrinsic overscan
     feedVirtualLayoutKey: "compact|4|single",
     $refs: {
       feedVirtualWindow: {
-        querySelector: (sel) => (sel === ".v-row" ? rowHost : null),
+        querySelector: (sel) => (sel === ".feed-grid" ? rowHost : null),
         querySelectorAll: () => rows,
       },
     },
@@ -509,7 +513,7 @@ test("the measurement takes the painted viewport row, not the intrinsic overscan
   assert.equal(env.FEED_VIRTUAL_ROW_HEIGHT_CACHE.get("compact|4|single").rowHeight, 222,
     "the straddling fallback measures the on-screen row");
 
-  // List view: no `.v-row` host -- `.v-list-item` rows, gap 0.
+  // List view: no `.feed-grid` host -- `.v-list-item` rows, gap 0.
   env.FEED_VIRTUAL_ROW_HEIGHT_CACHE = new Map();
   const listCtx = makeCtx([row(56, 100)], null, { feedVirtualLayoutKey: "list|1|single" });
   methods._measureFeedVirtualRowHeight.call(listCtx);
@@ -618,6 +622,14 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
   const key = (over = {}) => methods.feedVirtualLayoutKey.call({
     homeViewMode: "wide",
     feedVirtualColumns: 4,
+    // ZING-24: the signature carries the resolved gap too -- the default is
+    // the auto gap (24px off-duo); tests override it to prove the isolation.
+    // Review AB #4: the cover mode / dense flag / rail state are synchronous
+    // row-height dimensions as well; the defaults here are the pure-auto,
+    // non-dense, rail-expanded base.
+    feedGridDensity: { gapPx: 24, auto: true },
+    feedGridDense: false,
+    _feedSidebarRailOn: () => false,
     dualScreenActive: false,
     isTabletDrawerPreview: false,
     showMobilePreview: false,
@@ -630,13 +642,14 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
   });
   const baseKey = key();
   assert.ok(baseKey.includes("|4|"), "the base signature carries the column count");
+  assert.ok(baseKey.includes("|g24|"), "the base signature carries the gap");
   // Duo preview: 2 columns, the -pv marker, and a NARROWER content bucket.
   const duoPv = key({
     feedVirtualColumns: 2, dualScreenActive: true, showMobilePreview: true,
     _feedVirtualContentWidth: () => 489,
   });
-  assert.match(duoPv, /\|2\|duo-pv/, "duo preview is its own signature");
-  assert.match(duoPv, /\|w8$/, "the duo-preview bucket follows the narrowed content width");
+  assert.match(duoPv, /\|2\|g\d+\|duo-pv/, "duo preview is its own signature");
+  assert.match(duoPv, /\|w8\|/, "the duo-preview bucket follows the narrowed content width");
   assert.notEqual(duoPv, baseKey);
   // The tablet drawer: -pv + the side marker + the pane-width bucket, and
   // left != right -- the two sides must not share a height cache.
@@ -648,26 +661,57 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
     isTabletDrawerPreview: true, showMobilePreview: true, previewDrawerSide: "left",
     _feedVirtualContentWidth: () => 661,
   });
-  assert.match(drawerR, /-pvR\|w10$/, `drawer right key: ${drawerR}`);
-  assert.match(drawerL, /-pvL\|w10$/, `drawer left key: ${drawerL}`);
+  assert.match(drawerR, /-pvR\|w10\|/, `drawer right key: ${drawerR}`);
+  assert.match(drawerL, /-pvL\|w10\|/, `drawer left key: ${drawerL}`);
   assert.notEqual(drawerR, drawerL, "the sides do not share a height cache");
   assert.notEqual(drawerR, baseKey);
   // The phone overlay does NOT reflow: the signature is unchanged.
   assert.equal(key({ showMobilePreview: true }), baseKey, "the phone overlay keeps the base signature");
+  // ZING-24: a density switch must not reuse another density's row cache --
+  // the same columns under another gap, and the same gap under another column
+  // count, are different signatures.
+  assert.notEqual(key({ feedGridDensity: { gapPx: 8, auto: true } }), baseKey, "the gap is part of the signature");
+  assert.notEqual(key({ feedVirtualColumns: 5, feedGridDensity: { gapPx: 8, auto: false } }), key({ feedGridDensity: { gapPx: 8, auto: true } }),
+    "the column count is part of the signature");
+  // ZING-24 review AB #4: pure auto vs explicit at the SAME columns + gap
+  // paint rows 125px apart (fixed cover box vs width-adaptive cover) -- the
+  // cover mode, the dense flag and the rail state must separate them, or the
+  // row-height cache cross-contaminates.
+  assert.match(baseKey, /\|c0\|d0\|r0$/, "the base signature: fixed cover, no dense, rail expanded");
+  assert.notEqual(key({ feedGridDensity: { gapPx: 24, auto: false } }), baseKey,
+    "the cover mode separates pure auto from explicit at identical cols/gap");
+  assert.notEqual(key({ feedGridDense: true }), baseKey, "the dense flip separates signatures");
+  assert.notEqual(key({ _feedSidebarRailOn: () => true }), baseKey, "the rail collapse separates signatures");
 });
 
-test("ZING-19: homeGridColumns mirrors Vuetify 4's 600/840/1145 breakpoints", () => {
-  // The feed's `:sm/:md/:lg` col bindings switch at Vuetify 4's OWN
+test("ZING-19 + ZING-24: homeGridColumns is the density resolution over the 600/840/1145 breakpoints", () => {
+  // The feed's old `:sm/:md/:lg` col bindings switched at Vuetify 4's OWN
   // breakpoints (600 / 840 / 1145 / 1545 / 2138 -- not the old
-  // 600/960/1280/1904): wide renders 2 / 3 / 4 per row, compact 3 / 4 / 6.
+  // 600/960/1280/1904): wide rendered 2 / 3 / 4 per row, compact 3 / 4 / 6.
   // The virtual window's row math reads this count -- a disagreement with the
   // painted grid drifts a whole row (the ZING-19 tablet probe measured the
-  // preview close landing 308px off at a 1180px viewport).
-  const body = sliceMethod(dash, "homeGridColumns");
-  const run = (ctx) => runInNewContext(
-    `(({ ${body} }).homeGridColumns).call(${JSON.stringify(ctx)})`,
-    { window: { innerWidth: ctx.viewportWidth }, Number, String },
-  );
+  // preview close landing 308px off at a 1180px viewport). ZING-24 kept the
+  // ladder as the AUTO source (`homeGridBreakpointColumns`) and made
+  // `homeGridColumns` the density RESOLUTION over it: everything left on
+  // "auto" still paints exactly these counts, explicit picks and the duo
+  // folding go through `resolveFeedGridDensity`.
+  const bpBody = sliceMethod(dash, "homeGridBreakpointColumns");
+  const colBody = sliceMethod(dash, "homeGridColumns");
+  const run = (ctx) => {
+    const bpMethods = runInNewContext(`(() => ({ ${bpBody} }))()`, { window: { innerWidth: ctx.viewportWidth }, Number, String });
+    const colMethods = runInNewContext(`(() => ({ ${colBody} }))()`, { Number, Math, String, Object });
+    const self = { ...ctx, homeGridBreakpointColumns: bpMethods.homeGridBreakpointColumns };
+    self.feedGridDensity = resolveFeedGridDensity({
+      preset: ctx.FEED_GRID_DENSITY,
+      columns: ctx.FEED_GRID_COLUMNS,
+      gap: ctx.FEED_GRID_GAP,
+      viewMode: ctx.homeViewMode,
+      breakpointColumns: self.homeGridBreakpointColumns.call(self),
+      duoActive: ctx.dualScreenActive,
+      duoPreview: ctx.showMobilePreview,
+    });
+    return colMethods.homeGridColumns.call(self);
+  };
   // Wide mode: the DOM tiers.
   assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 599 }), 1);
   assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 600 }), 2);
@@ -683,4 +727,17 @@ test("ZING-19: homeGridColumns mirrors Vuetify 4's 600/840/1145 breakpoints", ()
   // The duo grid keeps its own explicit geometry.
   assert.equal(run({ dualScreenActive: true, showMobilePreview: false, homeViewMode: "wide", viewportWidth: 1180 }), 4);
   assert.equal(run({ dualScreenActive: true, showMobilePreview: true, homeViewMode: "wide", viewportWidth: 1180 }), 2);
+  // ZING-24: the density settings override the ladder -- and the auto path
+  // reproduces it byte for byte (same viewports, same counts as above).
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 1180, FEED_GRID_COLUMNS: "5" }), 5,
+    "an explicit column count paints exactly that count");
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 1180, FEED_GRID_COLUMNS: "1" }), 1);
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 1180, FEED_GRID_DENSITY: "compact" }), 5,
+    "the compact preset paints its 5 columns");
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "wide", viewportWidth: 1180, FEED_GRID_DENSITY: "roomy", FEED_GRID_COLUMNS: "2" }), 2,
+    "an explicit count wins over the preset");
+  assert.equal(run({ dualScreenActive: false, homeViewMode: "list", viewportWidth: 1180, FEED_GRID_COLUMNS: "5" }), 1,
+    "the list view stays one column whatever the density says");
+  assert.equal(run({ dualScreenActive: true, showMobilePreview: false, homeViewMode: "wide", viewportWidth: 1180, FEED_GRID_COLUMNS: "5" }), 4,
+    "the duo folds an explicit 5 to its 4-column safety cap");
 });

@@ -246,6 +246,69 @@
     </v-row>
   </v-card>
 
+  <!-- ZING-24: gallery grid density. The three selects bind the same config
+       keys the Dashboard toolbar menu writes, so either surface edits one
+       persisted setting; the diff auto-saver carries the change. Explicit
+       columns / gap win over a preset; everything on "auto" reproduces the
+       pre-ZING-24 viewport-based layout exactly. -->
+  <v-card class="pa-4 mb-4">
+    <div class="text-subtitle-1 font-weight-medium mb-1">{{ t('settings.section.grid_density') }}</div>
+    <div class="text-body-2 text-medium-emphasis mb-3">{{ t('settings.feed_grid.hint') }}</div>
+    <v-row>
+      <v-col cols="12" md="4">
+        <v-select
+          v-model="config.FEED_GRID_DENSITY"
+          :items="[
+            { title: t('settings.feed_grid.preset.auto'), value: 'auto' },
+            { title: t('settings.feed_grid.preset.roomy'), value: 'roomy' },
+            { title: t('settings.feed_grid.preset.standard'), value: 'standard' },
+            { title: t('settings.feed_grid.preset.compact'), value: 'compact' },
+            { title: t('settings.feed_grid.preset.custom'), value: 'custom' },
+          ]"
+          item-title="title"
+          item-value="value"
+          :label="t('settings.feed_grid.preset')"
+          variant="outlined"
+          density="compact"
+          color="primary"
+          hide-details
+          @update:model-value="onFeedGridPresetChange"
+        />
+      </v-col>
+      <v-col cols="12" md="4">
+        <v-select
+          v-model="config.FEED_GRID_COLUMNS"
+          :items="feedGridColumnItems"
+          item-title="title"
+          item-value="value"
+          :label="t('settings.feed_grid.columns')"
+          variant="outlined"
+          density="compact"
+          color="primary"
+          hide-details
+          @update:model-value="onFeedGridColumnsChange"
+        />
+      </v-col>
+      <v-col cols="12" md="4">
+        <v-select
+          v-model="config.FEED_GRID_GAP"
+          :items="feedGridGapItems"
+          item-title="title"
+          item-value="value"
+          :label="t('settings.feed_grid.gap')"
+          variant="outlined"
+          density="compact"
+          color="primary"
+          hide-details
+          @update:model-value="onFeedGridGapChange"
+        />
+      </v-col>
+      <v-col cols="12">
+        <div class="text-caption text-medium-emphasis">{{ t('settings.feed_grid.gap.auto_hint') }}</div>
+      </v-col>
+    </v-row>
+  </v-card>
+
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('settings.section.appearance') }}</div>
     <v-row>
@@ -363,6 +426,10 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { useAppStore } from "../../stores/appStore";
 import { verifyPassword, validateSetupDb } from "../../api";
 import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../../utils/themePalette";
+import {
+  applyFeedGridExplicitSelection,
+  applyFeedGridPresetSelection,
+} from "../../utils/feedGridDensity";
 
 /**
  * The database coordinates, in the order the panel binds them.
@@ -398,6 +465,61 @@ export default {
     const unlockLoading = ref(false);
     const unlockPending = ref(false);
     const appVersion = ref("");
+
+    // --- ZING-24 review AB #2: the two-way preset linkage, the same pure
+    // helpers the Dashboard density menu binds. Picking a named preset
+    // resets columns / gap to auto so the preset really paints; picking an
+    // explicit column / gap flips the preset to custom; returning both to
+    // auto from custom puts the preset back to auto.
+    function onFeedGridPresetChange(value) {
+      const next = applyFeedGridPresetSelection(value, {
+        columns: settingsStore.config.FEED_GRID_COLUMNS,
+        gap: settingsStore.config.FEED_GRID_GAP,
+      });
+      settingsStore.config.FEED_GRID_DENSITY = next.preset;
+      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
+      settingsStore.config.FEED_GRID_GAP = next.gap;
+    }
+    function onFeedGridColumnsChange(value) {
+      const next = applyFeedGridExplicitSelection({
+        preset: settingsStore.config.FEED_GRID_DENSITY,
+        columns: value,
+        gap: settingsStore.config.FEED_GRID_GAP,
+      });
+      settingsStore.config.FEED_GRID_DENSITY = next.preset;
+      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
+      settingsStore.config.FEED_GRID_GAP = next.gap;
+    }
+    function onFeedGridGapChange(value) {
+      const next = applyFeedGridExplicitSelection({
+        preset: settingsStore.config.FEED_GRID_DENSITY,
+        columns: settingsStore.config.FEED_GRID_COLUMNS,
+        gap: value,
+      });
+      settingsStore.config.FEED_GRID_DENSITY = next.preset;
+      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
+      settingsStore.config.FEED_GRID_GAP = next.gap;
+    }
+
+    // --- ZING-24: gallery grid density items ---------------------------------
+    // The column list interpolates the count into the label ("3 列" /
+    // "3 columns"), so it is built here instead of as a static template
+    // array. Values are the stored config strings ("auto" / "1".."5") -- the
+    // resolver in `utils/feedGridDensity.js` normalizes them at resolve time.
+    const feedGridColumnItems = computed(() => {
+      const items = [{ title: settingsStore.t("settings.feed_grid.columns.auto"), value: "auto" }];
+      for (let n = 1; n <= 5; n += 1) {
+        items.push({ title: settingsStore.t("settings.feed_grid.columns.n", { n }), value: String(n) });
+      }
+      return items;
+    });
+    const feedGridGapItems = computed(() => [
+      { title: settingsStore.t("settings.feed_grid.gap.auto"), value: "auto" },
+      { title: settingsStore.t("settings.feed_grid.gap.tight"), value: "tight" },
+      { title: settingsStore.t("settings.feed_grid.gap.compact"), value: "compact" },
+      { title: settingsStore.t("settings.feed_grid.gap.standard"), value: "standard" },
+      { title: settingsStore.t("settings.feed_grid.gap.roomy"), value: "roomy" },
+    ]);
 
     // --- account flows --------------------------------------------------------
     // Three dialogs, each with its own gate. The fields live here rather than in
@@ -755,6 +877,11 @@ export default {
       confirmUnlock,
       dbGateVerified, dbGateTesting, dbGateSaving,
       onDbFieldChanged, testDbGate, saveDbGate,
+      feedGridColumnItems,
+      feedGridGapItems,
+      onFeedGridPresetChange,
+      onFeedGridColumnsChange,
+      onFeedGridGapChange,
     };
   },
 };

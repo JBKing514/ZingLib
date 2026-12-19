@@ -110,9 +110,13 @@ test("the scoped card guards moved to FeedCard; the list styling stayed", () => 
 });
 
 test("the grid row keeps its geometry; the list rows are not extracted", () => {
-  assert.match(dash, /<v-row v-else[^>]*:style="duoFeedGridStyle\(\)"/, "the row owns the duo grid style");
+  // ZING-24: the 12-span `v-col` ladder became an explicit CSS Grid container
+  // (`feedGridStyle()` carries the tracks + gap; the duo keeps its own
+  // five-track geometry through the same method). Both branches carry it.
+  assert.match(dash, /class="feed-grid"[^>]*:style="feedGridStyle\(\)"/, "the container owns the grid style");
   assert.match(dash, /:style="feedCellStyle\(itemIndex\)"/, "the cell owns the duo geometry");
-  assert.match(dash, /:sm="homeViewMode === 'wide' \? 6 : 4"/, "the column spans stay on the v-col");
+  assert.match(dash, /gridTemplateColumns: `repeat\(\$\{cols\}, minmax\(0, 1fr\)\)`/, "the columns divide exactly");
+  assert.doesNotMatch(dash, /:sm="homeViewMode === 'wide' \? 6 : 4"/, "the 12-span bindings are gone");
   assert.match(dash, /<v-list-item v-for="item in filteredHomeItems"/, "list rows keep their own markup");
   assert.match(dash, /<CardProgressBadge/, "the list row still carries the capsule");
   assert.match(dash, /<CardRatingBadge/, "the list row still carries the rating badge");

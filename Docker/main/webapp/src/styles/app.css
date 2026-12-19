@@ -132,7 +132,12 @@ canvas {
 }
 
 .cover-ph {
-  height: 190px;
+  /* ZING-24 review #2: the gallery grid container publishes the adaptive
+     cover height as `--feed-cover-h` (explicit / preset density scales the
+     cover with the card width). The fallbacks ARE the historic geometry, so
+     auto mode, the duo and the dense rule (which overrides height with
+     aspect-ratio) keep the pre-upgrade look. */
+  height: var(--feed-cover-h, 190px);
   position: relative;
   display: flex;
   align-items: center;
@@ -184,7 +189,7 @@ canvas {
 }
 
 .home-card.compact .cover-ph {
-  height: 220px;
+  height: var(--feed-cover-h, 220px);
 }
 
 .home-card.compact .cat-badge {

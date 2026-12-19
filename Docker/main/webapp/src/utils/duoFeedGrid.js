@@ -29,15 +29,41 @@ export const DUO_FEED_GAP = 12;
 export const DUO_FEED_INSET = 24;
 
 /**
- * Which grid column each card lands in: `index % 4` -> track. Track 3 is the
- * hinge slot, so the third and fourth cards of a row map to tracks 4 and 5
- * (`4n+1 -> 1, 4n+2 -> 2, 4n+3 -> 4, 4n+4 -> 5`).
+ * How many cards sit in ONE panel of the duo feed. ZING-24 made it a parameter
+ * (the density settings can ask for a 1- or 2-per-panel row); the default
+ * keeps the historic two-per-panel geometry exactly.
  */
-const DUO_FEED_COLUMNS = [1, 2, 4, 5];
+export const DUO_FEED_DEFAULT_PER_PANEL = 2;
 
-export function duoFeedColumn(index) {
+/** Clamp a per-panel count into the geometry's legal 1-2 range. */
+const duoPerPanelOf = (perPanel) => {
+  const n = Math.floor(Number(perPanel));
+  return Number.isFinite(n) ? Math.max(1, Math.min(DUO_FEED_MAX_PER_PANEL, n)) : DUO_FEED_DEFAULT_PER_PANEL;
+};
+
+/** The duo row's safety cap: two cards per panel, hinge slot between them. */
+export const DUO_FEED_MAX_PER_PANEL = 2;
+
+/**
+ * Which grid column each card lands in. With the default two cards per panel
+ * (`4n+1 -> 1, 4n+2 -> 2, 4n+3 -> 4, 4n+4 -> 5` -- track 3 is the hinge slot)
+ * the mapping is the historic one, period 4. With ONE card per panel the row
+ * is `left card, hinge, right card` (`2n+1 -> 1, 2n+2 -> 3`), period 2.
+ */
+export function duoFeedColumn(index, perPanel = DUO_FEED_DEFAULT_PER_PANEL) {
   const n = Math.max(0, Math.floor(Number(index) || 0));
-  return DUO_FEED_COLUMNS[n % 4];
+  const pp = duoPerPanelOf(perPanel);
+  const k = n % (pp * 2);
+  // Positions before the hinge land on tracks 1..pp; positions after it skip
+  // the hinge track (pp + 1) and land on pp + 2 .. 2*pp + 1.
+  return k < pp ? k + 1 : k + 2;
+}
+
+/** Which grid ROW each card lands in: one painted row per `2 * perPanel` cards. */
+export function duoFeedRow(index, perPanel = DUO_FEED_DEFAULT_PER_PANEL) {
+  const n = Math.max(0, Math.floor(Number(index) || 0));
+  const pp = duoPerPanelOf(perPanel);
+  return Math.floor(n / (pp * 2)) + 1;
 }
 
 /**
@@ -54,13 +80,13 @@ export function duoFeedColumn(index) {
  * wider than the track (the old flex bug: one cell 9px wider pushed the
  * fourth card onto the next row and staggered every row after it).
  */
-export function duoFeedCellStyle(index, { dualScreen = false, preview = false } = {}) {
+export function duoFeedCellStyle(index, { dualScreen = false, preview = false, perPanel = DUO_FEED_DEFAULT_PER_PANEL } = {}) {
   if (!dualScreen) return null;
   if (preview) return { minWidth: "0px", maxWidth: "none" };
   const n = Math.max(0, Math.floor(Number(index) || 0));
   return {
-    gridColumn: String(duoFeedColumn(n)),
-    gridRow: String(Math.floor(n / 4) + 1),
+    gridColumn: String(duoFeedColumn(n, perPanel)),
+    gridRow: String(duoFeedRow(n, perPanel)),
     minWidth: "0px",
     maxWidth: "none",
   };
@@ -79,27 +105,39 @@ export function duoFeedCellStyle(index, { dualScreen = false, preview = false } 
  *
  * so the grid always fills the container and never wraps. The inline style
  * this returns beats `.v-row`'s flex/gap regardless of Vuetify's defaults.
+ *
+ * ZING-24 generalized it: `perPanel` (1-2) drives how many card tracks each
+ * panel gets -- `pp` tracks per panel instead of two -- and `previewColumns`
+ * (1-2) drives the preview-open single-panel row. The defaults reproduce the
+ * historic five-track geometry exactly; the identity above becomes
+ * `pp*tL + hinge + pp*tR + 2*pp*gap == panelLeft + panelRight - 2*inset`,
+ * which the `pp = 2` case already proved.
  */
 export function duoFeedGridStyle({
   leftWidth = 0, rightWidth = 0, hinge = 27,
   gap = DUO_FEED_GAP, inset = DUO_FEED_INSET, preview = false,
+  perPanel = DUO_FEED_DEFAULT_PER_PANEL, previewColumns = 2,
 } = {}) {
   const g = Number(gap) || 0;
   if (preview) {
     // `.duo-feed-left` narrows the row to the left panel's content width
-    // (`max-width: calc(var(--duo-left-width, 100%) - 48px)`); two equal
-    // columns with the same explicit gap sit beside each other, never stacked.
+    // (`max-width: calc(var(--duo-left-width, 100%) - 48px)`); equal columns
+    // with the same explicit gap sit beside each other, never stacked. The
+    // count is the density-resolved preview columns (1 or 2), default 2.
+    const cols = Math.max(1, Math.min(DUO_FEED_MAX_PER_PANEL, Math.floor(Number(previewColumns) || 2)));
     return {
-      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+      gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
       columnGap: `${g}px`,
       rowGap: `${g}px`,
     };
   }
-  const leftTrack = Math.max(0, (Number(leftWidth) - inset - 2 * g) / 2);
-  const rightTrack = Math.max(0, (Number(rightWidth) - inset - 2 * g) / 2);
+  const pp = duoPerPanelOf(perPanel);
+  const leftTrack = Math.max(0, (Number(leftWidth) - inset - pp * g) / pp);
+  const rightTrack = Math.max(0, (Number(rightWidth) - inset - pp * g) / pp);
+  const left = Array.from({ length: pp }, () => `${leftTrack}px`).join(" ");
+  const right = Array.from({ length: pp }, () => `${rightTrack}px`).join(" ");
   return {
-    gridTemplateColumns:
-      `${leftTrack}px ${leftTrack}px ${Number(hinge)}px ${rightTrack}px ${rightTrack}px`,
+    gridTemplateColumns: `${left} ${Number(hinge)}px ${right}`,
     columnGap: `${g}px`,
     rowGap: `${g}px`,
   };

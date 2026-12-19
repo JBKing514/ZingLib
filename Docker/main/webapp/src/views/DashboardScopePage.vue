@@ -97,6 +97,71 @@
                   <v-icon>mdi-view-list-outline</v-icon>
                 </v-btn>
               </v-btn-toggle>
+              <!-- ZING-24: the lightweight density entry. The list view has no
+                   grid to densify, so the button steps aside there. Every chip
+                   writes the same config key the settings page binds, so the
+                   change is live (the grid computeds re-resolve) and persists
+                   through the settings auto-saver; the effective readout below
+                   says what the current combination actually paints. -->
+              <v-menu
+                v-if="homeViewMode !== 'list'"
+                location="bottom end"
+                :close-on-content-click="false"
+              >
+                <template #activator="{ props: densityMenuProps }">
+                  <v-btn
+                    v-bind="densityMenuProps"
+                    class="home-density-btn flex-shrink-0 bg-surface"
+                    :title="t('home.grid_density')"
+                    icon="mdi-view-quilt"
+                    variant="outlined"
+                    density="compact"
+                    rounded="lg"
+                    color="primary"
+                  />
+                </template>
+                <v-card class="feed-density-menu">
+                  <v-card-text class="pa-3">
+                    <div class="text-caption font-weight-medium mb-1">{{ t('home.grid_density.preset') }}</div>
+                    <div class="d-flex ga-1 flex-wrap mb-3">
+                      <v-btn
+                        v-for="opt in feedDensityPresetItems"
+                        :key="opt.value"
+                        size="x-small"
+                        rounded="lg"
+                        :variant="feedGridPresetValue === opt.value ? 'flat' : 'outlined'"
+                        :color="feedGridPresetValue === opt.value ? 'primary' : 'default'"
+                        @click="setFeedGridPreset(opt.value)"
+                      >{{ opt.title }}</v-btn>
+                    </div>
+                    <div class="text-caption font-weight-medium mb-1">{{ t('home.grid_density.columns') }}</div>
+                    <div class="d-flex ga-1 flex-wrap mb-3">
+                      <v-btn
+                        v-for="opt in feedDensityColumnItems"
+                        :key="opt.value"
+                        size="x-small"
+                        rounded="lg"
+                        :variant="feedGridColumnValue === opt.value ? 'flat' : 'outlined'"
+                        :color="feedGridColumnValue === opt.value ? 'primary' : 'default'"
+                        @click="setFeedGridColumns(opt.value)"
+                      >{{ opt.title }}</v-btn>
+                    </div>
+                    <div class="text-caption font-weight-medium mb-1">{{ t('home.grid_density.gap') }}</div>
+                    <div class="d-flex ga-1 flex-wrap">
+                      <v-btn
+                        v-for="opt in feedDensityGapItems"
+                        :key="opt.value"
+                        size="x-small"
+                        rounded="lg"
+                        :variant="feedGridGapValue === opt.value ? 'flat' : 'outlined'"
+                        :color="feedGridGapValue === opt.value ? 'primary' : 'default'"
+                        @click="setFeedGridGap(opt.value)"
+                      >{{ opt.title }}</v-btn>
+                    </div>
+                    <div class="text-caption text-medium-emphasis mt-2">{{ feedDensityEffectiveLabel }}</div>
+                  </v-card-text>
+                </v-card>
+              </v-menu>
             </div>
 
             <!-- Folder mode and private mode share one row of switches: both
@@ -229,12 +294,25 @@
             </v-list-item>
           </v-list>
 
-          <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
+          <!-- ZING-24: the gallery grid is an explicit CSS Grid now --
+               `grid-template-columns: repeat(N, minmax(0, 1fr))` with the
+               resolved gap -- so 1-5 columns divide the row EXACTLY (the old
+               `<v-col>` 12-span ladder could not split 5) and the card / cover
+               widths follow the track with no overflow. The duo classes and
+               the inline `duoFeedGridStyle` geometry take the container over
+               untouched when the dual screen is active; the cell styles keep
+               pinning duo cards to their tracks. -->
+          <div
+            v-else
+            class="feed-grid"
+            :class="{ 'feed-grid-dense': feedGridDense, 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }"
+            :style="feedGridStyle()"
+          >
               <!-- ZING-14 constrained render isolation: appending a feed page
                     re-runs this render function for the whole list, and without
                     a memo every existing card's subtree is patched again -- the
                     O(N^2) tail of the ZING-12 scroll storm. The memo carries
-                    exactly the `<v-col>`'s own props and loop locals: the row
+                    exactly the grid cell's own props and loop locals: the row
                     itself (a favourited / rated / hydrated patch replaces it),
                     its index and the view/duo/preview layout state feeding
                     `feedCellStyle`. ZING-15 narrowed the preview dependency:
@@ -250,13 +328,10 @@
                     stable `config` proxy container or a global progress
                     counter as deps would freeze or over-invalidate it (the
                     ZING-14 review regressions). -->
-              <v-col
+              <div
                 v-for="(item, itemIndex) in filteredHomeItems"
                 :key="item.id"
-                cols="12"
-                :sm="homeViewMode === 'wide' ? 6 : 4"
-                :md="homeViewMode === 'wide' ? 4 : 3"
-                :lg="homeViewMode === 'wide' ? 3 : 2"
+                class="feed-grid-cell"
                 :style="feedCellStyle(itemIndex)"
                 v-memo="[item, itemIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview]"
               >
@@ -286,8 +361,8 @@
                   @cover-loaded="onFeedImageLoaded"
                   @cover-error="onFeedImageError"
                 />
-              </v-col>
-          </v-row>
+              </div>
+          </div>
           </template>
 
           <!-- ZING-16: the virtual window. The wrapper div's padding IS the
@@ -295,9 +370,9 @@
                below are pure spacers, so scrollHeight, the sentinel
                position and the row math all describe the FULL list while
                only the window's rows (~<=64 cards) exist in the DOM. The
-               v-list / v-row markup below mirrors the paged branch exactly
-               -- same row template, same FeedCard props and listeners --
-               so a card renders identically in either mode. -->
+               v-list / feed-grid markup below mirrors the paged branch
+               exactly -- same row template, same FeedCard props and
+               listeners -- so a card renders identically in either mode. -->
           <template v-else>
           <div
             ref="feedVirtualWindow"
@@ -376,14 +451,21 @@
                  a row start (`visibleStartRow * columns`), so the column
                  mapping survives and `gridRow` stays a small relative row
                  number instead of a huge implicit row. -->
-            <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
-              <v-col
+            <!-- ZING-24: the same CSS Grid container as the paged branch --
+                 identical classes, identical inline geometry, identical cell
+                 memo -- so a card renders identically in either mode and the
+                 window's row math reads the same column count the grid
+                 paints. -->
+            <div
+              v-else
+              class="feed-grid"
+              :class="{ 'feed-grid-dense': feedGridDense, 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }"
+              :style="feedGridStyle()"
+            >
+              <div
                 v-for="({ item, itemIndex }, localIndex) in feedVirtualCards"
                 :key="item.id"
-                cols="12"
-                :sm="homeViewMode === 'wide' ? 6 : 4"
-                :md="homeViewMode === 'wide' ? 4 : 3"
-                :lg="homeViewMode === 'wide' ? 3 : 2"
+                class="feed-grid-cell"
                 :style="feedCellStyle(itemIndex, localIndex)"
                 v-memo="[item, itemIndex, localIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview]"
               >
@@ -406,8 +488,8 @@
                   @cover-loaded="onFeedImageLoaded"
                   @cover-error="onFeedImageError"
                 />
-              </v-col>
-            </v-row>
+              </div>
+            </div>
           </div>
           </template>
 
@@ -833,6 +915,15 @@ import { mergeMetaEditIntoItem } from "../utils/metaEditMerge";
 import { galleryPickerLayout } from "../utils/galleryPickerLayout";
 import { duoFeedCellStyle, duoFeedGridStyle as buildDuoFeedGridStyle } from "../utils/duoFeedGrid";
 import {
+  FEED_GRID_AUTO_GAP_PX,
+  FEED_GRID_GAP_KEYS,
+  FEED_GRID_PRESETS,
+  normalizeFeedGridColumns,
+  normalizeFeedGridGap,
+  normalizeFeedGridPreset,
+  resolveFeedGridDensity,
+} from "../utils/feedGridDensity";
+import {
   FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
   FEED_VIRTUAL_MAX_RENDERED_ITEMS,
   feedVirtualAnchorTarget,
@@ -866,16 +957,16 @@ const FEED_VIRTUAL_OFFSET_BY_KEY = new Map();
 
 // First-frame estimates until the first real measurement lands (the cache
 // above overrides them per layout key). Grid rows are cover aspect plus the
-// text block below it; list rows are the dense two-line row. Gaps: Vuetify's
-// `.v-row` default (24px) off-duo, the duo grid's explicit 12px, none in
-// list view. These only seed the very first paint before any row exists.
+// text block below it; list rows are the dense two-line row. The row GAP is
+// NOT estimated here anymore (ZING-24): `_feedVirtualRowEstimate` reads it
+// from the resolved grid density, so the first frame already seeds the
+// configured gap instead of the hardcoded 24/12.
+// These only seed the very first paint before any row exists.
 // ZING-23 AB arbitration (B2): the list row's cold-start estimate matches the
 // measured gallery row height (title + rating row + the 20px metadata row the
 // `list-meta-row` rule locks), so the first frame is not seeded with a stride
 // 16px short of the real rows.
 const FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES = { wide: 280, compact: 244, list: 88 };
-const FEED_VIRTUAL_GRID_ROW_GAP = 24;
-const FEED_VIRTUAL_DUO_ROW_GAP = 12;
 
 // What a tap on the page is allowed to mean instead of "put the tablet preview
 // away". Galleries stay galleries, controls stay controls, and a panel that
@@ -1211,6 +1302,74 @@ export default {
         || this.findPreviewItemByKey(pv, Array.isArray(this.activeHomeState?.items) ? this.activeHomeState.items : []);
       return hit || this.tempMobileItem || null;
     },
+    // --- ZING-24: gallery grid density ---------------------------------------
+    // The single resolution point: stored config strings in, the EFFECTIVE
+    // painted geometry out. Every consumer -- the grid containers, the virtual
+    // window's row math (`feedVirtualColumns`), the row-gap estimate, the
+    // layout signature and the long-press picker -- reads this one result, so
+    // the painted grid and the window math can never disagree.
+    feedGridDensity() {
+      return resolveFeedGridDensity({
+        preset: this.config?.FEED_GRID_DENSITY,
+        columns: this.config?.FEED_GRID_COLUMNS,
+        gap: this.config?.FEED_GRID_GAP,
+        viewMode: this.homeViewMode,
+        breakpointColumns: this.homeGridBreakpointColumns(),
+        duoActive: this.dualScreenActive,
+        duoPreview: this.showMobilePreview,
+      });
+    },
+    // High column counts on narrow screens tighten the card's text metrics
+    // (`.feed-grid-dense` below): the estimated card width follows the SAME
+    // content width the layout signature buckets on (drawer / duo preview
+    // narrow it), minus the container insets and the column gaps. Under 200px
+    // a card gets the dense rules; auto-mode breakpoints stay above the line
+    // (the compact view's lg tier at 1545px lands ~225px), so the upgrade is
+    // visually inert unless the user asks for density.
+    feedGridDense() {
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return false;
+      const cw = Number(this._feedVirtualContentWidth() || 0);
+      if (!(cw > 0)) return false;
+      const cardW = (cw - 48 - Math.max(0, Number(d.columns) - 1) * Number(d.gapPx || 0)) / Number(d.columns);
+      return cardW < 200;
+    },
+    // The toolbar menu's chip state: normalized so a hand-edited config value
+    // still highlights its nearest legal option instead of none.
+    feedGridPresetValue() {
+      return normalizeFeedGridPreset(this.config?.FEED_GRID_DENSITY);
+    },
+    feedGridColumnValue() {
+      const v = normalizeFeedGridColumns(this.config?.FEED_GRID_COLUMNS);
+      return v === "auto" ? "auto" : String(v);
+    },
+    feedGridGapValue() {
+      return normalizeFeedGridGap(this.config?.FEED_GRID_GAP);
+    },
+    feedDensityPresetItems() {
+      return FEED_GRID_PRESETS.map((value) => ({ value, title: this.t(`home.grid_density.preset.${value}`) }));
+    },
+    feedDensityColumnItems() {
+      const items = [{ value: "auto", title: this.t("settings.feed_grid.columns.auto") }];
+      for (let n = 1; n <= 5; n += 1) {
+        items.push({ value: String(n), title: this.t("settings.feed_grid.columns.n", { n }) });
+      }
+      return items;
+    },
+    feedDensityGapItems() {
+      return FEED_GRID_GAP_KEYS.map((value) => ({
+        value,
+        title: value === "auto" ? this.t("settings.feed_grid.gap.auto") : this.t(`settings.feed_grid.gap.${value}`),
+      }));
+    },
+    // What the current combination actually paints -- the menu's one-line
+    // truth, so an explicit override over a preset is visible instead of
+    // silent.
+    feedDensityEffectiveLabel() {
+      const d = this.feedGridDensity;
+      if (!d) return "";
+      return this.t("home.grid_density.effective", { cols: d.columns, gap: d.gapPx });
+    },
     // --- ZING-16: row-based virtual grid (infinite mode only) ---------------
     // The virtualization only ever applies to the infinite feed; paged mode
     // keeps its full-list render and never enters the window math.
@@ -1228,6 +1387,9 @@ export default {
     feedVirtualLayoutKey() {
       const mode = String(this.homeViewMode || "wide");
       const cols = Number(this.feedVirtualColumns || 1);
+      // ZING-24: the resolved gap is row geometry too -- a density switch must
+      // not reuse another gap's measured row stride.
+      const gap = Math.max(0, Number(this.feedGridDensity?.gapPx ?? 0));
       const duo = this.dualScreenActive ? "duo" : "single";
       // ZING-17: the tablet drawer re-lays the feed out too (the shell gives
       // up the pane width, cards narrow), so its rows must not share the base
@@ -1237,7 +1399,7 @@ export default {
       const preview = (this.dualScreenActive || drawerPreview) && this.showMobilePreview ? "-pv" : "";
       const side = drawerPreview ? (this.previewDrawerSide === "left" ? "L" : "R") : "";
       const widthBucket = Math.round(Math.max(0, this._feedVirtualContentWidth()) / 64);
-      return `${mode}|${cols}|${duo}${preview}${side}|w${widthBucket}`;
+      return `${mode}|${cols}|g${gap}|${duo}${preview}${side}|w${widthBucket}`;
     },
     // One engine call per dependency change. The scalar accessors below are
     // what the template binds: when a scroll lands inside the same row
@@ -1632,14 +1794,38 @@ export default {
     duoFeedGridStyle() {
       if (!this.dualScreenActive) return null;
       const st = dualScreen.state;
+      const d = this.feedGridDensity;
       return buildDuoFeedGridStyle({
         leftWidth: st.leftWidth,
         rightWidth: st.rightWidth,
         hinge: st.gap,
+        // ZING-24: the resolved gap rides the duo geometry -- an explicit or
+        // preset tier paints on the duo too; auto keeps the module's fixed
+        // 12px (the resolver folds it in). `duoPerPanel` / `previewColumns`
+        // are the same density-resolved counts the cell styles pin, so the
+        // tracks, the cards and the virtual window's row math stay in sync.
+        gap: d?.gapPx,
+        perPanel: d?.duoPerPanel,
+        previewColumns: d?.columns,
         // Detail open: the right panel belongs to the card, so the feed is two
         // across inside the left one (the row narrows via `.duo-feed-left`).
         preview: this.showMobilePreview,
       });
+    },
+    // ZING-24: the single-screen container geometry. The duo keeps its own
+    // five-track inline geometry (`duoFeedGridStyle()` above); everything else
+    // is an exact N-way split with the resolved gap -- the 12-span `v-col`
+    // ladder is gone, so 5 columns really divide the row.
+    feedGridStyle() {
+      if (this.dualScreenActive) return this.duoFeedGridStyle();
+      const d = this.feedGridDensity;
+      const cols = Math.max(1, Number(d?.columns || 1));
+      const gapPx = Math.max(0, Number(d?.gapPx || 0));
+      return {
+        gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+        columnGap: `${gapPx}px`,
+        rowGap: `${gapPx}px`,
+      };
     },
     // ZING-16: `localIndex` is the window-relative position used by the
     // virtual branch -- `visibleStartIndex` is always a row start, so the
@@ -1650,6 +1836,7 @@ export default {
       return duoFeedCellStyle(localIndex, {
         dualScreen: this.dualScreenActive,
         preview: this.showMobilePreview,
+        perPanel: this.feedGridDensity?.duoPerPanel,
       });
     },
     // --- ZING-16: row-based virtual grid wiring ------------------------------
@@ -1658,9 +1845,13 @@ export default {
     _feedVirtualRowEstimate() {
       const mode = String(this.homeViewMode || "wide");
       const rowHeight = FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES[mode] || FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES.wide;
+      // ZING-24: the row gap follows the RESOLVED density -- the configured
+      // gap seeds the first frame (the measured cache still refines it from
+      // the painted DOM per layout key, and the layout key now carries the
+      // gap, so a density switch never reuses another gap's stride).
       const rowGap = mode === "list"
         ? 0
-        : (this.dualScreenActive ? FEED_VIRTUAL_DUO_ROW_GAP : FEED_VIRTUAL_GRID_ROW_GAP);
+        : Math.max(0, Number(this.feedGridDensity?.gapPx ?? FEED_GRID_AUTO_GAP_PX));
       return { rowHeight, rowGap };
     },
     // ZING-17: the feed's CONTENT width -- the width bucket in the layout
@@ -1795,7 +1986,9 @@ export default {
     _refineFeedVirtualGeometry() {
       const win = this.$refs?.feedVirtualWindow;
       if (win && !this.feedPaged && typeof win.querySelector === "function") {
-        const firstRow = win.querySelector(".v-list-item") || win.querySelector(".v-col");
+        // ZING-24: the grid rows are `.feed-grid-cell` divs now (the
+        // `.v-col` ladder is gone); list rows keep `.v-list-item`.
+        const firstRow = win.querySelector(".v-list-item") || win.querySelector(".feed-grid-cell");
         const grid = this.feedVirtualGridSnapshot;
         const stride = Number(grid?.rowStride || 0);
         if (firstRow && typeof firstRow.getBoundingClientRect === "function" && stride > 0) {
@@ -1827,8 +2020,10 @@ export default {
       if (typeof window === "undefined" || this.feedPaged) return;
       const win = this.$refs?.feedVirtualWindow;
       if (!win || typeof win.querySelectorAll !== "function") return;
-      const rowHost = win.querySelector(".v-row");
-      const rows = win.querySelectorAll(rowHost ? ".v-col" : ".v-list-item");
+      // ZING-24: the row host is the CSS Grid container; its cells are the
+      // measured rows. (List branches keep `.v-list-item` rows.)
+      const rowHost = win.querySelector(".feed-grid");
+      const rows = win.querySelectorAll(rowHost ? ".feed-grid-cell" : ".v-list-item");
       const vh = Number(window.innerHeight || 0);
       let rowEl = null;
       for (const el of rows) {
@@ -1946,22 +2141,40 @@ export default {
       if (el.closest(SHELL_CLICK_KEEPS_PREVIEW)) return;
       this.closeMobilePreview();
     },
-    homeGridColumns() {
-      if (this.dualScreenActive) return this.showMobilePreview ? 2 : 4;
+    // ZING-24: the toolbar density menu writes the same config keys the
+    // settings page binds -- the store's deep watcher auto-saves the diff, so
+    // the change persists exactly like a settings edit.
+    setFeedGridPreset(value) {
+      this.config.FEED_GRID_DENSITY = String(value || "auto");
+    },
+    setFeedGridColumns(value) {
+      this.config.FEED_GRID_COLUMNS = String(value || "auto");
+    },
+    setFeedGridGap(value) {
+      this.config.FEED_GRID_GAP = String(value || "auto");
+    },
+    // --- ZING-19: the viewport breakpoint ladder ------------------------------
+    // The column counts the OLD `<v-col>` bindings painted, read at Vuetify 4's
+    // OWN breakpoints (600 / 840 / 1145 / 1545 / 2138 -- NOT the old
+    // 600/960/1280/1904): wide renders 2 / 3 / 4 per row, compact 3 / 4 / 6.
+    // ZING-24 moved the duo branch out of here -- the density resolver folds
+    // the duo geometry -- and renamed this the breakpoint SOURCE: everything
+    // left on "auto" still paints exactly these counts.
+    homeGridBreakpointColumns() {
       const w = Number(this.viewportWidth || (typeof window !== "undefined" ? window.innerWidth : 0) || 0);
       const wide = String(this.homeViewMode || "wide") === "wide";
-      // ZING-19: Vuetify 4's grid breakpoints are 600 / 840 / 1145 / 1545 /
-      // 2138 -- NOT the old 600/960/1280/1904 -- and the feed's `:sm/:md/:lg`
-      // col bindings switch at those widths (wide: 2 / 3 / 4 per row, compact:
-      // 3 / 4 / 6). The row math has to read the SAME thresholds: a count that
-      // disagrees with the painted grid makes the virtual window's row numbers
-      // drift a whole row away from the painted rows, so the preview close
-      // lands the card one row off (measured on the tablet probe: 308px at a
-      // 1180px viewport, where the DOM packs the lg tier -- 4 wide / 6 compact).
       if (w >= 1145) return wide ? 4 : 6;
       if (w >= 840) return wide ? 3 : 4;
       if (w >= 600) return wide ? 2 : 3;
       return 1;
+    },
+    // The EFFECTIVE painted column count -- density settings first, breakpoints
+    // last. Every consumer (the virtual window's row math, the long-press
+    // picker's row slicing, the single-column touch guard) reads THIS, so the
+    // painted grid and the window math can never disagree (the ZING-19 drift
+    // contract, now covering the explicit densities too).
+    homeGridColumns() {
+      return Math.max(1, Number(this.feedGridDensity?.columns || 1));
     },
     openLongPressPicker(item, index, touch) {
       if (this._longPressCancelled) return;
@@ -4739,12 +4952,90 @@ export default {
   max-width: calc(var(--duo-right-width, 100%) - 48px);
 }
 
+/* ZING-24: the gallery grid container. `feedGridStyle()` carries the track
+   count and the resolved gap as inline styles (the duo keeps its own
+   five-track geometry); these class rules are the structural base -- display,
+   sizing and stretch -- plus the cell guard that keeps a long title or a
+   history subtitle from forcing a cell wider than its track (grid items
+   default to `min-width: auto`, the very bug the old flex row had). */
+.feed-grid {
+  display: grid;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: stretch;
+  justify-items: stretch;
+}
+
+.feed-grid > .feed-grid-cell {
+  min-width: 0;
+  max-width: none;
+}
+
+/* ZING-24 dense cards: high column counts on narrow screens (estimated card
+   width < 200px, see `feedGridDense`) tighten the text metrics, padding and
+   badges so titles, ratings and capsules stop overflowing their cards. The
+   cover box turns aspect-driven here (capped both ways) instead of the fixed
+   190/220px -- a 68px-wide card must not carry a 190px-tall letterbox. Auto
+   mode never crosses the threshold, so the default look is untouched. */
+.feed-grid-dense :deep(.home-card .pa-2) {
+  padding: 4px 6px;
+}
+.feed-grid-dense :deep(.home-card .cover-link-title) {
+  font-size: 0.74rem;
+}
+.feed-grid-dense :deep(.home-card .text-caption) {
+  font-size: 0.66rem;
+}
+.feed-grid-dense :deep(.home-card .cover-ph) {
+  height: auto;
+  aspect-ratio: 4 / 5;
+  min-height: 96px;
+  max-height: 240px;
+}
+.feed-grid-dense :deep(.home-card .cat-badge) {
+  font-size: 9px;
+  padding: 2px 4px;
+  right: 4px;
+  bottom: 4px;
+}
+.feed-grid-dense :deep(.home-card.compact .cat-badge) {
+  top: 4px;
+  bottom: auto;
+}
+.feed-grid-dense :deep(.home-card .progress-badge) {
+  font-size: 9px;
+  padding: 2px 4px;
+  gap: 2px;
+}
+.feed-grid-dense :deep(.home-card .progress-ring) {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+}
+.feed-grid-dense :deep(.home-card .progress-badge-anchor) {
+  left: 4px;
+  bottom: 4px;
+}
+.feed-grid-dense :deep(.home-card.compact .progress-badge-anchor) {
+  bottom: 26px;
+}
+.feed-grid-dense :deep(.home-card.compact .cover-title-overlay) {
+  font-size: 0.68rem;
+  padding: 4px 6px;
+}
+
+/* The toolbar density menu: chip groups in a narrow card. */
+.feed-density-menu {
+  min-width: 264px;
+  max-width: min(92vw, 360px);
+}
+
 /* Dual-screen feed grid: tracks, hinge slot and gaps come from
-   `duoFeedGridStyle()` as inline styles, which take the row over from
-   `.v-row` entirely -- no dependence on Vuetify 4's `--v-col-gap-x/y`, so a
-   density or gap change cannot break the four-across arithmetic again. These
-   class rules are the structural fallback (display/gap); they carry no
-   geometry of their own. Unlayered scoped CSS beats Vuetify's
+   `duoFeedGridStyle()` as inline styles, which take the container over
+   entirely -- no dependence on Vuetify 4's `--v-col-gap-x/y`, so a density
+   or gap change cannot break the four-across arithmetic again. These class
+   rules are the structural fallback (display/gap); they carry no geometry of
+   their own. Unlayered scoped CSS beats Vuetify's
    `@layer vuetify-components` `.v-row { display: flex }`. */
 .duo-feed-grid {
   display: grid;
@@ -4756,11 +5047,10 @@ export default {
   row-gap: 12px;
 }
 
-/* Vuetify 4 keeps `max-width: 100%` and size-class flex remnants on `.v-col`;
-   under `display: grid` the flex parts are inert, but the inline per-cell
-   `min-width: 0` / `max-width: none` (and this rule as backup) keep a long
-   title or history subtitle from forcing a cell past its track. */
-.duo-feed-grid > :deep(.v-col) {
+/* The inline per-cell `min-width: 0` / `max-width: none` (and this rule as
+   backup) keep a long title or history subtitle from forcing a cell past its
+   track -- the old `.v-col` flex-remnant bug, now on the grid cells. */
+.duo-feed-grid > :deep(.feed-grid-cell) {
   min-width: 0;
   max-width: none;
 }

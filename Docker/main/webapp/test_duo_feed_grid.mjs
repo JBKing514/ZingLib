@@ -14,9 +14,11 @@ import { test } from "node:test";
 import {
   DUO_FEED_GAP,
   DUO_FEED_INSET,
+  DUO_FEED_DEFAULT_PER_PANEL,
   duoFeedCellStyle,
   duoFeedColumn,
   duoFeedGridStyle,
+  duoFeedRow,
 } from "./src/utils/duoFeedGrid.js";
 import { dualPanelWidths, DEFAULT_HINGE_CSS } from "./src/composables/useDualScreen.js";
 
@@ -125,6 +127,61 @@ test("non-dual rows keep Vuetify's responsive columns untouched", () => {
 });
 
 // ---------------------------------------------------------------------------
+// 1b. ZING-24: the per-panel parameter -- one card per panel, and the
+//     preview-open column count. The defaults reproduce the geometry above.
+// ---------------------------------------------------------------------------
+
+test("one card per panel: three tracks (left, hinge, right), period 2", () => {
+  const style = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 1 });
+  // (537 - 24 inset - 1*12 gap) / 1 = 501 per card track.
+  assert.deepEqual(tracksOf(style), [501, 27, 501]);
+  assert.equal(style.columnGap, "12px");
+  const rects = layTracks(tracksOf(style));
+  // The card stays fully on its own panel; the hinge slot lands on the band.
+  assert.ok(rects[0].right <= 537 + 0.5);
+  assert.ok(rects[2].left >= 537 + 27 - 0.5);
+  assert.ok(Math.abs(rects[1].left - 537) < 0.5 && Math.abs(rects[1].right - 564) < 0.5);
+  // The row still fills the container exactly: 501 + 27 + 501 + 2*12 gaps
+  // ... the identity is  leftTrack + hinge + rightTrack + 2*gap ==
+  // leftWidth + rightWidth - 2*inset (the per-panel gap terms cancel).
+  const last = rects[rects.length - 1];
+  assert.ok(Math.abs(last.right - (537 + 537 + 27 - DUO_FEED_INSET)) < 0.5, `row ends at ${last.right}`);
+  // Cell mapping: left card track 1, right card track 3, two per row.
+  for (let i = 0; i < 6; i += 1) {
+    const cell = duoFeedCellStyle(i, { dualScreen: true, perPanel: 1 });
+    assert.equal(cell.gridColumn, String(i % 2 === 0 ? 1 : 3), `index ${i} column`);
+    assert.equal(cell.gridRow, String(Math.floor(i / 2) + 1), `index ${i} row`);
+  }
+  assert.equal(duoFeedColumn(0, 1), 1);
+  assert.equal(duoFeedColumn(1, 1), 3);
+  assert.equal(duoFeedColumn(2, 1), 1, "the cycle repeats with period 2");
+  assert.equal(duoFeedRow(3, 1), 2, "two cards per row: indices 2-3 share row 2");
+});
+
+test("the per-panel default and out-of-range values keep the historic geometry", () => {
+  // No perPanel argument == the default two per panel: the five tracks above.
+  const dflt = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27 });
+  assert.deepEqual(tracksOf(dflt), [244.5, 244.5, 27, 244.5, 244.5]);
+  assert.deepEqual(tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: DUO_FEED_DEFAULT_PER_PANEL })),
+    tracksOf(dflt));
+  // Out-of-range values clamp into 1-2 instead of breaking the tracks.
+  assert.deepEqual(tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 9 })),
+    tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 2 })));
+  assert.deepEqual(tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 0 })),
+    tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 1 })));
+});
+
+test("the preview-open row takes the resolved column count (1 or 2)", () => {
+  assert.equal(duoFeedGridStyle({ preview: true, previewColumns: 2 }).gridTemplateColumns, "repeat(2, minmax(0, 1fr))");
+  assert.equal(duoFeedGridStyle({ preview: true, previewColumns: 1 }).gridTemplateColumns, "repeat(1, minmax(0, 1fr))");
+  // The default and out-of-range values stay sane.
+  assert.equal(duoFeedGridStyle({ preview: true }).gridTemplateColumns, "repeat(2, minmax(0, 1fr))");
+  assert.equal(duoFeedGridStyle({ preview: true, previewColumns: 5 }).gridTemplateColumns, "repeat(2, minmax(0, 1fr))");
+  assert.equal(duoFeedGridStyle({ preview: true, previewColumns: 0 }).gridTemplateColumns, "repeat(2, minmax(0, 1fr))",
+    "0 falls back to the default two");
+});
+
+// ---------------------------------------------------------------------------
 // 2. Preview open: two columns side by side inside the left panel
 // ---------------------------------------------------------------------------
 
@@ -192,8 +249,13 @@ test("useDualScreen measures the layout viewport, not the window viewport", () =
 test("the dashboard feeds the grid helpers and the old formulas are gone", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.match(dash, /from "\.\.\/utils\/duoFeedGrid"/, "the row imports the grid helpers");
+  assert.match(dash, /from "\.\.\/utils\/feedGridDensity"/, "ZING-24: the density resolver is imported");
   assert.match(dash, /'duo-feed-grid': dualScreenActive/, "the row carries the grid class on a dual screen");
-  assert.match(dash, /:style="duoFeedGridStyle\(\)"/, "the row carries the inline grid style");
+  // ZING-24: the container carries `feedGridStyle()`, which delegates to the
+  // duo geometry on a dual screen -- the inline grid style is still there.
+  assert.match(dash, /:style="feedGridStyle\(\)"/, "the container carries the inline grid style");
+  assert.match(dash, /buildDuoFeedGridStyle\(\{[\s\S]*?perPanel: d\?\.duoPerPanel,[\s\S]*?previewColumns: d\?\.columns,/,
+    "the duo geometry takes the resolved per-panel count and preview columns");
   // Old per-cell arithmetic: no flex basis, no 12px preview basis, no hinge
   // margin-left. The 0.02px fudge and the `index % 4 === 2` margin are gone.
   assert.doesNotMatch(dash, /calc\(\(100% - \$\{gap\}px\) \/ 4/, "old 4-column flex basis");

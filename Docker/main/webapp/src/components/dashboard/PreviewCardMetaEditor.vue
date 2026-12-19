@@ -130,9 +130,8 @@ import {
 import {
   buildMetaEditDraft,
   composeMetaEditPayload,
-  tagKey,
-  tagVariants,
 } from "../../utils/previewMetaEdit";
+import { sameTag } from "../../utils/metaEditMerge";
 
 const props = defineProps({
   item: { type: Object, default: null },
@@ -265,8 +264,10 @@ function restoreOfficialTitle() {
 }
 
 function removeDraftTag(tag) {
-  const key = tagKey(tag);
-  draft.value.tags = (draft.value.tags || []).filter((x) => tagKey(x) !== key);
+  // Chips map 1:1 to the draft's own strings -- an exact (case-folded) match
+  // removes exactly the chip the user closed.
+  const key = String(tag || "").trim().toLowerCase();
+  draft.value.tags = (draft.value.tags || []).filter((x) => String(x || "").trim().toLowerCase() !== key);
 }
 
 function onNamespaceChange(v) {
@@ -291,8 +292,9 @@ function commitAdd() {
   if (!full) return;
   suggestSeq += 1;
   const next = Array.isArray(draft.value.tags) ? [...draft.value.tags] : [];
-  const existing = new Set(next.flatMap((x) => tagVariants(x)));
-  if (!tagVariants(full).some((v) => existing.has(v))) {
+  // Identity-aware dedup: a same-valued tag from ANOTHER namespace is a
+  // different tag and must be addable (ZING-22 review B2).
+  if (!next.some((x) => sameTag(x, full))) {
     next.push(full);
     draft.value.tags = next;
   }

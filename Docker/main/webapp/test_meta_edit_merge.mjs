@@ -138,23 +138,58 @@ test("an edit that names another row, or failed, changes nothing", () => {
   assert.equal(mergeMetaEditIntoItem(original, null), original, "as is a missing edit");
 });
 
-test("an explicit empty category clears the pill (ZING-22 clear_category)", () => {
-  // Every batch-update answer carries the server's resolved `category`, so an
-  // empty string there is an explicit clear: the card's pill must go, not keep
-  // the old one. An edit that says NOTHING about the category still keeps what
-  // the row resolved to (the backend falls back to `raw.eh_raw.category`).
-  const cleared = mergeMetaEditIntoItem(row(), {
-    arcid: "local-abc123", ok: true, added_user_tags: [], removed_user_tags: ["category:doujinshi"],
-    namespace: "other", category: "",
+// ZING-22 review B1: a category-only change travels as set/clear flags with
+// EMPTY add/remove tag lists -- the answer's own `category` field is the only
+// carrier of the rewrite. These pin the REAL response shape.
+test("set_category rewrites the card's category tag from the answer alone (B1)", () => {
+  const out = mergeMetaEditIntoItem(row(), {
+    arcid: "local-abc123", ok: true,
+    added_user_tags: [], removed_user_tags: [],
+    namespace: "category", user_title: "", category: "manga",
   });
-  assert.ok(!cleared.tags.some(t => t.startsWith("category:")), "the tag is gone");
-  assert.equal(cleared.category, "", "and the pill is cleared, not kept");
+  assert.equal(out.category, "manga", "the pill follows the answer");
+  assert.ok(out.tags.includes("category:manga"), "the new tag re-enters");
+  assert.ok(!out.tags.includes("category:doujinshi"), "the old spelling is gone");
+  assert.deepEqual(
+    out.tags.filter((t) => t.toLowerCase().startsWith("category:")),
+    ["category:manga"],
+    "exactly one canonical category tag",
+  );
+});
 
+test("clear_category empties the pill AND drops the tag (B1)", () => {
+  const cleared = mergeMetaEditIntoItem(row(), {
+    arcid: "local-abc123", ok: true,
+    added_user_tags: [], removed_user_tags: [],
+    namespace: "category", user_title: "", category: "",
+  });
+  assert.equal(cleared.category, "", "the pill is cleared, not kept");
+  assert.ok(!cleared.tags.some((t) => t.toLowerCase().startsWith("category:")), "and no category tag survives");
+
+  // An edit that says NOTHING about the category keeps the row's resolved
+  // value (the backend falls back to `raw.eh_raw.category`).
   const untouched = mergeMetaEditIntoItem(row(), {
     arcid: "local-abc123", ok: true, added_user_tags: [], removed_user_tags: ["category:doujinshi"],
     namespace: "other",
   });
   assert.equal(untouched.category, "doujinshi", "an edit silent about the category keeps the row's value");
+});
+
+// ZING-22 review B2: the namespace is part of a tag's identity.
+test("cross-namespace same-value tags stay distinct (B2)", () => {
+  const base = row();
+  const add = mergeMetaEditIntoItem(base, {
+    arcid: "local-abc123", ok: true,
+    added_user_tags: ["male:眼镜"], removed_user_tags: [], namespace: "male",
+  });
+  assert.ok(add.tags.includes("female:眼镜"), "the other namespace survives the add");
+  assert.ok(add.tags.includes("male:眼镜"), "and the new tag lands");
+  const swap = mergeMetaEditIntoItem(base, {
+    arcid: "local-abc123", ok: true,
+    added_user_tags: ["male:眼镜"], removed_user_tags: ["female:眼镜"], namespace: "male",
+  });
+  assert.ok(!swap.tags.includes("female:眼镜"), "the removed spelling is gone");
+  assert.ok(swap.tags.includes("male:眼镜"), "and the new one is present");
 });
 
 // --- the wiring: the dashboard must not rebuild the feed -------------------
@@ -170,13 +205,16 @@ test("the edit-mode save handler patches the card instead of rebuilding the feed
   assert.match(body, /payload\?\.edit/, "using the deltas the endpoint returned");
   assert.match(body, /this\.refreshOpenPreviewFromArcids\(arcid\);/, "and the open panes are re-pointed at the patched row");
   // The regression: a whole-feed rebuild must no longer be the normal path --
-  // it sits behind the "no target / refused edit" guard, never on the happy path.
-  const guardAt = body.indexOf("if (!arcid || !edit || edit.ok === false || !target) {");
+  // it sits behind the guards, never on the happy path.
+  const guardAt = body.indexOf("if (!arcid || !edit) {");
   const resetAt = body.indexOf("await this.resetHomeFeed();");
   const mergeAt = body.indexOf("this.patchHomeItem(merged);");
   assert.ok(guardAt >= 0, "the guard branch exists");
   assert.ok(resetAt > guardAt, "the rebuild sits inside the guard branch");
   assert.ok(mergeAt > resetAt, "the happy path merges after the guard, without rebuilding");
+  // Review round 1: an edited row nobody on screen holds (an overlay's
+  // out-of-feed search result, already merged locally) skips the rebuild.
+  assert.match(body, /if \(!target\) \{/, "an out-of-feed row skips the whole-feed rebuild");
 });
 
 test("the touched card is re-pointed, and the fallback still exists", () => {

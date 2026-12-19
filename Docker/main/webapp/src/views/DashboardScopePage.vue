@@ -3500,11 +3500,24 @@ export default {
       const edit = (payload?.edit && typeof payload.edit === "object") ? payload.edit : null;
       const ns = String(payload?.namespace || "").trim();
       const target = arcid ? this.findMetaTargetItem(arcid) : null;
-      if (!arcid || !edit || edit.ok === false || !target) {
-        // The row vanished from every feed state, or the server refused it:
-        // fall back to the feed so the pane is not shown a stale card.
+      if (!arcid || !edit) {
         await this.resetHomeFeed();
         this.refreshOpenPreviewFromFeed();
+        return;
+      }
+      if (edit.ok === false) {
+        // The server refused the edit: a stale card is worse than a rebuild --
+        // but only when a row on screen actually holds the gallery.
+        if (target) {
+          await this.resetHomeFeed();
+          this.refreshOpenPreviewFromFeed();
+        }
+        return;
+      }
+      if (!target) {
+        // Nobody on screen holds this row (an overlay's search result outside
+        // the feed already merged its own snapshot locally): do not pay for a
+        // whole-feed rebuild nobody needs (ZING-22 review round 1).
         return;
       }
       const merged = mergeMetaEditIntoItem(target, { ...edit, namespace: ns });

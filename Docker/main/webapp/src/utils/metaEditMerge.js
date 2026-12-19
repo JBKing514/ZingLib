@@ -28,22 +28,41 @@ function tagKey(value) {
 }
 
 /**
- * Every spelling a single tag could have been stored under.
- *
- * The dialog sends the namespaced form (`female:眼镜`) while a row built before
- * the namespace change may still hold the bare value (`眼镜`), and an edit may
- * arrive in either shape. Matching only the exact string would leave the old
- * spelling behind, and the card would appear to gain a tag it already had.
+ * Drop the retired `user:` marker so a legacy spelling and its current one
+ * compare as one identity (`user:female:x` -> `female:x`).
  */
-export function tagVariants(value) {
+function stripMarker(value) {
   const s = String(value ?? "").trim();
-  if (!s) return [];
-  const out = new Set([tagKey(s)]);
-  if (s.includes(":")) {
-    const bare = s.slice(s.indexOf(":") + 1);
-    if (bare) out.add(tagKey(bare));
-  }
-  return [...out];
+  if (!s.toLowerCase().startsWith("user:")) return s;
+  const parts = s.split(":", 3);
+  return parts.length >= 3 ? parts.slice(1).join(":") : s;
+}
+
+/** The value part of a tag with its namespace prefix stripped. */
+function tagBareValue(value) {
+  const s = stripMarker(value);
+  const i = s.indexOf(":");
+  return tagKey(i > 0 ? s.slice(i + 1) : s);
+}
+
+/**
+ * Whether two tag spellings denote the SAME tag.
+ *
+ * The namespace is part of a tag's identity: `female:眼镜` and `male:眼镜`
+ * are DIFFERENT tags (ZING-22 review B2). What stays compatible is the legacy
+ * bare spelling: a bare value matches a namespaced tag whose value part equals
+ * it (`眼镜` matches `female:眼镜`), while two namespaced tags match only when
+ * their full keys are equal.
+ */
+export function sameTag(a, b) {
+  const ka = tagKey(stripMarker(a));
+  const kb = tagKey(stripMarker(b));
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+  const aBare = !ka.includes(":");
+  const bBare = !kb.includes(":");
+  if (aBare === bBare) return false;
+  return tagBareValue(aBare ? b : a) === (aBare ? ka : kb);
 }
 
 /** Canonicalise an incoming add to the stored `namespace:value` shape. */
@@ -74,31 +93,26 @@ export function mergeMetaEditIntoItem(item, edit) {
   const rawRemoves = Array.isArray(edit.removed_user_tags) ? edit.removed_user_tags : [];
   const namespace = String(edit.namespace || "").trim();
 
-  // Identity sets: what the edit wants gone, and every spelling of what it wants
-  // present. A tag that is both added and removed resolves to "present", which
-  // matches the server, where the add is applied after the remove.
-  const goneSet = new Set(rawRemoves.flatMap((t) => tagVariants(t)));
-  const addVariantKeys = new Set(rawAdds.flatMap((t) => tagVariants(t)));
-
   const current = Array.isArray(item.tags) ? item.tags : [];
   // One pass: drop what was removed, and drop any surviving spelling of a tag
   // that is being added, so the canonical form replaces it instead of sitting
-  // next to it.
+  // next to it. Matching is identity-based (`sameTag`), not spelling-based:
+  // a namespaced add must not evict a same-valued tag from ANOTHER namespace.
+  // A tag that is both added and removed resolves to "present", which matches
+  // the server, where the add is applied after the remove.
   const body = current.filter((t) => {
     const k = tagKey(t);
     if (!k) return false;
-    if (goneSet.has(k)) return false;
-    if (addVariantKeys.has(k)) return false;
+    if (rawRemoves.some((r) => sameTag(t, r))) return false;
+    if (rawAdds.some((a) => sameTag(t, a))) return false;
     return true;
   });
 
   const addedCanonical = rawAdds.map((t) => canonicalTag(t, namespace)).filter(Boolean);
-  const seen = new Set(body.map((t) => tagKey(t)));
   const nextTags = [...body];
   for (const t of addedCanonical) {
     const k = tagKey(t);
-    if (!k || seen.has(k)) continue;
-    seen.add(k);
+    if (!k || nextTags.some((x) => sameTag(x, t))) continue;
     nextTags.push(t);
   }
 
@@ -112,19 +126,27 @@ export function mergeMetaEditIntoItem(item, edit) {
     next.title = nextUserTitle || String(item.official_title || "").trim();
   }
 
-  // The category pill is read off the `category:<x>` tag first. Otherwise the
-  // edit's OWN `category` field wins when present: every batch-update answer
-  // carries the server's resolved `next_category`, so an empty string there is
-  // an explicit clear (ZING-22's `clear_category` must empty the pill on the
-  // card, not leave the old one behind). Only an edit that says nothing about
-  // the category keeps what the row already resolved to -- the backend falls
-  // back to `raw.eh_raw.category` (`_category_from_tags(tags, _raw_category(row))`),
+  // Category: the batch-update answer ALWAYS carries the server's resolved
+  // `next_category`, while a category-only change travels as set/clear flags
+  // with EMPTY add/remove tag lists -- so the tag rewrite is derived from the
+  // answer, not from the (empty) tag deltas: every `category:*` spelling goes
+  // and the answer's category re-enters as the single canonical tag; an empty
+  // category clears both the pill and the tag (ZING-22 review B1). Reading the
+  // pill off a surviving `category:` tag first used to keep the OLD category
+  // whenever the rewrite left one behind. Only an edit that says NOTHING about
+  // the category keeps the row's resolved value -- the backend falls back to
+  // `raw.eh_raw.category` (`_category_from_tags(tags, _raw_category(row))`),
   // and an invented empty category would be a pessimistic guess.
-  const catTag = nextTags.find((t) => tagKey(t).startsWith("category:"));
-  if (catTag) {
-    next.category = tagKey(catTag).slice("category:".length);
-  } else if (Object.prototype.hasOwnProperty.call(edit, "category")) {
-    next.category = String(edit.category || "").trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(edit, "category")) {
+    const nextCat = String(edit.category || "").trim().toLowerCase();
+    const withoutCat = nextTags.filter((t) => !tagKey(t).startsWith("category:"));
+    next.tags = nextCat ? [...withoutCat, `category:${nextCat}`] : withoutCat;
+    next.category = nextCat;
+  } else {
+    const catTag = next.tags.find((t) => tagKey(t).startsWith("category:"));
+    if (catTag) {
+      next.category = tagKey(catTag).slice("category:".length);
+    }
   }
 
   return next;

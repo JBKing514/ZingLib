@@ -100,6 +100,19 @@ test("the edit variant keeps the desktop ghost open while the form is up", () =>
   assert.equal((EDITOR.match(/:menu-props="\{ zIndex: 3600 \}"/g) || []).length, 2, "both editor selects lift their menu z-index");
 });
 
+test("tag identity is namespace-aware end to end (B2)", () => {
+  // The identity rule lives in ONE place (metaEditMerge); the draft layer and
+  // the composer dedup consume it instead of keeping variant-set copies that
+  // treat `female:眼镜` and `male:眼镜` as the same tag.
+  const MERGE = read("./src/utils/metaEditMerge.js");
+  const PEMU = read("./src/utils/previewMetaEdit.js");
+  assert.match(MERGE, /export function sameTag\(a, b\) \{/);
+  assert.doesNotMatch(MERGE, /export function tagVariants/);
+  assert.doesNotMatch(PEMU, /tagVariants/);
+  assert.match(PEMU, /import \{ sameTag \} from "\.\/metaEditMerge\.js";/);
+  assert.match(EDITOR, /next\.some\(\(x\) => sameTag\(x, full\)\)/);
+});
+
 test("card switch, deactivation and unmount all leave the edit state", () => {
   // The identity watcher clears the flag BEFORE re-arming the strip, so a
   // draft never bleeds into the next gallery.
@@ -150,6 +163,24 @@ test("the save payload carries only the fields that differ", () => {
     tags: ["眼镜", "language:chinese"],
   });
   assert.equal(respell.changed, false, "variants of the same tag diff to nothing");
+
+  // Cross-namespace rename (B2): the payload carries BOTH the removal and the
+  // add -- a same-valued tag from another namespace is a different tag.
+  const rename = composeMetaEditPayload(initial, {
+    ...buildMetaEditDraft(worksRow()),
+    tags: ["male:眼镜", "language:chinese"],
+  });
+  assert.equal(rename.changed, true);
+  assert.deepEqual(Array.from(rename.payload.remove_user_tags), ["female:眼镜"]);
+  assert.deepEqual(Array.from(rename.payload.add_user_tags), ["male:眼镜"]);
+
+  // Adding a same-valued tag from ANOTHER namespace is a change, not a dup.
+  const crossAdd = composeMetaEditPayload(initial, {
+    ...buildMetaEditDraft(worksRow()),
+    tags: ["female:眼镜", "male:眼镜", "language:chinese"],
+  });
+  assert.equal(crossAdd.changed, true);
+  assert.deepEqual(Array.from(crossAdd.payload.add_user_tags), ["male:眼镜"]);
 
   // Title: typed text sets, emptied restores the official title.
   const setTitle = composeMetaEditPayload(initial, { ...buildMetaEditDraft(worksRow()), userTitle: "新标题" });

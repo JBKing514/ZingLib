@@ -20,26 +20,7 @@
  * category as `set_category` / `clear_category`. An empty diff sends nothing.
  */
 
-/** A tag's identity for comparison: trimmed and case-folded. */
-export function tagKey(value) {
-  return String(value ?? "").trim().toLowerCase();
-}
-
-/**
- * Every spelling a single tag could have been stored under -- the same rule
- * `metaEditMerge.js` uses: a namespaced tag also matches its bare value, so an
- * edit that re-spells a tag does not duplicate it.
- */
-export function tagVariants(value) {
-  const s = String(value ?? "").trim();
-  if (!s) return [];
-  const out = new Set([tagKey(s)]);
-  if (s.includes(":")) {
-    const bare = s.slice(s.indexOf(":") + 1);
-    if (bare) out.add(tagKey(bare));
-  }
-  return [...out];
-}
+import { sameTag } from "./metaEditMerge.js";
 
 /** The tags the edit form owns: everything except system and category tags. */
 export function editableTagsOf(item) {
@@ -80,14 +61,12 @@ export function composeMetaEditPayload(initial, draft, options = {}) {
   const initialTags = Array.isArray(initial?.tags) ? initial.tags : [];
   const draftTags = Array.isArray(draft?.tags) ? draft.tags : [];
 
-  const initialKeys = new Set(initialTags.flatMap((t) => tagVariants(t)));
-  const draftKeys = new Set(draftTags.flatMap((t) => tagVariants(t)));
-
-  // Variant-aware diffing: a tag whose ANY spelling survived is not a change,
-  // so re-spelling `female:眼镜` as bare `眼镜` (or the other way round) diffs
-  // to nothing instead of a remove + add pair.
-  const removeTags = initialTags.filter((t) => !tagVariants(t).some((v) => draftKeys.has(v)));
-  const addTags = draftTags.filter((t) => !tagVariants(t).some((v) => initialKeys.has(v)));
+  // Identity-aware diffing (`sameTag`): the namespace is part of a tag's
+  // identity, so `female:眼镜` -> `male:眼镜` is a remove + add pair, while
+  // re-spelling `female:眼镜` as the legacy bare `眼镜` (or the other way
+  // round) still diffs to nothing instead of a churn pair.
+  const removeTags = initialTags.filter((t) => !draftTags.some((d) => sameTag(t, d)));
+  const addTags = draftTags.filter((t) => !initialTags.some((i) => sameTag(t, i)));
 
   const payload = { namespace: defaultNs };
   if (addTags.length) payload.add_user_tags = addTags;

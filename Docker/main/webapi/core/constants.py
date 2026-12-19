@@ -58,6 +58,11 @@ CONFIG_SPECS: dict[str, dict[str, Any]] = {
     # Off by default: the API surface stays listed only for logged-in sessions
     # and valid API Keys until an administrator opens it explicitly.
     "DATA_UI_DOCS_ANONYMOUS": {"type": "bool", "default": False},
+    # ZING-10: whether the /opds/* catalog answers at all. Read per request,
+    # so the settings page can flip it without a restart; off makes every
+    # /opds path answer 404 BEFORE any credential check, which is what an
+    # OPDS client sees as "the catalog is not there".
+    "OPDS_ENABLED": {"type": "bool", "default": True},
     # Debug switch. Off by default: an error response carries a short request id
     # and the server log carries the traceback. Turning it on puts the traceback
     # (and the raw exception text) back into the HTTP response, which is what you

@@ -1,5 +1,6 @@
 import os
 import re
+import base64
 from typing import Any
 
 from fastapi import Request, Response
@@ -8,6 +9,7 @@ from fastapi.responses import JSONResponse
 from .config_values import as_bool as _as_bool
 from ..services.auth_service import (
     auth_pepper,
+    authenticate_user,
     bootstrap_status as auth_bootstrap_status,
     get_session_user as auth_get_session_user,
     verify_recovery_csrf,
@@ -139,6 +141,31 @@ API_KEY_READ_STABLE_PREFIXES = (
 DOCS_PATHS = frozenset({"/docs", "/redoc", "/openapi.json"})
 DOCS_PATH_PREFIXES = ("/docs/",)
 
+# ---------------------------------------------------------------------------
+# ZING-10: the OPDS catalog (/opds/*) has its own credential story.
+#
+# OPDS clients (Tachiyomi / Mihon / Panels / KyBook / Moon+ Reader) speak
+# HTTP Basic, so `/opds/*` accepts, in order:
+#
+#   1. `Authorization: Bearer <api_key>` / `X-API-Key` -- the ZING-9 key,
+#      needing the `opds` or `read` scope (a `write`/`admin`-only key does
+#      NOT pass: the catalog is read-only, and the plan keeps the OPDS gate
+#      explicit instead of borrowing /api's implicit read);
+#   2. HTTP Basic whose password is an API Key -- the username must be the
+#      key's owning account name or the agreed placeholder `opds`;
+#   3. HTTP Basic against `ui_users` (username + password), so a traditional
+#      client can log in with the account it already has.
+#
+# Cookie sessions deliberately do NOT bypass this: the catalog is for
+# readers, not for the browser session. Everything failing lands on one 401
+# carrying `WWW-Authenticate: Basic realm="ZingLib OPDS"`, which is what
+# turns the prompt up in the client. The `OPDS_ENABLED` switch is checked
+# BEFORE any credential: off means every /opds path is a plain 404.
+# ---------------------------------------------------------------------------
+OPDS_BASIC_REALM = "ZingLib OPDS"
+OPDS_KEY_SCOPES = {"opds", "read"}
+OPDS_PLACEHOLDER_USERNAMES = {"opds"}
+
 
 def _path_in_prefixes(path: str, prefixes: tuple[str, ...]) -> bool:
     return any(path == p or path.startswith(p) for p in prefixes)
@@ -205,6 +232,109 @@ def _docs_anonymous_enabled() -> bool:
     except Exception:
         return False
     return _as_bool(cfg.get("DATA_UI_DOCS_ANONYMOUS"), False)
+
+
+def _opds_enabled() -> bool:
+    """The ZING-10 feature switch, read per request (settings autosave)."""
+    try:
+        cfg, _ = resolve_config()
+    except Exception:
+        return True
+    return _as_bool(cfg.get("OPDS_ENABLED"), True)
+
+
+def _opds_denial(request: Request, status: int, detail: str, *, challenge: bool = True) -> JSONResponse:
+    """A refusal on /opds that carries the Basic challenge on 401.
+
+    The `WWW-Authenticate` header is what makes clients show the credential
+    prompt instead of treating the catalog as broken, so every 401 here
+    carries it; other refusals (404 switch, 405 write method, 503 no DB) do
+    not challenge.
+    """
+    rid = str(getattr(getattr(request, "state", None), "request_id", "") or "")
+    content: dict[str, object] = {"detail": detail}
+    if rid:
+        content["request_id"] = rid
+    resp = JSONResponse(status_code=status, content=content)
+    if challenge and status == 401:
+        resp.headers["WWW-Authenticate"] = f'Basic realm="{OPDS_BASIC_REALM}"'
+    return resp
+
+
+def _basic_credentials(request: Request) -> tuple[str, str]:
+    """Decode `Authorization: Basic base64(user:pass)`; ("","") when absent."""
+    auth = str(request.headers.get("authorization") or "").strip()
+    if not auth:
+        return "", ""
+    m = re.match(r"(?i)^basic\s+(.+)$", auth)
+    if not m:
+        return "", ""
+    try:
+        decoded = base64.b64decode(str(m.group(1) or "").strip(), validate=False).decode("utf-8")
+    except Exception:
+        return "", ""
+    user, _, password = decoded.partition(":")
+    return user.strip(), password
+
+
+async def _opds_guard(request: Request, call_next):
+    """Gate every /opds path: switch first, then the three credentials."""
+    method = str(request.method or "GET").upper()
+    if method not in {"GET", "HEAD"}:
+        # OPDS is strictly read-only; a write method is the client asking for
+        # something the catalog never had.
+        return _opds_denial(request, 405, "opds is read-only", challenge=False)
+    if not _opds_enabled():
+        return _opds_denial(request, 404, "opds is disabled", challenge=False)
+    dsn = db_dsn()
+    if not dsn:
+        return _opds_denial(request, 503, "database is not configured", challenge=False)
+
+    # --- 1. Bearer / X-API-Key (same header pair as /api) ------------------
+    raw_key = _extract_api_key(request)
+    if raw_key:
+        key = resolve_api_key(dsn, raw_key)
+        if key and {str(s) for s in (key.get("scopes") or [])} & OPDS_KEY_SCOPES:
+            request.state.auth_user = _api_key_auth_user(key)
+            request.state.auth_api_key = {
+                "key_id": str(key.get("key_id") or ""),
+                "scopes": list(key.get("scopes") or []),
+                "name": str(key.get("name") or ""),
+            }
+            touch_api_key_last_used(dsn, str(key.get("key_id") or ""))
+            return await call_next(request)
+        return _opds_denial(request, 401, "invalid api key for opds")
+
+    # --- 2/3. HTTP Basic: API Key password first, then ui_users ------------
+    username, password = _basic_credentials(request)
+    if not username and not password:
+        return _opds_denial(request, 401, "authentication required for opds")
+    if password:
+        key = resolve_api_key(dsn, password)
+        if (
+            key
+            and {str(s) for s in (key.get("scopes") or [])} & OPDS_KEY_SCOPES
+            and (
+                username == str(key.get("username") or "")
+                or username.lower() in OPDS_PLACEHOLDER_USERNAMES
+            )
+        ):
+            request.state.auth_user = _api_key_auth_user(key)
+            touch_api_key_last_used(dsn, str(key.get("key_id") or ""))
+            return await call_next(request)
+        user = authenticate_user(dsn, username, password, pepper=auth_pepper())
+        if user:
+            request.state.auth_user = {
+                "sid": "",
+                "uid": str(user.get("uid") or ""),
+                "username": str(user.get("username") or ""),
+                "role": str(user.get("role") or "user"),
+                "expires_at": "",
+                "extended": False,
+                "api_key_id": "",
+            }
+            return await call_next(request)
+    return _opds_denial(request, 401, "invalid credentials for opds")
 
 
 async def _docs_guard(request: Request, call_next):
@@ -337,6 +467,10 @@ async def auth_guard(request: Request, call_next):
     # being served to whatever probes them.
     if p in DOCS_PATHS or any(p.startswith(pre) for pre in DOCS_PATH_PREFIXES):
         return await _docs_guard(request, call_next)
+    # ZING-10: the OPDS catalog has its own credential story (Basic first).
+    # Exact prefix match: "/opds" and "/opds/..." only, never "/opdsfoo".
+    if p == "/opds" or p.startswith("/opds/"):
+        return await _opds_guard(request, call_next)
     if p.startswith("/api") and p not in AUTH_ALLOW_PATHS:
         # --- ZING-9: stateless API Key requests ---------------------------
         # Bearer / X-API-Key credentials skip cookies and CSRF entirely; the

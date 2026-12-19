@@ -22,6 +22,8 @@ ALLOWED_ROUTERS = {
     "api_keys",
     "local_lib",
     "media",
+    # ZING-10: the OPDS 1.2 / PSE / OpenSearch catalog (mounts /opds/*).
+    "opds",
     "reader",
     "search",
     "settings",

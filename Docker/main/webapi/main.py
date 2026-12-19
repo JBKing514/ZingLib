@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from .core.constants import APP_CONFIG_FILE, STATIC_DIR
 from .core.middleware import auth_guard
 from .core.redact import redact_text, redact_value
-from .routers import api_keys, auth, local_lib, media, reader, search, settings, system, tasks, xp
+from .routers import api_keys, auth, local_lib, media, opds, reader, search, settings, system, tasks, xp
 from .services.config_service import apply_runtime_timezone, ensure_dirs
 
 # ---------------------------------------------------------------------------
@@ -61,6 +61,10 @@ OPENAPI_TAGS = [
         "description": "Stable external API: reader manifests, page images, sessions and reading progress.",
     },
     {
+        "name": "opds",
+        "description": "Stable external API: the OPDS 1.2 / OPDS-PSE / OpenSearch catalog under /opds -- read-only, HTTP Basic (API Key or account password), Bearer / X-API-Key and gated by the OPDS_ENABLED switch.",
+    },
+    {
         "name": "search",
         "description": "Stable external API: text / image / hybrid search. These are POST queries, so they need a write-capable key.",
     },
@@ -97,6 +101,11 @@ SECURITY_SCHEMES = {
         "in": "header",
         "name": "X-API-Key",
         "description": "The same API Key credential in the `X-API-Key` header, for clients without bearer support.",
+    },
+    "BasicAuth": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "ZING-10: the credential OPDS clients speak. The password may be an API Key (`opds`/`read` scope, username = the key's account or the placeholder `opds`) or a `ui_users` account password.",
     },
 }
 
@@ -414,6 +423,7 @@ app.include_router(api_keys.router)
 app.include_router(search.router)
 app.include_router(media.router)
 app.include_router(reader.router)
+app.include_router(opds.router)
 app.include_router(settings.router)
 app.include_router(tasks.router)
 app.include_router(local_lib.router)

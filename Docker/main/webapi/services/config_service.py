@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import os
 import time
 from datetime import datetime
@@ -10,6 +11,8 @@ import psycopg
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+logger = logging.getLogger(__name__)
 
 from ..core.config_values import normalize_value as _normalize_value
 from ..core.constants import (
@@ -114,23 +117,34 @@ def _encrypt_secret(value: str) -> str:
     return f"enc:v1:{token}"
 
 
-def _decrypt_secret(value: str) -> str:
+def _decrypt_secret_checked(value: str) -> tuple[str, bool]:
+    """Decrypt a stored secret and report whether decryption succeeded.
+
+    Returns `(plaintext, True)` for empty values, unencrypted plaintext, or
+    valid `enc:v1:` ciphertexts. Returns `("", False)` only when an `enc:v1:`
+    ciphertext cannot be decrypted with the active key, so config loaders can
+    skip it instead of overwriting a valid env/json fallback with `""`.
+    """
     s = str(value or "").strip()
     if not s:
-        return ""
+        return ("", True)
     if not s.startswith("enc:v1:"):
-        return s
+        return (s, True)
     token = s[len("enc:v1:") :]
     try:
-        return get_config_cipher().decrypt(token.encode("utf-8")).decode("utf-8")
+        return (get_config_cipher().decrypt(token.encode("utf-8")).decode("utf-8"), True)
     except (InvalidToken, Exception):
         legacy = _legacy_env_fernet()
         if legacy is not None:
             try:
-                return legacy.decrypt(token.encode("utf-8")).decode("utf-8")
+                return (legacy.decrypt(token.encode("utf-8")).decode("utf-8"), True)
             except Exception:
-                return ""
-        return ""
+                return ("", False)
+        return ("", False)
+
+
+def _decrypt_secret(value: str) -> str:
+    return _decrypt_secret_checked(value)[0]
 
 
 def _load_json_config() -> dict[str, str]:
@@ -149,7 +163,14 @@ def _load_json_config() -> dict[str, str]:
         if key not in vals:
             continue
         raw = vals.get(key)
-        out[key] = _decrypt_secret(str(raw or "")) if spec.get("secret", False) else _normalize_value(key, raw)
+        if spec.get("secret", False):
+            decrypted, ok = _decrypt_secret_checked(str(raw or ""))
+            if not ok:
+                logger.warning("skipping undecryptable json secret for key=%s", key)
+                continue
+            out[key] = decrypted
+        else:
+            out[key] = _normalize_value(key, raw)
     return out
 
 
@@ -176,7 +197,14 @@ def _load_db_config(dsn: str) -> tuple[dict[str, str], str]:
                 for key, value, is_secret in cur.fetchall():
                     if key not in CONFIG_SPECS:
                         continue
-                    out[key] = _decrypt_secret(str(value or "")) if is_secret else _normalize_value(str(key), value)
+                    if is_secret:
+                        decrypted, ok = _decrypt_secret_checked(str(value or ""))
+                        if not ok:
+                            logger.warning("skipping undecryptable db secret for key=%s", key)
+                            continue
+                        out[key] = decrypted
+                    else:
+                        out[key] = _normalize_value(str(key), value)
         return (out, "")
     except Exception as e:
         return ({}, str(e))

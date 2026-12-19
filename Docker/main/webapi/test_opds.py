@@ -1012,25 +1012,53 @@ print("\n--- OPDS_ENABLED switch ---")
 # copy AND the database copy, and the resolver ranks the DB above the JSON --
 # a JSON-only write would be shadowed by the stored value. This is also the
 # exact path the settings page's auto-saver takes.
-switch_token, switch_sess = create_session(DSN, ADMIN_UID, ttl_hours=1)
-switch_cookies = {"zgl_session": str(switch_token), "zgl_csrf": str(switch_sess.get("csrf_token") or "")}
-switch_headers = {"x-csrf-token": str(switch_sess.get("csrf_token") or "")}
-r = client.put("/api/config", json={"values": {"OPDS_ENABLED": "false"}}, cookies=switch_cookies, headers=switch_headers)
-check(r.status_code == 200, "PUT /api/config flips OPDS_ENABLED off", f"status={r.status_code}")
-r = client.get("/opds", headers=basic(ADMIN_NAME, ADMIN_PASS))
-check(r.status_code == 404, "OPDS_ENABLED=false answers 404 even with credentials", f"status={r.status_code}")
-r = client.get("/opds")
-check(r.status_code == 404, "OPDS_ENABLED=false is checked before authentication", f"status={r.status_code}")
-r = client.head("/opds/all", headers=basic(ADMIN_NAME, ADMIN_PASS))
-check(r.status_code == 404, "HEAD while disabled is 404 (the switch precedes the method gate)", f"status={r.status_code}")
-r = client.post("/opds/all", headers=basic(ADMIN_NAME, ADMIN_PASS))
-check(r.status_code == 404, "POST while disabled is 404, not 405 (switch first)", f"status={r.status_code}")
-r = client.put("/api/config", json={"values": {"OPDS_ENABLED": "true"}}, cookies=switch_cookies, headers=switch_headers)
-check(r.status_code == 200, "PUT /api/config flips OPDS_ENABLED back on", f"status={r.status_code}")
-r = client.get("/opds", headers=basic(ADMIN_NAME, ADMIN_PASS))
-check(r.status_code == 200, "flipping the switch back on restores the catalog", f"status={r.status_code}")
-r = client.post("/opds/all", headers=basic(ADMIN_NAME, ADMIN_PASS))
-check(r.status_code == 405, "with the switch on, a write method is 405", f"status={r.status_code}")
+# Snapshot `app_config` before mutating it and restore it in `finally`: this
+# suite uses an ephemeral DATA_UI_RUNTIME_DIR whose Fernet key is deleted on
+# exit, so leaving encrypted `app_config` rows in a shared CI database would
+# poison subsequent test modules.
+from webapi.core.constants import APP_CONFIG_FILE, CONFIG_SCOPE  # noqa: E402
+
+with psycopg.connect(DSN) as conn:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT scope, key, value, value_type, is_secret, description, created_at, updated_at "
+            "FROM app_config WHERE scope = %s",
+            (CONFIG_SCOPE,),
+        )
+        _prev_app_config_rows = cur.fetchall()
+
+try:
+    switch_token, switch_sess = create_session(DSN, ADMIN_UID, ttl_hours=1)
+    switch_cookies = {"zgl_session": str(switch_token), "zgl_csrf": str(switch_sess.get("csrf_token") or "")}
+    switch_headers = {"x-csrf-token": str(switch_sess.get("csrf_token") or "")}
+    r = client.put("/api/config", json={"values": {"OPDS_ENABLED": "false"}}, cookies=switch_cookies, headers=switch_headers)
+    check(r.status_code == 200, "PUT /api/config flips OPDS_ENABLED off", f"status={r.status_code}")
+    r = client.get("/opds", headers=basic(ADMIN_NAME, ADMIN_PASS))
+    check(r.status_code == 404, "OPDS_ENABLED=false answers 404 even with credentials", f"status={r.status_code}")
+    r = client.get("/opds")
+    check(r.status_code == 404, "OPDS_ENABLED=false is checked before authentication", f"status={r.status_code}")
+    r = client.head("/opds/all", headers=basic(ADMIN_NAME, ADMIN_PASS))
+    check(r.status_code == 404, "HEAD while disabled is 404 (the switch precedes the method gate)", f"status={r.status_code}")
+    r = client.post("/opds/all", headers=basic(ADMIN_NAME, ADMIN_PASS))
+    check(r.status_code == 404, "POST while disabled is 404, not 405 (switch first)", f"status={r.status_code}")
+    r = client.put("/api/config", json={"values": {"OPDS_ENABLED": "true"}}, cookies=switch_cookies, headers=switch_headers)
+    check(r.status_code == 200, "PUT /api/config flips OPDS_ENABLED back on", f"status={r.status_code}")
+    r = client.get("/opds", headers=basic(ADMIN_NAME, ADMIN_PASS))
+    check(r.status_code == 200, "flipping the switch back on restores the catalog", f"status={r.status_code}")
+    r = client.post("/opds/all", headers=basic(ADMIN_NAME, ADMIN_PASS))
+    check(r.status_code == 405, "with the switch on, a write method is 405", f"status={r.status_code}")
+finally:
+    with psycopg.connect(DSN) as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM app_config WHERE scope = %s", (CONFIG_SCOPE,))
+            for row in _prev_app_config_rows:
+                cur.execute(
+                    "INSERT INTO app_config(scope, key, value, value_type, is_secret, description, created_at, updated_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    row,
+                )
+        conn.commit()
+    APP_CONFIG_FILE.unlink(missing_ok=True)
 
 # ---------------------------------------------------------------------------
 # Stage: read-only.

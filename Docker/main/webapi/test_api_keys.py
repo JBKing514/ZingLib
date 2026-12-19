@@ -914,14 +914,48 @@ else:
         # The switch is a config value, and config precedence is db > json >
         # env -- so the probe exercises it the way the settings page does: a
         # PUT /api/config from the admin session, then back off again.
-        r = client.put("/api/config", json={"values": {"DATA_UI_DOCS_ANONYMOUS": "1"}}, cookies=cookies, headers=csrf_headers)
-        check(r.status_code == 200, "the admin switch saves through PUT /api/config", f"status={r.status_code}")
-        r = new_client().get("/openapi.json")
-        check(r.status_code == 200, "the admin switch opens the docs to anonymous probes", f"status={r.status_code}")
-        r = client.put("/api/config", json={"values": {"DATA_UI_DOCS_ANONYMOUS": "0"}}, cookies=cookies, headers=csrf_headers)
-        check(r.status_code == 200, "the switch saves back off", f"status={r.status_code}")
-        r = new_client().get("/openapi.json")
-        check(r.status_code == 401, "the docs close again when the switch is off", f"status={r.status_code}")
+        # Snapshot app_config + runtime config files so this test never leaves
+        # encrypted rows behind for subsequent modules using a different runtime dir.
+        from webapi.core.constants import APP_CONFIG_FILE, APP_CONFIG_KEY_FILE, CONFIG_SCOPE
+
+        prev_cfg_bytes = APP_CONFIG_FILE.read_bytes() if APP_CONFIG_FILE.exists() else None
+        prev_key_bytes = APP_CONFIG_KEY_FILE.read_bytes() if APP_CONFIG_KEY_FILE.exists() else None
+        with psycopg.connect(DSN) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT scope, key, value, value_type, is_secret, description, created_at, updated_at "
+                    "FROM app_config WHERE scope = %s",
+                    (CONFIG_SCOPE,),
+                )
+                prev_app_config_rows = cur.fetchall()
+        try:
+            r = client.put("/api/config", json={"values": {"DATA_UI_DOCS_ANONYMOUS": "1"}}, cookies=cookies, headers=csrf_headers)
+            check(r.status_code == 200, "the admin switch saves through PUT /api/config", f"status={r.status_code}")
+            r = new_client().get("/openapi.json")
+            check(r.status_code == 200, "the admin switch opens the docs to anonymous probes", f"status={r.status_code}")
+            r = client.put("/api/config", json={"values": {"DATA_UI_DOCS_ANONYMOUS": "0"}}, cookies=cookies, headers=csrf_headers)
+            check(r.status_code == 200, "the switch saves back off", f"status={r.status_code}")
+            r = new_client().get("/openapi.json")
+            check(r.status_code == 401, "the docs close again when the switch is off", f"status={r.status_code}")
+        finally:
+            with psycopg.connect(DSN) as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM app_config WHERE scope = %s", (CONFIG_SCOPE,))
+                    for row in prev_app_config_rows:
+                        cur.execute(
+                            "INSERT INTO app_config(scope, key, value, value_type, is_secret, description, created_at, updated_at) "
+                            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                            row,
+                        )
+                conn.commit()
+            if prev_cfg_bytes is None:
+                APP_CONFIG_FILE.unlink(missing_ok=True)
+            else:
+                APP_CONFIG_FILE.write_bytes(prev_cfg_bytes)
+            if prev_key_bytes is None:
+                APP_CONFIG_KEY_FILE.unlink(missing_ok=True)
+            else:
+                APP_CONFIG_KEY_FILE.write_bytes(prev_key_bytes)
     finally:
         with psycopg.connect(DSN) as conn:
             with conn.cursor() as cur:

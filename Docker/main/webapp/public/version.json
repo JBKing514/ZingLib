@@ -1,6 +1,6 @@
 {
-  "version": "1.2.6-beta",
-  "channel": "beta",
-  "build": 20261218,
-  "published_at": "2026-12-18T12:50:24Z"
+  "version": "1.2.6",
+  "channel": "stable",
+  "build": 20261219,
+  "published_at": "2026-12-19T02:13:03Z"
 }

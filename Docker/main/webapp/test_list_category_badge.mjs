@@ -214,3 +214,32 @@ test("the .cat-badge-inline modifier overrides positioning only, after .cat-badg
   assert.doesNotMatch(rule, /padding|height/,
     "the cover badge's metrics carry over untouched -- the row height stays put");
 });
+
+// --- AB arbitration round 1 ---------------------------------------------------
+
+test("the gallery zone resets the subtitle slot's ancestor opacity (B1)", () => {
+  const scoped = dash.slice(dash.indexOf("<style scoped>"));
+  assert.match(scoped, /\.home-items-zone :deep\(\.v-list-item-subtitle\) \{\s*opacity: 1;/,
+    "Vuetify's medium-emphasis ancestor opacity is reset to 1 inside the gallery zone, so the badges keep a 1.0 effective opacity");
+  assert.doesNotMatch(css, /\.v-list-item-subtitle \{[^}]*opacity: 1/,
+    "the reset stays scoped to the zone -- app.css keeps no global subtitle override");
+});
+
+test("both branches' metadata rows lock the capsule height (B2)", () => {
+  const branches = listBranches();
+  let metaRows = 0;
+  for (const branch of branches) {
+    metaRows += (branch.match(/class="[^"]*\blist-meta-row\b[^"]*"/g) || []).length;
+  }
+  assert.equal(metaRows, 2, "exactly one locked metadata row per list branch -- no branch drifts");
+  const scoped = dash.slice(dash.indexOf("<style scoped>"));
+  const rule = /\.list-meta-row \{([^}]*)\}/.exec(scoped);
+  assert.ok(rule, "the locked-row rule exists in the page's scoped styles");
+  assert.match(rule[1], /min-height: 20px;/, "the metadata row never renders below the capsule height");
+});
+
+test("the virtual window's list row estimate matches the locked row height", () => {
+  const m = /FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES = \{[^}]*list: (\d+)/.exec(dash);
+  assert.ok(m, "the row-height estimate table exists");
+  assert.equal(Number(m[1]), 88, "the cold-start stride equals the measured list row height");
+});

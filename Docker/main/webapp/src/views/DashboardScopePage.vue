@@ -179,7 +179,7 @@
                   class="d-flex align-center ga-1 list-rating-row"
                   :value="itemRatingValue(item)"
                 />
-                <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2">
+                <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2 list-meta-row">
                   <!-- List rows have no cover to overlay, so the capsule joins
                        the metadata line -- at its leftmost, before "Local". -->
                   <CardProgressBadge
@@ -320,7 +320,7 @@
                     class="d-flex align-center ga-1 list-rating-row"
                     :value="itemRatingValue(item)"
                   />
-                  <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2">
+                  <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2 list-meta-row">
                     <CardProgressBadge
                       v-if="itemProgressPercent(item) !== null"
                       class="progress-badge-inline"
@@ -869,7 +869,11 @@ const FEED_VIRTUAL_OFFSET_BY_KEY = new Map();
 // text block below it; list rows are the dense two-line row. Gaps: Vuetify's
 // `.v-row` default (24px) off-duo, the duo grid's explicit 12px, none in
 // list view. These only seed the very first paint before any row exists.
-const FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES = { wide: 280, compact: 244, list: 72 };
+// ZING-23 AB arbitration (B2): the list row's cold-start estimate matches the
+// measured gallery row height (title + rating row + the 20px metadata row the
+// `list-meta-row` rule locks), so the first frame is not seeded with a stride
+// 16px short of the real rows.
+const FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES = { wide: 280, compact: 244, list: 88 };
 const FEED_VIRTUAL_GRID_ROW_GAP = 24;
 const FEED_VIRTUAL_DUO_ROW_GAP = 12;
 
@@ -4258,6 +4262,32 @@ export default {
 .home-items-zone {
   min-height: 42vh;
   touch-action: pan-y pinch-zoom;
+}
+
+/* ZING-23 AB arbitration (B1): Vuetify 4 puts
+   `opacity: var(--v-medium-emphasis-opacity)` on `.v-list-item-subtitle`, and
+   an ancestor opacity multiplies down the tree with no per-child override --
+   so the coloured category capsule (and the progress / rating badges riding
+   beside it in the #subtitle slot) washed out to 0.6 (light) / 0.7 (dark and
+   OLED), while the metadata div that ALREADY carries `text-medium-emphasis`
+   was dimmed twice. Reset it to 1 inside the gallery zone only: the badges
+   recover their true 1.0 effective opacity and the metadata row keeps exactly
+   one medium-emphasis pass through its own class. Zero new DOM nodes; the
+   sidebar / settings lists keep Vuetify's default untouched. */
+.home-items-zone :deep(.v-list-item-subtitle) {
+  opacity: 1;
+}
+
+/* ZING-23 AB arbitration (B2): the cover capsule and the progress capsule
+   render 20px tall while a plain caption line is 16px, so pill-less rows came
+   out 4px shorter than pill rows -- and the virtual window's measured row
+   stride then crossed the 0.5px cache threshold every time the viewport's
+   first row switched between the two. Lock the metadata row at the capsule
+   height on BOTH branches: every row shares one height whether or not it
+   carries pills, and an in-place category edit that clears a badge cannot
+   collapse the row either. */
+.list-meta-row {
+  min-height: 20px;
 }
 
 /* ZING-16 review: inside the virtual window every mounted card (<=64, all

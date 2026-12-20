@@ -618,26 +618,6 @@ html.zgl-theme-light .auth-gate-card {
   border-radius: 12px;
 }
 
-.home-view-toggle {
-  flex-shrink: 0;
-}
-
-.home-view-toggle .v-btn {
-  min-width: 86px;
-  min-height: 38px;
-  padding-inline: 14px;
-  font-size: 14px;
-  letter-spacing: 0;
-  border-radius: 999px;
-}
-
-.home-view-toggle .v-btn .v-btn__content {
-  display: flex;
-  align-items: center;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
 .notice-list {
   max-height: 360px;
   overflow-y: auto;

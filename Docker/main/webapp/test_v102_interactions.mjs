@@ -72,11 +72,20 @@ test("a wheel tap resolves on pointerup without waiting for a synthetic click", 
   assert.match(wheel, /if \(draggedThisGesture\)/);
 });
 
-test("dashboard view buttons remain complete independent capsules", () => {
+test("dashboard display settings keeps rectangular controls and equal-width segments", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.doesNotMatch(dash, /<v-btn-toggle[\s\S]*?\bdivided\b[\s\S]*?<\/v-btn-toggle>/);
-  assert.match(dash, /\.home-view-toggle :deep\(\.v-btn\)[\s\S]*?border-radius: 999px !important/);
-  assert.match(dash, /\.home-view-toggle \{[\s\S]*?overflow: visible/);
+  // ZING-28: the pills are gone -- small rounded rectangles on equal-width
+  // grid tracks, theme-tinted selected states, visible focus outlines.
+  assert.doesNotMatch(dash, /border-radius: 999px/);
+  assert.match(dash, /\.feed-display-view-cards \{\s*display: grid;\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(dash, /\.feed-display-seg-row \{\s*display: grid;\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+  assert.match(dash, /\.feed-display-seg-row-six \{\s*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
+  assert.match(dash, /\.feed-display-view-card \{[\s\S]*?border-radius: 10px/);
+  assert.match(dash, /\.feed-display-seg \{[\s\S]*?border-radius: 8px/);
+  assert.match(dash, /\.feed-display-view-card\.is-selected \{[\s\S]*?--v-theme-primary/);
+  assert.match(dash, /\.feed-display-seg\.is-selected \{[\s\S]*?--v-theme-primary/);
+  assert.match(dash, /:focus-visible \{[\s\S]*?outline: 2px solid rgb\(var\(--v-theme-primary\)\)/);
 });
 
 test("mobile PreviewCard follows the scaled preview pane instead of raw viewport units", () => {

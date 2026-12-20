@@ -76,89 +76,134 @@
             </div>
 
             <!-- The library / favorites / history switch lives in the sidebar rail
-                 now; this row keeps only the view-mode control. -->
+                 now; this row keeps the ONE merged display-settings entry
+                 (ZING-28): a grid-icon + chevron button opening a single panel
+                 with the three view-mode selection cards on top and the density
+                 segments below -- the old three-button toggle and the separate
+                 density menu merged into one surface. The entry stays visible
+                 in list view too; the panel hides the grid options there. -->
             <div class="d-flex align-center justify-end flex-wrap ga-2 home-tab-row" :class="{ 'home-tab-row-mobile': isMobile }">
-              <v-btn-toggle
-                v-model="homeViewMode"
-                mandatory
-                variant="outlined"
-                density="compact"
-                rounded="lg"
-                color="primary"
-                class="home-view-toggle flex-shrink-0 bg-surface"
-              >
-                <v-btn value="wide" :title="t('home.view.wide')">
-                  <v-icon>mdi-view-grid-outline</v-icon>
-                </v-btn>
-                <v-btn value="compact" :title="t('home.view.compact')">
-                  <v-icon>mdi-view-module-outline</v-icon>
-                </v-btn>
-                <v-btn value="list" :title="t('home.view.list')">
-                  <v-icon>mdi-view-list-outline</v-icon>
-                </v-btn>
-              </v-btn-toggle>
-              <!-- ZING-24: the lightweight density entry. The list view has no
-                   grid to densify, so the button steps aside there. Every chip
-                   writes the same config key the settings page binds, so the
-                   change is live (the grid computeds re-resolve) and persists
-                   through the settings auto-saver; the effective readout below
-                   says what the current combination actually paints. -->
               <v-menu
-                v-if="homeViewMode !== 'list'"
+                v-model="displaySettingsOpen"
                 location="bottom end"
                 :close-on-content-click="false"
               >
-                <template #activator="{ props: densityMenuProps }">
+                <template #activator="{ props: displayMenuProps }">
                   <v-btn
-                    v-bind="densityMenuProps"
-                    class="home-density-btn flex-shrink-0 bg-surface"
-                    :title="t('home.grid_density')"
-                    icon="mdi-view-quilt"
-                    variant="outlined"
-                    density="compact"
-                    rounded="lg"
+                    v-bind="displayMenuProps"
+                    ref="displaySettingsEntry"
+                    class="home-display-btn flex-shrink-0"
+                    :class="{ 'home-display-btn-open': displaySettingsOpen }"
                     color="primary"
-                  />
+                    variant="flat"
+                    rounded="lg"
+                    :title="t('home.display_settings')"
+                    :aria-label="t('home.display_settings')"
+                  >
+                    <span class="home-display-btn-face">
+                      <v-icon size="18" aria-hidden="true">mdi-view-quilt</v-icon>
+                      <v-icon class="home-display-btn-chevron" size="14" aria-hidden="true">mdi-menu-down</v-icon>
+                    </span>
+                  </v-btn>
                 </template>
-                <v-card class="feed-density-menu">
-                  <v-card-text class="pa-3">
-                    <div class="text-caption font-weight-medium mb-1">{{ t('home.grid_density.preset') }}</div>
-                    <div class="d-flex ga-1 flex-wrap mb-3">
-                      <v-btn
-                        v-for="opt in feedDensityPresetItems"
-                        :key="opt.value"
-                        size="x-small"
-                        rounded="lg"
-                        :variant="feedGridPresetValue === opt.value ? 'flat' : 'outlined'"
-                        :color="feedGridPresetValue === opt.value ? 'primary' : 'default'"
-                        @click="setFeedGridPreset(opt.value)"
-                      >{{ opt.title }}</v-btn>
+                <v-card class="feed-display-menu" @keydown.esc="closeDisplaySettings">
+                  <v-card-text class="pa-4">
+                    <div class="feed-display-title text-subtitle-2 font-weight-bold">{{ t('home.display_settings') }}</div>
+
+                    <div class="feed-display-label text-caption font-weight-medium">{{ t('home.view_mode') }}</div>
+                    <div class="feed-display-view-cards" role="group" :aria-label="t('home.view_mode')">
+                      <button
+                        v-for="card in feedViewModeCards"
+                        :key="card.value"
+                        type="button"
+                        class="feed-display-view-card"
+                        :class="{ 'is-selected': homeViewMode === card.value }"
+                        :aria-pressed="homeViewMode === card.value"
+                        @click="setFeedViewMode(card.value)"
+                      >
+                        <svg v-if="card.value === 'wide'" class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                          <g fill="currentColor">
+                            <rect x="2" y="2" width="20" height="10" rx="2" opacity="0.5"></rect>
+                            <rect x="4" y="14" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                            <rect x="26" y="2" width="20" height="10" rx="2" opacity="0.5"></rect>
+                            <rect x="28" y="14" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                            <rect x="2" y="19" width="20" height="10" rx="2" opacity="0.5"></rect>
+                            <rect x="4" y="31" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                            <rect x="26" y="19" width="20" height="10" rx="2" opacity="0.5"></rect>
+                            <rect x="28" y="31" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                          </g>
+                        </svg>
+                        <svg v-else-if="card.value === 'compact'" class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                          <g fill="currentColor">
+                            <rect x="2" y="2" width="20" height="13" rx="2" opacity="0.5"></rect>
+                            <rect x="4" y="11.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                            <rect x="26" y="2" width="20" height="13" rx="2" opacity="0.5"></rect>
+                            <rect x="28" y="11.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                            <rect x="2" y="19" width="20" height="13" rx="2" opacity="0.5"></rect>
+                            <rect x="4" y="28.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                            <rect x="26" y="19" width="20" height="13" rx="2" opacity="0.5"></rect>
+                            <rect x="28" y="28.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                          </g>
+                        </svg>
+                        <svg v-else class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                          <g fill="currentColor">
+                            <rect x="2" y="3" width="9" height="9" rx="2" opacity="0.5"></rect>
+                            <rect x="15" y="3.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                            <rect x="15" y="8" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                            <rect x="2" y="14" width="9" height="9" rx="2" opacity="0.5"></rect>
+                            <rect x="15" y="14.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                            <rect x="15" y="19" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                            <rect x="2" y="25" width="9" height="9" rx="2" opacity="0.5"></rect>
+                            <rect x="15" y="25.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                            <rect x="15" y="30" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                          </g>
+                        </svg>
+                        <span class="feed-display-view-label">{{ card.title }}</span>
+                      </button>
                     </div>
-                    <div class="text-caption font-weight-medium mb-1">{{ t('home.grid_density.columns') }}</div>
-                    <div class="d-flex ga-1 flex-wrap mb-3">
-                      <v-btn
-                        v-for="opt in feedDensityColumnItems"
-                        :key="opt.value"
-                        size="x-small"
-                        rounded="lg"
-                        :variant="feedGridColumnValue === opt.value ? 'flat' : 'outlined'"
-                        :color="feedGridColumnValue === opt.value ? 'primary' : 'default'"
-                        @click="setFeedGridColumns(opt.value)"
-                      >{{ opt.title }}</v-btn>
-                    </div>
-                    <div class="text-caption font-weight-medium mb-1">{{ t('home.grid_density.gap') }}</div>
-                    <div class="d-flex ga-1 flex-wrap">
-                      <v-btn
-                        v-for="opt in feedDensityGapItems"
-                        :key="opt.value"
-                        size="x-small"
-                        rounded="lg"
-                        :variant="feedGridGapValue === opt.value ? 'flat' : 'outlined'"
-                        :color="feedGridGapValue === opt.value ? 'primary' : 'default'"
-                        @click="setFeedGridGap(opt.value)"
-                      >{{ opt.title }}</v-btn>
-                    </div>
-                    <div class="text-caption text-medium-emphasis mt-2">{{ feedDensityEffectiveLabel }}</div>
+
+                    <template v-if="homeViewMode !== 'list'">
+                      <v-divider class="feed-display-divider" />
+                      <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density') }}</div>
+                      <div class="feed-display-seg-row" role="group" :aria-label="t('home.grid_density.preset')">
+                        <button
+                          v-for="opt in feedDensityPresetItems"
+                          :key="opt.value"
+                          type="button"
+                          class="feed-display-seg"
+                          :class="{ 'is-selected': feedGridPresetValue === opt.value }"
+                          :aria-pressed="feedGridPresetValue === opt.value"
+                          @click="setFeedGridPreset(opt.value)"
+                        >{{ opt.title }}</button>
+                      </div>
+                      <div v-if="feedGridCustomOpen" class="feed-display-custom">
+                        <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.columns') }}</div>
+                        <div class="feed-display-seg-row feed-display-seg-row-six" role="group" :aria-label="t('home.grid_density.columns')">
+                          <button
+                            v-for="opt in feedDensityColumnItems"
+                            :key="opt.value"
+                            type="button"
+                            class="feed-display-seg"
+                            :class="{ 'is-selected': feedGridColumnValue === opt.value }"
+                            :aria-pressed="feedGridColumnValue === opt.value"
+                            @click="setFeedGridColumns(opt.value)"
+                          >{{ opt.title }}</button>
+                        </div>
+                        <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.gap') }}</div>
+                        <div class="feed-display-seg-row" role="group" :aria-label="t('home.grid_density.gap')">
+                          <button
+                            v-for="opt in feedDensityGapItems"
+                            :key="opt.value"
+                            type="button"
+                            class="feed-display-seg"
+                            :class="{ 'is-selected': feedGridGapValue === opt.value }"
+                            :aria-pressed="feedGridGapValue === opt.value"
+                            @click="setFeedGridGap(opt.value)"
+                          >{{ opt.title }}</button>
+                        </div>
+                      </div>
+                      <div class="feed-display-readout text-caption text-medium-emphasis">{{ feedDensityEffectiveLabel }}</div>
+                    </template>
                   </v-card-text>
                 </v-card>
               </v-menu>
@@ -1204,6 +1249,11 @@ export default {
       _feedPreviewLandingActive: false,
       _longPressBodyPrevOverflow: "",
       _longPressBodyLocked: false,
+      // ZING-28: display-settings panel state. The custom pick memory is
+      // in-page only this stage -- ZING-29 moves it to localStorage.
+      displaySettingsOpen: false,
+      feedGridCustomOpen: false,
+      feedGridCustomMemory: null,
     };
   },
   computed: {
@@ -1408,17 +1458,30 @@ export default {
     feedDensityPresetItems() {
       return FEED_GRID_PRESETS.map((value) => ({ value, title: this.t(`home.grid_density.preset.${value}`) }));
     },
+    // ZING-28: the three view-mode selection cards of the merged display
+    // settings panel (the old toolbar's three-button toggle). The panel is
+    // a single surface; the cards write the same store ref the toggle did.
+    feedViewModeCards() {
+      return [
+        { value: "wide", title: this.t("home.view.wide") },
+        { value: "compact", title: this.t("home.view.compact") },
+        { value: "list", title: this.t("home.view.list") },
+      ];
+    },
+    // The panel's compact option labels -- five / six EQUAL-width segments
+    // must never wrap, so these are shorter than the settings page's
+    // descriptive ones ("{n} columns" -> "{n}"); the settings card keeps them.
     feedDensityColumnItems() {
-      const items = [{ value: "auto", title: this.t("settings.feed_grid.columns.auto") }];
+      const items = [{ value: "auto", title: this.t("home.grid_density.columns.auto") }];
       for (let n = 1; n <= 5; n += 1) {
-        items.push({ value: String(n), title: this.t("settings.feed_grid.columns.n", { n }) });
+        items.push({ value: String(n), title: this.t("home.grid_density.columns.n", { n }) });
       }
       return items;
     },
     feedDensityGapItems() {
       return FEED_GRID_GAP_KEYS.map((value) => ({
         value,
-        title: value === "auto" ? this.t("settings.feed_grid.gap.auto") : this.t(`settings.feed_grid.gap.${value}`),
+        title: this.t(`home.grid_density.gap_option.${value}`),
       }));
     },
     // What the current combination actually paints -- the menu's one-line
@@ -2275,14 +2338,47 @@ export default {
     // preset resets columns/gap to "auto" (the preset really paints), picking
     // an explicit column/gap flips the preset to "custom", and returning both
     // to "auto" from "custom" puts the preset back to "auto".
-    setFeedGridPreset(value) {
-      const next = applyFeedGridPresetSelection(value, {
-        columns: this.config.FEED_GRID_COLUMNS,
-        gap: this.config.FEED_GRID_GAP,
+    // ZING-28: the view-mode cards write the store's view mode exactly like
+    // the old toggle did; the panel stays open so the modes can be compared.
+    setFeedViewMode(value) {
+      const v = String(value || "");
+      if (["wide", "compact", "list"].includes(v)) this.homeViewMode = v;
+    },
+    // Esc inside the panel closes it and hands focus back to the entry.
+    closeDisplaySettings() {
+      this.displaySettingsOpen = false;
+      this.$nextTick(() => {
+        const entry = this.$refs.displaySettingsEntry;
+        const el = (entry && entry.$el) || entry;
+        if (el && typeof el.focus === "function") el.focus();
       });
+    },
+    setFeedGridPreset(value) {
+      const p = normalizeFeedGridPreset(value);
+      let cols = this.config.FEED_GRID_COLUMNS;
+      let gap = this.config.FEED_GRID_GAP;
+      if (p === "custom") {
+        // ZING-28: clicking custom re-opens the fine-tune area and restores
+        // the last custom pick when a named preset reset the keys to auto in
+        // between (the memory is in-page only this stage -- ZING-29 persists).
+        const mem = this.feedGridCustomMemory;
+        if (mem && normalizeFeedGridColumns(cols) === "auto" && normalizeFeedGridGap(gap) === "auto") {
+          cols = mem.columns;
+          gap = mem.gap;
+        }
+        this.feedGridCustomOpen = true;
+      } else {
+        // A named preset paints its own geometry and collapses the area; the
+        // panel itself stays open so the presets can be compared live.
+        this.feedGridCustomOpen = false;
+      }
+      const next = applyFeedGridPresetSelection(p, { columns: cols, gap });
       this.config.FEED_GRID_DENSITY = next.preset;
       this.config.FEED_GRID_COLUMNS = next.columns;
       this.config.FEED_GRID_GAP = next.gap;
+      if (p === "custom" && (next.columns !== "auto" || next.gap !== "auto")) {
+        this.feedGridCustomMemory = { columns: next.columns, gap: next.gap };
+      }
     },
     setFeedGridColumns(value) {
       const next = applyFeedGridExplicitSelection({
@@ -2293,6 +2389,10 @@ export default {
       this.config.FEED_GRID_DENSITY = next.preset;
       this.config.FEED_GRID_COLUMNS = next.columns;
       this.config.FEED_GRID_GAP = next.gap;
+      // ZING-28: the custom area stays open and the pick is remembered so
+      // switching back to custom restores it.
+      this.feedGridCustomOpen = true;
+      this.feedGridCustomMemory = { columns: next.columns, gap: next.gap };
     },
     setFeedGridGap(value) {
       const next = applyFeedGridExplicitSelection({
@@ -2303,6 +2403,8 @@ export default {
       this.config.FEED_GRID_DENSITY = next.preset;
       this.config.FEED_GRID_COLUMNS = next.columns;
       this.config.FEED_GRID_GAP = next.gap;
+      this.feedGridCustomOpen = true;
+      this.feedGridCustomMemory = { columns: next.columns, gap: next.gap };
     },
     // The rail narrows the shell only on a PERMANENT drawer (desktop,
     // non-duo): mobile and duo force the overlay, where the rail flag moves
@@ -4578,21 +4680,8 @@ export default {
   align-items: stretch;
 }
 
-.home-tab-row-mobile .home-view-toggle {
+.home-tab-row-mobile .home-display-btn {
   margin-left: auto;
-}
-
-.home-view-toggle {
-  gap: 8px;
-  overflow: visible;
-  border: 0;
-  background: transparent !important;
-}
-
-.home-view-toggle :deep(.v-btn) {
-  min-width: 74px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.18) !important;
-  border-radius: 999px !important;
 }
 
 .mobile-action-row {
@@ -5218,10 +5307,136 @@ export default {
   margin-left: 1px;
 }
 
-/* The toolbar density menu: chip groups in a narrow card. */
-.feed-density-menu {
-  min-width: 264px;
-  max-width: min(92vw, 360px);
+/* ZING-28: the merged display-settings entry and panel. The entry is the one
+   primary button on the row (grid glyph + chevron, as in the mockup); the
+   panel is a narrow card -- three view-mode selection cards on top, equal-
+   width rounded density segments below, columns / gap ONLY behind "custom",
+   and the resolved column / gap readout at the bottom. Selected options carry
+   the theme primary as a tinted background + primary text (the mockup's green
+   states); unselected stay muted. Narrow screens clamp to 92vw so nothing
+   overflows. */
+.home-display-btn-face {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.home-display-btn-chevron {
+  transition: transform 0.15s ease;
+}
+
+.home-display-btn-open .home-display-btn-chevron {
+  transform: rotate(180deg);
+}
+
+.feed-display-menu {
+  width: min(92vw, 420px);
+}
+
+.feed-display-title {
+  margin-bottom: 10px;
+}
+
+.feed-display-label {
+  margin-bottom: 6px;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+.feed-display-custom .feed-display-label {
+  margin-top: 10px;
+}
+
+.feed-display-view-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.feed-display-view-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 6px 8px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 10px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  color: rgba(var(--v-theme-on-surface), 0.75);
+  cursor: pointer;
+  font: inherit;
+}
+
+.feed-display-view-card:hover {
+  background: rgba(var(--v-theme-on-surface), 0.1);
+}
+
+.feed-display-view-card.is-selected {
+  background: rgba(var(--v-theme-primary), 0.16);
+  border-color: rgba(var(--v-theme-primary), 0.5);
+  color: rgb(var(--v-theme-primary));
+}
+
+.feed-display-view-thumb {
+  width: 46px;
+  height: 33px;
+}
+
+.feed-display-view-label {
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.feed-display-view-card:focus-visible,
+.feed-display-seg:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.feed-display-divider {
+  margin: 12px 0;
+}
+
+.feed-display-seg-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.feed-display-seg-row-six {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.feed-display-seg {
+  min-width: 0;
+  padding: 6px 2px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  color: rgba(var(--v-theme-on-surface), 0.78);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feed-display-seg:hover {
+  background: rgba(var(--v-theme-on-surface), 0.1);
+}
+
+.feed-display-seg.is-selected {
+  background: rgba(var(--v-theme-primary), 0.18);
+  border-color: rgba(var(--v-theme-primary), 0.5);
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+}
+
+.feed-display-readout {
+  margin-top: 10px;
 }
 
 /* Dual-screen feed grid: tracks, hinge slot and gaps come from

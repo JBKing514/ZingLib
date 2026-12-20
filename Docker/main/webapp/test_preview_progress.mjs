@@ -65,6 +65,9 @@ function makeTeardown(body) {
     totalPages: { value: 23 },
     route: { name: "dashboard", params: {}, query: {} },
     readDwellQualified: true, readTurnCount: 1,
+    // ZING-36: the wheel-tuning demo gates the whole publish block off; a real
+    // reader teardown runs with the mode false.
+    wheelSetupMode: { value: false },
     previewProgressStore: { publish: value => calls.push(["preview", value.arcid, value.page]) },
     syncBookmarkDebounced: (page, immediate) => calls.push(["bookmark", page, immediate]),
     // An unresolved network request must not delay the preview update.

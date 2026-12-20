@@ -88,6 +88,10 @@ const route = useRoute();
 const mainGestureSurface = ref(null);
 
 const hideReaderChrome = computed(() => {
+  // ZING-36: the wheel-tuning demo is a reader surface even though it is not
+  // the `reader` route -- it always hides the sidebar / top bar so the wheel
+  // gets the full screen, independent of READER_HIDE_APP_UI.
+  if (route.name === "reader-wheel-setup") return true;
   if (route.name !== "reader") return false;
   return settingsStore.config?.READER_HIDE_APP_UI !== false;
 });
@@ -130,4 +134,3 @@ function onSidebarGoHome(homeTab) {
 }
 
 </script>
-

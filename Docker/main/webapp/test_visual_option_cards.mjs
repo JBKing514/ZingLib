@@ -9,6 +9,10 @@ import { readFileSync } from "node:fs";
 import {
   DRAWER_SIDE_ART,
   FEED_GRID_DENSITY_ART,
+  READER_DIRECTION_ART,
+  READER_FIT_ART,
+  READER_MODE_ART,
+  READER_SPREAD_ART,
   THEME_MODE_ART,
   UI_TEMPLATE_ART,
   VISUAL_OPTION_ART_NAMES,
@@ -31,17 +35,41 @@ test("the art vocabulary covers every value each card surface offers", () => {
     [...FEED_GRID_PRESETS].sort(),
     "one illustration per density preset",
   );
-  for (const name of [...Object.values(UI_TEMPLATE_ART), ...Object.values(DRAWER_SIDE_ART), ...Object.values(FEED_GRID_DENSITY_ART), ...Object.values(THEME_MODE_ART)]) {
+  // ZING-36: the four reader pickers map onto their schematics one-to-one.
+  assert.deepEqual(Object.keys(READER_MODE_ART).sort(), ["continuous", "paged"]);
+  assert.deepEqual(Object.values(READER_MODE_ART), ["reader-mode-paged", "reader-mode-continuous"]);
+  assert.deepEqual(Object.keys(READER_DIRECTION_ART).sort(), ["ltr", "rtl"]);
+  assert.deepEqual(Object.values(READER_DIRECTION_ART), ["reader-dir-ltr", "reader-dir-rtl"]);
+  // The fit enum is EXACTLY the three real values -- no fourth mode.
+  assert.deepEqual(Object.keys(READER_FIT_ART).sort(), ["contain", "height", "width"]);
+  assert.deepEqual(Object.values(READER_FIT_ART), ["reader-fit-contain", "reader-fit-width", "reader-fit-height"]);
+  assert.deepEqual(Object.keys(READER_SPREAD_ART).sort(), ["double", "single"]);
+  assert.deepEqual(Object.values(READER_SPREAD_ART), ["reader-spread-single", "reader-spread-double"]);
+  for (const name of [
+    ...Object.values(UI_TEMPLATE_ART),
+    ...Object.values(DRAWER_SIDE_ART),
+    ...Object.values(FEED_GRID_DENSITY_ART),
+    ...Object.values(THEME_MODE_ART),
+    ...Object.values(READER_MODE_ART),
+    ...Object.values(READER_DIRECTION_ART),
+    ...Object.values(READER_FIT_ART),
+    ...Object.values(READER_SPREAD_ART),
+  ]) {
     assert.ok(VISUAL_OPTION_ART_NAMES.includes(name), `${name} is a rendered schematic`);
   }
-  assert.equal(VISUAL_OPTION_ART_NAMES.length, 14, "fourteen schematics, no strays");
+  assert.equal(VISUAL_OPTION_ART_NAMES.length, 23, "twenty-three schematics, no strays");
 });
 
 test("VisualOptionCard is a real button with a pressed state and a select emit", () => {
   const card = read("./src/components/VisualOptionCard.vue");
   assert.match(card, /<button\s*\n?\s*type="button"/, "keyboard focus and Enter/Space come from the button");
   assert.match(card, /class="vo-card"/);
-  assert.match(card, /:class="\[variant === 'pocket' \? 'vo-card--pocket' : 'vo-card--full', \{ 'is-selected': selected \}\]"/);
+  // ZING-36: the locked-option state (the direction row while continuous)
+  // rides the SAME class contract: `is-disabled` dims it, the native disabled
+  // attribute stops clicks AND focus.
+  assert.match(card, /:class="\[variant === 'pocket' \? 'vo-card--pocket' : 'vo-card--full', \{ 'is-selected': selected, 'is-disabled': disabled \}\]"/);
+  assert.match(card, /:disabled="disabled"/);
+  assert.match(card, /disabled: \{ type: Boolean, default: false \}/);
   assert.match(card, /:aria-pressed="selected \? 'true' : 'false'"/);
   assert.match(card, /@click="\$emit\('select'\)"/);
   assert.match(card, /<VisualOptionArt :name="art" :palette="palette" \/>/, "the illustration rides the card");

@@ -8,6 +8,11 @@ const routes = [
       { path: "", redirect: "/dashboard" },
       { path: "dashboard", name: "dashboard", component: () => import("../views/DashboardPage.vue") },
       { path: "reader/:arcid", name: "reader", component: () => import("../views/ReaderPage.vue") },
+      // ZING-36: the empty-reader wheel-tuning mode -- the SAME ReaderPage in
+      // its demo branch (no arcid param: local sample pages, zero backend
+      // reads). MainLayout recognises this name and always hides the app
+      // chrome, exactly like the real reader does.
+      { path: "reader-wheel-setup", name: "reader-wheel-setup", component: () => import("../views/ReaderPage.vue") },
       { path: "control", name: "control", redirect: { name: "tools", query: { tab: "tasks" } } },
       { path: "audit", name: "audit", redirect: { name: "tools", query: { tab: "tasks" } } },
       { path: "xp", name: "xp", component: () => import("../views/XpPage.vue") },

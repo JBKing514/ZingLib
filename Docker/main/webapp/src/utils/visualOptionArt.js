@@ -43,6 +43,31 @@ export const THEME_MODE_ART = Object.freeze({
   system: "theme-system",
 });
 
+/** Reader mode values (`READER_MODE`) -> illustration names (ZING-36). */
+export const READER_MODE_ART = Object.freeze({
+  paged: "reader-mode-paged",
+  continuous: "reader-mode-continuous",
+});
+
+/** Reader direction values (`READER_DIRECTION`) -> illustration names (ZING-36). */
+export const READER_DIRECTION_ART = Object.freeze({
+  ltr: "reader-dir-ltr",
+  rtl: "reader-dir-rtl",
+});
+
+/** Image fit values (`READER_FIT_MODE`) -> illustration names (ZING-36). */
+export const READER_FIT_ART = Object.freeze({
+  contain: "reader-fit-contain",
+  width: "reader-fit-width",
+  height: "reader-fit-height",
+});
+
+/** Spread mode values (`READER_SPREAD_MODE`) -> illustration names (ZING-36). */
+export const READER_SPREAD_ART = Object.freeze({
+  single: "reader-spread-single",
+  double: "reader-spread-double",
+});
+
 /** Every illustration name `VisualOptionArt.vue` renders (contract pin). */
 export const VISUAL_OPTION_ART_NAMES = Object.freeze([
   "ui-auto",
@@ -59,4 +84,13 @@ export const VISUAL_OPTION_ART_NAMES = Object.freeze([
   "theme-light",
   "theme-dark",
   "theme-system",
+  "reader-mode-paged",
+  "reader-mode-continuous",
+  "reader-dir-ltr",
+  "reader-dir-rtl",
+  "reader-fit-contain",
+  "reader-fit-width",
+  "reader-fit-height",
+  "reader-spread-single",
+  "reader-spread-double",
 ]);

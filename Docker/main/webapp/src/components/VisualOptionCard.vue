@@ -10,8 +10,9 @@
   <button
     type="button"
     class="vo-card"
-    :class="[variant === 'pocket' ? 'vo-card--pocket' : 'vo-card--full', { 'is-selected': selected }]"
+    :class="[variant === 'pocket' ? 'vo-card--pocket' : 'vo-card--full', { 'is-selected': selected, 'is-disabled': disabled }]"
     :aria-pressed="selected ? 'true' : 'false'"
+    :disabled="disabled"
     :aria-label="ariaLabel || undefined"
     :title="title || undefined"
     @click="$emit('select')"
@@ -41,6 +42,12 @@ export default {
     selected: { type: Boolean, default: false },
     /** `full` (settings cards, ~96px tall) or `pocket` (popover row). */
     variant: { type: String, default: "full" },
+    /**
+     * ZING-36: a locked option (e.g. the reading direction while the reader
+     * scrolls continuously). The native disabled attribute stops clicks AND
+     * focus; `.is-disabled` dims the card so the lock reads visually too.
+     */
+    disabled: { type: Boolean, default: false },
     /** Accessible name override (defaults to the visible label). */
     ariaLabel: { type: String, default: "" },
     /** Tooltip / extra description. */

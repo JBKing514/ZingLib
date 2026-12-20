@@ -208,6 +208,118 @@
       <line x1="48" y1="6" x2="48" y2="58" :stroke="pv(name).frame" stroke-width="1.5" />
       <rect x="4" y="6" width="88" height="52" rx="6" fill="none" :stroke="pv(name).frame" stroke-width="2" />
     </template>
+
+    <!-- ZING-36 reader mode: paged -- ONE page frame with a turn arrow on
+         either side: the page flips, it does not flow. -->
+    <template v-else-if="name === 'reader-mode-paged'">
+      <rect x="38" y="8" width="20" height="48" rx="3" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="2.2" />
+      <line x1="48" y1="13" x2="48" y2="51" stroke="currentColor" stroke-width="1" opacity="0.4" />
+      <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M27 25 L17 32 L27 39" />
+        <path d="M69 25 L79 32 L69 39" />
+      </g>
+    </template>
+
+    <!-- ZING-36 reader mode: continuous -- pages stacked vertically with an
+         upward scroll arrow: the strip flows, nothing flips. -->
+    <template v-else-if="name === 'reader-mode-continuous'">
+      <g fill="currentColor">
+        <rect x="26" y="6" width="34" height="14" rx="3" opacity="0.45" />
+        <rect x="26" y="24" width="34" height="14" rx="3" opacity="0.3" />
+        <rect x="26" y="42" width="34" height="14" rx="3" opacity="0.18" />
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M74 46 V20" />
+        <path d="M68 27 L74 19 L80 27" />
+      </g>
+    </template>
+
+    <!-- ZING-36 reader direction: LTR -- pages numbered 1 | 2 in reading
+         order with a right-pointing arrow below them. -->
+    <template v-else-if="name === 'reader-dir-ltr'">
+      <g fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="2">
+        <rect x="16" y="8" width="28" height="38" rx="3" />
+        <rect x="52" y="8" width="28" height="38" rx="3" />
+      </g>
+      <g fill="currentColor" font-size="15" font-weight="700" text-anchor="middle">
+        <text x="30" y="32">1</text>
+        <text x="66" y="32">2</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M22 56 H70" />
+        <path d="M63 50 L71 56 L63 62" />
+      </g>
+    </template>
+
+    <!-- ZING-36 reader direction: RTL -- the SAME two pages numbered 2 | 1
+         (the later page leads on the left) with a left-pointing arrow. -->
+    <template v-else-if="name === 'reader-dir-rtl'">
+      <g fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="2">
+        <rect x="16" y="8" width="28" height="38" rx="3" />
+        <rect x="52" y="8" width="28" height="38" rx="3" />
+      </g>
+      <g fill="currentColor" font-size="15" font-weight="700" text-anchor="middle">
+        <text x="30" y="32">2</text>
+        <text x="66" y="32">1</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M74 56 H26" />
+        <path d="M33 50 L25 56 L33 62" />
+      </g>
+    </template>
+
+    <!-- ZING-36 image fit: contain -- a SMALL complete page centred inside
+         the frame: every pixel visible, letterboxed on every side. -->
+    <template v-else-if="name === 'reader-fit-contain'">
+      <rect x="10" y="8" width="76" height="48" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
+      <rect x="37" y="16" width="22" height="32" rx="2.5" fill="currentColor" fill-opacity="0.4" stroke="currentColor" stroke-width="1.6" />
+    </template>
+
+    <!-- ZING-36 image fit: width -- the page spreads edge to edge sideways
+         (double-headed horizontal arrow): width fills, height may crop. -->
+    <template v-else-if="name === 'reader-fit-width'">
+      <rect x="10" y="8" width="76" height="48" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
+      <rect x="14" y="14" width="68" height="30" rx="2.5" fill="currentColor" fill-opacity="0.4" stroke="currentColor" stroke-width="1.6" />
+      <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M20 54 H76" />
+        <path d="M27 48 L19 54 L27 60" />
+        <path d="M69 48 L77 54 L69 60" />
+      </g>
+    </template>
+
+    <!-- ZING-36 image fit: height -- the page spreads edge to edge vertically
+         (double-headed vertical arrow): height fills, width may crop. -->
+    <template v-else-if="name === 'reader-fit-height'">
+      <rect x="10" y="8" width="76" height="48" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
+      <rect x="30" y="10" width="30" height="44" rx="2.5" fill="currentColor" fill-opacity="0.4" stroke="currentColor" stroke-width="1.6" />
+      <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M72 14 V50" />
+        <path d="M66 21 L72 13 L78 21" />
+        <path d="M66 43 L72 51 L78 43" />
+      </g>
+    </template>
+
+    <!-- ZING-36 spread mode: single -- a landscape screen holding ONE centred
+         page. -->
+    <template v-else-if="name === 'reader-spread-single'">
+      <rect x="10" y="12" width="76" height="40" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
+      <rect x="38" y="16" width="20" height="32" rx="2.5" fill="currentColor" fill-opacity="0.4" stroke="currentColor" stroke-width="1.6" />
+      <text x="48" y="37" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">1</text>
+    </template>
+
+    <!-- ZING-36 spread mode: double -- the SAME landscape screen holding TWO
+         pages side by side (1 | 2). -->
+    <template v-else-if="name === 'reader-spread-double'">
+      <rect x="10" y="12" width="76" height="40" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
+      <g fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.6">
+        <rect x="18" y="16" width="28" height="32" rx="2.5" />
+        <rect x="50" y="16" width="28" height="32" rx="2.5" />
+      </g>
+      <g fill="currentColor" font-size="14" font-weight="700" text-anchor="middle">
+        <text x="32" y="37">1</text>
+        <text x="64" y="37">2</text>
+      </g>
+    </template>
   </svg>
 </template>
 
@@ -236,6 +348,15 @@ const VIEW_BOXES = Object.freeze({
   "theme-light": "0 0 96 64",
   "theme-dark": "0 0 96 64",
   "theme-system": "0 0 96 64",
+  "reader-mode-paged": "0 0 96 64",
+  "reader-mode-continuous": "0 0 96 64",
+  "reader-dir-ltr": "0 0 96 64",
+  "reader-dir-rtl": "0 0 96 64",
+  "reader-fit-contain": "0 0 96 64",
+  "reader-fit-width": "0 0 96 64",
+  "reader-fit-height": "0 0 96 64",
+  "reader-spread-single": "0 0 96 64",
+  "reader-spread-double": "0 0 96 64",
 });
 
 export default {

@@ -1133,3 +1133,105 @@ html.duo-active .home-sort-overlay > .home-sort-content {
   border-radius: 3px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.35);
 }
+
+/* ---------------------------------------------------------------------------
+   ZING-36: the reader settings visual cards -- the four core layout pickers
+   (mode / direction / fit / spread) ride the SAME .vo-card primitive, and
+   the five wheel controls collapse into ONE full-row entry button that opens
+   the empty-reader wheel-tuning mode. Deliberately placed AFTER the narrow-
+   screen fold block above: `.vo-card-row` folds to 2 columns at <=599px, and
+   these modifiers (same specificity, later source order) must win so the
+   2-card rows stay 2-across and the 3-card fit row stays 3-across at
+   390x844 -- every track is minmax(0, 1fr), so zero horizontal overflow.
+   --------------------------------------------------------------------------- */
+.vo-card-row--reader-duo {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.vo-card-row--reader-trio {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* A locked card (the direction row while the reader mode is continuous):
+   dimmed, unclickable and unfocusable -- the native disabled attribute on
+   the button carries the behaviour, this class carries the read. */
+.vo-card.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vo-card.is-disabled:hover {
+  background: rgba(var(--v-theme-on-surface), 0.05);
+}
+
+/* The full-row entry button: identical border / radius / tint language as
+   .vo-card, laid out as icon | title + subtitle | chevron. Theme variables
+   only, so light / dark / OLED / private modes adapt for free. */
+.vo-entry-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  color: rgba(var(--v-theme-on-surface), 0.85);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.vo-entry-card:hover {
+  background: rgba(var(--v-theme-on-surface), 0.1);
+}
+
+.vo-entry-card:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.vo-entry-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 64px;
+  color: rgb(var(--v-theme-primary));
+}
+
+.vo-entry-art > svg {
+  display: block;
+  width: 100%;
+  height: 44px;
+}
+
+.vo-entry-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.vo-entry-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.vo-entry-sub {
+  font-size: 11.5px;
+  line-height: 1.3;
+  opacity: 0.72;
+}
+
+.vo-entry-chevron {
+  flex: none;
+  opacity: 0.62;
+}
+
+.vo-entry-card:hover .vo-entry-chevron {
+  opacity: 0.95;
+}

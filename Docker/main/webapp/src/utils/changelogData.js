@@ -70,6 +70,10 @@ export const CHANGELOG_RELEASES = [
           zh: "外观设置可视化：主题模式迷你窗口卡 + Tachiyomi 风格配色方案卡与自定义调色弹窗，新增紫气薰衣 / 玫瑰流金 / 丹霞绯红三套预设",
           en: "Visual appearance settings: theme-mode mini-window cards, Tachiyomi-style palette cards with a custom-color dialog, plus three new named palettes",
         },
+        {
+          zh: "阅读器设置核心选项可视化卡片，5 项轮盘控件收纳为「缩略图轮盘设置」空阅读器实时调校入口",
+          en: "Visual cards for the core reader settings; the five wheel controls fold into an empty-reader wheel tuning entry",
+        },
       ],
       fixes: [
         {

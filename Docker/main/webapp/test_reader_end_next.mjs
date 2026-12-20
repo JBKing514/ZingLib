@@ -79,10 +79,19 @@ test("the reader clamps to the end screen and keeps progress off it", () => {
   assert.match(actions, /export function isReaderEndScreen\(page, total\) \{\s*\n\s*return Number\(page \|\| 1\) > Math\.max\(1, Number\(total \|\| 1\)\);/);
   assert.match(page, /const endScreenPage = computed\(\(\) => readerEndScreenPage\(totalPages\.value\)\);/);
   assert.match(page, /const onEndScreen = computed\(\(\) => !canOpenReaderRabbitHole\(currentPage\.value, totalPages\.value\)\);/);
+  // ZING-36: the wheel-tuning demo wraps BOTH in demo-aware "effective"
+  // variants (the last sample page is the last page -- no virtual end screen)
+  // and the setPage clamp rides the effective one. The real-reader path above
+  // is untouched by the wrappers.
+  assert.match(
+    page,
+    /const endScreenPageEffective = computed\(\(\) =>\s*\n\s*wheelSetupMode\.value \? Math\.max\(1, Number\(totalPages\.value \|\| 1\)\) : endScreenPage\.value/,
+  );
+  assert.match(page, /const onEndScreenEffective = computed\(\(\) => \(wheelSetupMode\.value \? false : onEndScreen\.value\)\);/);
   assert.match(page, /const progressPage = computed\(\(\) => Math\.max\(1, Math\.min\(Number\(totalPages\.value \|\| 1\), Number\(currentPage\.value \|\| 1\)\)\)\);/);
 
   // setPage's upper clamp is the end screen, not the last page...
-  assert.match(page, /Math\.min\(endScreenPage\.value, Number\(next\) \|\| 1\)/);
+  assert.match(page, /Math\.min\(endScreenPageEffective\.value, Number\(next\) \|\| 1\)/);
   // ...and the side effects that only make sense on a real page are gated.
   assert.match(page, /if \(manifestReady\.value && !isEnd\) \{\s*\n\s*syncBookmarkDebounced\(clamped, false\);/);
   assert.match(page, /else if \(!isEnd\) preloadNearby\(\);/);
@@ -134,7 +143,9 @@ test("the rabbit hole cannot be opened from the end screen", async () => {
 test("leaving the gallery takes two deliberate forward actions", () => {
   const page = read("./src/views/ReaderPage.vue");
 
-  assert.match(page, /function nextPage\(\) \{[\s\S]*?if \(onEndScreen\.value\) \{\s*\n\s*goNextGallery\(\);\s*\n\s*return;/);
+  // ZING-36: the demo-aware `onEndScreenEffective` rides here (false in the
+  // wheel-tuning demo -- its last sample page is the last page).
+  assert.match(page, /function nextPage\(\) \{[\s\S]*?if \(onEndScreenEffective\.value\) \{\s*\n\s*goNextGallery\(\);\s*\n\s*return;/);
   assert.match(page, /function goNextGallery\(\) \{/);
   assert.match(page, /router\.replace\(\{ name: "reader", params: \{ arcid: next \}, query: \{ page: "1" \} \}\)/);
 });
@@ -186,7 +197,9 @@ test("the end panel is click-through except for its two islands", () => {
   // Both reader modes render it: overlay in paged, a trailing block in continuous.
   const page = read("./src/views/ReaderPage.vue");
   assert.equal((page.match(/<ReaderEndPanel/g) || []).length, 2);
-  assert.match(page, /<ReaderEndPanel\s*\n\s*inline/);
+  // ZING-36: the continuous trailing block is gated off in the wheel-tuning
+  // demo (the demo's last sample page is the last page -- no end panel).
+  assert.match(page, /<ReaderEndPanel\s*\n\s*v-if="!wheelSetupMode"\s*\n\s*inline/);
   assert.match(page, /@next-gallery="goNextGallery"/);
   assert.match(page, /@open-item="openEndRec"/);
 });

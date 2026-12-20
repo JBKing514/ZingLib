@@ -5268,11 +5268,19 @@ export default {
    the grid row height do not move. */
 .feed-grid-dense :deep(.home-card:not(.compact) .cat-badge) {
   bottom: 30px;
-  max-width: calc(100% - 12px);
+  /* ZING-30 review AB: symmetric 4px insets (the dense rule already
+     pins right: 4px) -- 4px more usable width than the 12px cap, so
+     short names keep their full right rounded corner and long ones a
+     full ellipsis on phone 4-5 column cards. */
+  max-width: calc(100% - 8px);
 }
 .feed-grid-dense :deep(.home-card.compact .cat-badge) {
   top: 4px;
   bottom: auto;
+  /* Same symmetric caps as the non-compact dense rule (the base
+     app.css compact rule reserves 12px for a progress capsule that
+     never rides the compact top lane). */
+  max-width: calc(100% - 8px);
 }
 .feed-grid-dense :deep(.home-card .progress-badge-anchor) {
   left: 4px;
@@ -5280,6 +5288,14 @@ export default {
 }
 .feed-grid-dense :deep(.home-card.compact .progress-badge-anchor) {
   bottom: 26px;
+}
+/* ZING-30 review AB: on the ultra-narrow tier (phone custom 5 columns /
+   12px, inner box 56.8px) the fixed-size 100% capsule (54.58px) plus the
+   4px dense inset overshot the card by ~0.8px. A 2px inset keeps the
+   capsule whole without touching any type size, padding or ring
+   dimension. Pure position, like every other dense rule here. */
+.feed-grid-ultra :deep(.home-card .progress-badge-anchor) {
+  left: 2px;
 }
 .feed-grid-dense :deep(.home-card.compact .cover-title-overlay) {
   font-size: 0.68rem;

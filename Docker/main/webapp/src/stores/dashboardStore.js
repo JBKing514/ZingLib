@@ -538,9 +538,9 @@ export const useDashboardStore = defineStore("dashboard", () => {
    * metadata line, so they pass `omitCategory` and the text keeps only
    * source / time / page count -- the truncation budget on narrow screens
    * goes to the info the badge does not carry. Folder text is unchanged
-   * (a folder is a container, not a categorised work). Grid cards
-   * (`FeedCard`), the tag-explore overlay and every other caller pass no
-   * flag and keep the old output verbatim.
+   * (a folder is a container, not a categorised work). The tag-explore
+   * overlay and every other default caller keep the old output verbatim
+   * (the grid card's full view joined the dedup callers in ZING-30).
    *
    * ZING-30: the second argument is an options object OR the historic
    * boolean (`true` == `{ omitCategory: true }`). `omitSource` drops the

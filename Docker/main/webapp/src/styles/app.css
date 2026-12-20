@@ -138,6 +138,15 @@ canvas {
      auto mode, the duo and the dense rule (which overrides height with
      aspect-ratio) keep the pre-upgrade look. */
   height: var(--feed-cover-h, 190px);
+  /* ZING-30 review AB: the dense rule swaps the fixed height for
+     `aspect-ratio: 4/5` + `min-height: 96px`. Without a DEFINITE width,
+     CSS Box Sizing Level 4 propagates the min-height through the ratio
+     and stretches the box to 76.8px -- wider than a phone 4-5 column
+     card's inner box -- so the cover (and the right-anchored category
+     capsule) overflowed the card and got waist-cut. A definite width
+     keeps the ratio subordinate to the track, at every density. */
+  width: 100%;
+  max-width: 100%;
   position: relative;
   display: flex;
   align-items: center;

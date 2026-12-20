@@ -96,6 +96,7 @@
                           v-if="categoryLabel(item)"
                           class="cat-badge"
                           :style="categoryBadgeStyle(item)"
+                          :title="categoryLabel(item)"
                         >{{ categoryLabel(item) }}</div>
                       </div>
                     </div>
@@ -828,6 +829,14 @@ watch(
 
 .tag-explore-item-card {
   cursor: pointer;
+}
+
+/* ZING-30 review AB (optional cleanup): the overlay card carries NO
+   progress capsule beside the category capsule, so the base rule's
+   72px reserve for it is dead weight here -- let the capsule use the
+   cover width minus symmetric insets, like the dense grid rules. */
+.tag-explore-item-card .cat-badge {
+  max-width: calc(100% - 12px);
 }
 
 .tag-explore-preview-body {

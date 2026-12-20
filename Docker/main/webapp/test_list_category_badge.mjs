@@ -274,8 +274,18 @@ test("the dense tier keeps position only on the capsules and staggers narrow car
   const stagger = /\.feed-grid-dense :deep\(\.home-card:not\(\.compact\) \.cat-badge\) \{([^}]*)\}/.exec(scoped);
   assert.ok(stagger, "narrow non-compact cards stagger the capsules");
   assert.match(stagger[1], /bottom: 30px;/, "the category capsule clears the progress capsule");
-  assert.match(stagger[1], /max-width: calc\(100% - 12px\);/,
-    "the staggered capsule may use the full cover width");
+  assert.match(stagger[1], /max-width: calc\(100% - 8px\);/,
+    "the staggered capsule keeps symmetric 4px insets (review AB)");
+  const compactCap = /\.feed-grid-dense :deep\(\.home-card\.compact \.cat-badge\) \{([^}]*)\}/.exec(scoped);
+  assert.ok(compactCap, "the compact dense capsule rule stays");
+  assert.match(compactCap[1], /max-width: calc\(100% - 8px\);/,
+    "the compact top lane gets the same symmetric caps (review AB)");
+  const ultraAnchor = /\.feed-grid-ultra :deep\(\.home-card \.progress-badge-anchor\) \{([^}]*)\}/.exec(scoped);
+  assert.ok(ultraAnchor, "the ultra progress anchor inset stays");
+  assert.match(ultraAnchor[1], /left: 2px;/,
+    "the ultra tier insets the capsule so 100% fits a 56.8px inner box (review AB)");
+  assert.doesNotMatch(ultraAnchor[1], /font-size|padding|width|height/,
+    "the ultra fix is position only -- no capsule resizing");
   // The pre-existing adaptations must not regress.
   assert.match(scoped, /\.feed-grid-dense :deep\(\.home-card \.card-rating-badge\) \{/,
     "the rating dense adaptation stays");
@@ -283,6 +293,26 @@ test("the dense tier keeps position only on the capsules and staggers narrow car
     "the ultra rating tier stays");
   assert.match(scoped, /\.feed-grid-dense :deep\(\.home-card\.compact \.progress-badge-anchor\) \{[\s\S]*?bottom: 26px;/,
     "the compact progress capsule safe distance stays");
+});
+
+test("the cover box carries a definite width (review AB round 1)", () => {
+  // aspect-ratio + min-height with an AUTO width propagates the min-height
+  // through the ratio and stretches the cover to 76.8px -- wider than a
+  // phone 4-5 column card's inner box -- waist-cutting every right-anchored
+  // capsule. A definite width keeps the ratio subordinate to the track.
+  const baseAt = css.indexOf("\n.cover-ph {");
+  assert.ok(baseAt >= 0, "the base cover rule exists");
+  const rule = css.slice(baseAt, css.indexOf("}", baseAt));
+  assert.match(rule, /width: 100%;/, "the cover fills its card track, never the ratio's floor");
+  assert.match(rule, /max-width: 100%;/, "and never exceeds it");
+  assert.match(rule, /height: var\(--feed-cover-h, 190px\);/,
+    "the fixed-height modes keep their historic geometry");
+  // The overlay item card drops the dead 72px progress-capsule reserve.
+  const overlay = read("./src/components/dashboard/TagExploreOverlay.vue");
+  assert.match(overlay, /\.tag-explore-item-card \.cat-badge \{\s*max-width: calc\(100% - 12px\);/,
+    "the overlay capsule uses the cover width minus symmetric insets");
+  assert.match(overlay, /:title="categoryLabel\(item\)"/,
+    "the overlay capsule hints the full category name like the grid and list badges");
 });
 // --- AB arbitration round 1 ---------------------------------------------------
 

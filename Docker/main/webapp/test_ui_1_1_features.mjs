@@ -20,7 +20,8 @@ test("mobile shares the compact icon-only sort and filter controls", () => {
   assert.match(page, /v-if="isMobile" class="mobile-action-row"/);
   assert.match(page, /icon="mdi-sort"/);
   assert.match(page, /icon="mdi-filter-variant"/);
-  assert.equal((page.match(/class="mobile-action-btn"/g) || []).length, 2);
+  // ZING-32: the phone buttons also join the shared tool-button geometry.
+  assert.equal((page.match(/class="home-tool-btn mobile-action-btn"/g) || []).length, 2);
   assert.doesNotMatch(page, /prepend-icon="mdi-filter-variant"/);
   assert.match(page, /\.mobile-action-row \{[\s\S]*?margin-left: auto;/);
 });

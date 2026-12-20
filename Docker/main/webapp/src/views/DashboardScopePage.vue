@@ -47,26 +47,24 @@
               </v-text-field>
 
                 <template v-if="!isMobile">
-                  <v-btn v-if="showsLocalSort" class="home-sort-btn" color="secondary" variant="tonal" icon="mdi-sort" rounded="lg" @click="openLocalSortDialog" />
-                  <v-btn class="home-filter-btn" :class="{ 'home-filter-wide': !showsLocalSort }" color="primary" variant="tonal" icon="mdi-filter-variant" rounded="lg" @click="homeFiltersOpen = true" />
+                  <v-btn v-if="showsLocalSort" class="home-tool-btn home-sort-btn" color="secondary" variant="tonal" icon="mdi-sort" @click="openLocalSortDialog" />
+                  <v-btn class="home-tool-btn home-filter-btn" :class="{ 'home-filter-wide': !showsLocalSort }" color="primary" variant="tonal" icon="mdi-filter-variant" @click="homeFiltersOpen = true" />
                 </template>
               <div v-if="isMobile" class="mobile-action-row">
                 <v-btn
                   v-if="homeTab === 'local_gallery' && !isLocalFolderMode()"
-                  class="mobile-action-btn"
+                  class="home-tool-btn mobile-action-btn"
                   color="secondary"
                   variant="tonal"
                   icon="mdi-sort"
-                  rounded="lg"
                   :title="t('home.local.sort.open')"
                   @click="openLocalSortDialog"
                 />
                 <v-btn
-                  class="mobile-action-btn"
+                  class="home-tool-btn mobile-action-btn"
                   color="primary"
                   variant="tonal"
                   icon="mdi-filter-variant"
-                  rounded="lg"
                   :title="t('home.filter.title')"
                   @click="homeFiltersOpen = true"
                 />
@@ -76,145 +74,29 @@
             </div>
 
             <!-- The library / favorites / history switch lives in the sidebar rail
-                 now; this row keeps the ONE merged display-settings entry
+                 now. The row keeps the ONE merged display-settings entry
                  (ZING-28): a grid-icon + chevron button opening a single panel
                  with the three view-mode selection cards on top and the density
                  segments below -- the old three-button toggle and the separate
                  density menu merged into one surface. The entry stays visible
-                 in list view too; the panel hides the grid options there. -->
-            <div class="d-flex align-center justify-end flex-wrap ga-2 home-tab-row" :class="{ 'home-tab-row-mobile': isMobile }">
-              <v-menu
-                v-model="displaySettingsOpen"
-                location="bottom end"
-                :close-on-content-click="false"
-              >
-                <template #activator="{ props: displayMenuProps }">
-                  <v-btn
-                    v-bind="displayMenuProps"
-                    ref="displaySettingsEntry"
-                    class="home-display-btn flex-shrink-0"
-                    :class="{ 'home-display-btn-open': displaySettingsOpen }"
-                    color="primary"
-                    variant="flat"
-                    rounded="lg"
-                    :title="t('home.display_settings')"
-                    :aria-label="t('home.display_settings')"
-                  >
-                    <span class="home-display-btn-face">
-                      <v-icon size="18" aria-hidden="true">mdi-view-grid</v-icon>
-                      <v-icon class="home-display-btn-chevron" size="14" aria-hidden="true">mdi-menu-down</v-icon>
-                    </span>
-                  </v-btn>
-                </template>
-                <v-card class="feed-display-menu" @keydown.esc="closeDisplaySettings">
-                  <v-card-text class="pa-4">
-                    <div class="feed-display-title text-subtitle-2 font-weight-bold">{{ t('home.display_settings') }}</div>
+                 in list view too; the panel hides the grid options there.
 
-                    <div class="feed-display-label text-caption font-weight-medium">{{ t('home.view_mode') }}</div>
-                    <div class="feed-display-view-cards" role="group" :aria-label="t('home.view_mode')">
-                      <button
-                        v-for="card in feedViewModeCards"
-                        :key="card.value"
-                        type="button"
-                        class="feed-display-view-card"
-                        :class="{ 'is-selected': homeViewMode === card.value }"
-                        :aria-pressed="homeViewMode === card.value"
-                        @click="setFeedViewMode(card.value)"
-                      >
-                        <svg v-if="card.value === 'wide'" class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
-                          <g fill="currentColor">
-                            <rect x="2" y="2" width="20" height="10" rx="2" opacity="0.5"></rect>
-                            <rect x="4" y="14" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
-                            <rect x="26" y="2" width="20" height="10" rx="2" opacity="0.5"></rect>
-                            <rect x="28" y="14" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
-                            <rect x="2" y="19" width="20" height="10" rx="2" opacity="0.5"></rect>
-                            <rect x="4" y="31" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
-                            <rect x="26" y="19" width="20" height="10" rx="2" opacity="0.5"></rect>
-                            <rect x="28" y="31" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
-                          </g>
-                        </svg>
-                        <svg v-else-if="card.value === 'compact'" class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
-                          <g fill="currentColor">
-                            <rect x="2" y="2" width="20" height="13" rx="2" opacity="0.5"></rect>
-                            <rect x="4" y="11.4" width="16" height="2" rx="1" opacity="0.9"></rect>
-                            <rect x="26" y="2" width="20" height="13" rx="2" opacity="0.5"></rect>
-                            <rect x="28" y="11.4" width="16" height="2" rx="1" opacity="0.9"></rect>
-                            <rect x="2" y="19" width="20" height="13" rx="2" opacity="0.5"></rect>
-                            <rect x="4" y="28.4" width="16" height="2" rx="1" opacity="0.9"></rect>
-                            <rect x="26" y="19" width="20" height="13" rx="2" opacity="0.5"></rect>
-                            <rect x="28" y="28.4" width="16" height="2" rx="1" opacity="0.9"></rect>
-                          </g>
-                        </svg>
-                        <svg v-else class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
-                          <g fill="currentColor">
-                            <rect x="2" y="3" width="9" height="9" rx="2" opacity="0.5"></rect>
-                            <rect x="15" y="3.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
-                            <rect x="15" y="8" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
-                            <rect x="2" y="14" width="9" height="9" rx="2" opacity="0.5"></rect>
-                            <rect x="15" y="14.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
-                            <rect x="15" y="19" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
-                            <rect x="2" y="25" width="9" height="9" rx="2" opacity="0.5"></rect>
-                            <rect x="15" y="25.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
-                            <rect x="15" y="30" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
-                          </g>
-                        </svg>
-                        <span class="feed-display-view-label">{{ card.title }}</span>
-                      </button>
-                    </div>
-
-                    <template v-if="homeViewMode !== 'list'">
-                      <v-divider class="feed-display-divider" />
-                      <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density') }}</div>
-                      <div class="feed-display-seg-row" role="group" :aria-label="t('home.grid_density.preset')">
-                        <button
-                          v-for="opt in feedDensityPresetItems"
-                          :key="opt.value"
-                          type="button"
-                          class="feed-display-seg"
-                          :class="{ 'is-selected': feedGridPresetValue === opt.value }"
-                          :aria-pressed="feedGridPresetValue === opt.value"
-                          @click="setFeedGridPreset(opt.value)"
-                        >{{ opt.title }}</button>
-                      </div>
-                      <div v-if="feedGridCustomOpen" class="feed-display-custom">
-                        <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.columns') }}</div>
-                        <div class="feed-display-seg-row feed-display-seg-row-six" role="group" :aria-label="t('home.grid_density.columns')">
-                          <button
-                            v-for="opt in feedDensityColumnItems"
-                            :key="opt.value"
-                            type="button"
-                            class="feed-display-seg"
-                            :class="{ 'is-selected': feedGridColumnValue === opt.value }"
-                            :aria-pressed="feedGridColumnValue === opt.value"
-                            @click="setFeedGridColumns(opt.value)"
-                          >{{ opt.title }}</button>
-                        </div>
-                        <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.gap') }}</div>
-                        <div class="feed-display-seg-row" role="group" :aria-label="t('home.grid_density.gap')">
-                          <button
-                            v-for="opt in feedDensityGapItems"
-                            :key="opt.value"
-                            type="button"
-                            class="feed-display-seg"
-                            :class="{ 'is-selected': feedGridGapValue === opt.value }"
-                            :aria-pressed="feedGridGapValue === opt.value"
-                            @click="setFeedGridGap(opt.value)"
-                          >{{ opt.title }}</button>
-                        </div>
-                      </div>
-                      <div class="feed-display-readout text-caption text-medium-emphasis">{{ feedDensityEffectiveLabel }}</div>
-                    </template>
-                  </v-card-text>
-                </v-card>
-              </v-menu>
-            </div>
-
-            <!-- Folder mode and private mode share one row of switches: both
-                 change how the feed is presented/persisted, and neither needs
-                 an explanatory sentence ("按目录结构浏览本地库" was removed --
-                 the switch's own label already says it). -->
-            <div v-if="homeTab === 'local_gallery'" class="mt-2 duo-switch-row">
-              <div class="d-flex align-center flex-wrap ga-4">
+                 ZING-32: ONE toolbar row, space-between. The folder / privacy
+                 switches sit on the left; the view-settings entry and the new
+                 upload action on the right. Tabs without the switches
+                 (favorites / history) render no left slot and the action slot
+                 keeps its right alignment through margin-left:auto, so no
+                 blank row is left behind. The row is also a size container:
+                 the container query in the styles drops the upload label when
+                 the row ITSELF is narrow (phone portrait, duo half-panel) and
+                 keeps only the icon, with the localized title / aria-label on
+                 the button throughout. -->
+            <div class="home-toolbar-row">
+              <!-- Folder mode and private mode share this slot: both change
+                   how the feed is presented/persisted, and neither needs an
+                   explanatory sentence ("按目录结构浏览本地库" was removed --
+                   the switch's own label already says it). -->
+              <div v-if="homeTab === 'local_gallery'" class="home-switch-slot">
                 <v-switch
                   :model-value="isLocalFolderMode()"
                   density="compact"
@@ -234,6 +116,146 @@
                   :title="t('home.local.private_mode_hint')"
                   @update:model-value="setPrivateMode($event)"
                 />
+              </div>
+              <div class="home-action-slot">
+                <v-menu
+                  v-model="displaySettingsOpen"
+                  location="bottom end"
+                  :close-on-content-click="false"
+                >
+                  <template #activator="{ props: displayMenuProps }">
+                    <v-btn
+                      v-bind="displayMenuProps"
+                      ref="displaySettingsEntry"
+                    class="home-tool-btn home-display-btn flex-shrink-0"
+                    :class="{ 'home-display-btn-open': displaySettingsOpen }"
+                    color="primary"
+                    variant="tonal"
+                      :title="t('home.display_settings')"
+                      :aria-label="t('home.display_settings')"
+                    >
+                      <span class="home-display-btn-face">
+                        <v-icon size="18" aria-hidden="true">mdi-view-grid</v-icon>
+                        <v-icon class="home-display-btn-chevron" size="14" aria-hidden="true">mdi-menu-down</v-icon>
+                      </span>
+                    </v-btn>
+                  </template>
+                  <v-card class="feed-display-menu" @keydown.esc="closeDisplaySettings">
+                    <v-card-text class="pa-4">
+                      <div class="feed-display-title text-subtitle-2 font-weight-bold">{{ t('home.display_settings') }}</div>
+
+                      <div class="feed-display-label text-caption font-weight-medium">{{ t('home.view_mode') }}</div>
+                      <div class="feed-display-view-cards" role="group" :aria-label="t('home.view_mode')">
+                        <button
+                          v-for="card in feedViewModeCards"
+                          :key="card.value"
+                          type="button"
+                          class="feed-display-view-card"
+                          :class="{ 'is-selected': homeViewMode === card.value }"
+                          :aria-pressed="homeViewMode === card.value"
+                          @click="setFeedViewMode(card.value)"
+                        >
+                          <svg v-if="card.value === 'wide'" class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                            <g fill="currentColor">
+                              <rect x="2" y="2" width="20" height="10" rx="2" opacity="0.5"></rect>
+                              <rect x="4" y="14" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="26" y="2" width="20" height="10" rx="2" opacity="0.5"></rect>
+                              <rect x="28" y="14" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="2" y="19" width="20" height="10" rx="2" opacity="0.5"></rect>
+                              <rect x="4" y="31" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="26" y="19" width="20" height="10" rx="2" opacity="0.5"></rect>
+                              <rect x="28" y="31" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                            </g>
+                          </svg>
+                          <svg v-else-if="card.value === 'compact'" class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                            <g fill="currentColor">
+                              <rect x="2" y="2" width="20" height="13" rx="2" opacity="0.5"></rect>
+                              <rect x="4" y="11.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                              <rect x="26" y="2" width="20" height="13" rx="2" opacity="0.5"></rect>
+                              <rect x="28" y="11.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                              <rect x="2" y="19" width="20" height="13" rx="2" opacity="0.5"></rect>
+                              <rect x="4" y="28.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                              <rect x="26" y="19" width="20" height="13" rx="2" opacity="0.5"></rect>
+                              <rect x="28" y="28.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                            </g>
+                          </svg>
+                          <svg v-else class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                            <g fill="currentColor">
+                              <rect x="2" y="3" width="9" height="9" rx="2" opacity="0.5"></rect>
+                              <rect x="15" y="3.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="15" y="8" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                              <rect x="2" y="14" width="9" height="9" rx="2" opacity="0.5"></rect>
+                              <rect x="15" y="14.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="15" y="19" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                              <rect x="2" y="25" width="9" height="9" rx="2" opacity="0.5"></rect>
+                              <rect x="15" y="25.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="15" y="30" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                            </g>
+                          </svg>
+                          <span class="feed-display-view-label">{{ card.title }}</span>
+                        </button>
+                      </div>
+
+                      <template v-if="homeViewMode !== 'list'">
+                        <v-divider class="feed-display-divider" />
+                        <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density') }}</div>
+                        <div class="feed-display-seg-row" role="group" :aria-label="t('home.grid_density.preset')">
+                          <button
+                            v-for="opt in feedDensityPresetItems"
+                            :key="opt.value"
+                            type="button"
+                            class="feed-display-seg"
+                            :class="{ 'is-selected': feedGridPresetValue === opt.value }"
+                            :aria-pressed="feedGridPresetValue === opt.value"
+                            @click="setFeedGridPreset(opt.value)"
+                          >{{ opt.title }}</button>
+                        </div>
+                        <div v-if="feedGridCustomOpen" class="feed-display-custom">
+                          <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.columns') }}</div>
+                          <div class="feed-display-seg-row feed-display-seg-row-six" role="group" :aria-label="t('home.grid_density.columns')">
+                            <button
+                              v-for="opt in feedDensityColumnItems"
+                              :key="opt.value"
+                              type="button"
+                              class="feed-display-seg"
+                              :class="{ 'is-selected': feedGridColumnValue === opt.value }"
+                              :aria-pressed="feedGridColumnValue === opt.value"
+                              @click="setFeedGridColumns(opt.value)"
+                            >{{ opt.title }}</button>
+                          </div>
+                          <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.gap') }}</div>
+                          <div class="feed-display-seg-row" role="group" :aria-label="t('home.grid_density.gap')">
+                            <button
+                              v-for="opt in feedDensityGapItems"
+                              :key="opt.value"
+                              type="button"
+                              class="feed-display-seg"
+                              :class="{ 'is-selected': feedGridGapValue === opt.value }"
+                              :aria-pressed="feedGridGapValue === opt.value"
+                              @click="setFeedGridGap(opt.value)"
+                            >{{ opt.title }}</button>
+                          </div>
+                        </div>
+                        <div class="feed-display-readout text-caption text-medium-emphasis">{{ feedDensityEffectiveLabel }}</div>
+                      </template>
+                    </v-card-text>
+                  </v-card>
+                </v-menu>
+                <!-- ZING-32: the toolbar's primary action -- the SAME
+                     app-wide picker the toolbox file manager and the
+                     empty-library CTA open, never a second upload
+                     implementation. -->
+                <v-btn
+                  class="home-tool-btn home-upload-btn flex-shrink-0"
+                  color="primary"
+                  variant="flat"
+                  prepend-icon="mdi-upload"
+                  :title="t('home.toolbar.upload')"
+                  :aria-label="t('home.toolbar.upload')"
+                  @click="openHomeUploadDialog"
+                >
+                  <span class="home-upload-label">{{ t('home.toolbar.upload') }}</span>
+                </v-btn>
               </div>
             </div>
           </v-card>
@@ -2375,6 +2397,21 @@ export default {
       // A successful upload must also clear the empty-library dead end the
       // user is looking at: refresh the feed so the first gallery shows up.
       useUploadDialogStore().openDialog("", () => {
+        if (typeof this.resetHomeFeed === "function") {
+          this.resetHomeFeed().catch(() => null);
+        }
+      });
+    },
+    // ZING-32: the toolbar upload button. The same shared picker the toolbox
+    // and the empty-library CTA open -- folder mode aims it at the directory
+    // being browsed (normalised exactly like the folder scroll key), every
+    // other tab at the library root; a successful import refreshes the feed.
+    openHomeUploadDialog() {
+      let target = "";
+      if (this.homeTab === "local_gallery" && this.isLocalFolderMode()) {
+        target = String(this.localFolderPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      }
+      useUploadDialogStore().openDialog(target, () => {
         if (typeof this.resetHomeFeed === "function") {
           this.resetHomeFeed().catch(() => null);
         }
@@ -4689,14 +4726,104 @@ export default {
 </script>
 
 <style scoped>
-/* The rail owns the library/favorites/history switch, so this row only carries
-   the view-mode toggle and stays right-aligned on every breakpoint. */
-.home-tab-row-mobile {
-  align-items: stretch;
+/* ZING-32: the merged toolbar row. The switch slot and the action slot share
+   ONE line, space-between; the action slot's margin-left:auto keeps it
+   hugging the right edge on tabs that render no switch slot (favorites /
+   history), so no blank row is left behind. The row is also a size container:
+   the label-drop below keys off the row's OWN width, which is what makes duo
+   half-panels and phone portrait behave alike instead of trusting the device
+   type. */
+.home-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  margin-top: 8px;
+  container-type: inline-size;
 }
 
-.home-tab-row-mobile .home-display-btn {
+.home-switch-slot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.home-action-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* The four toolbar actions (sort / filter / view settings / upload) share ONE
+   geometry contract -- same height, 8px small-radius rectangle and an 18px
+   primary glyph -- so the row reads as a single control family (the ZING-31
+   button audit). The view-settings chevron is an accessory glyph and keeps
+   its smaller size; the chevron's rotation transition is untouched. */
+.home-tool-btn {
+  height: 40px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+
+.home-tool-btn :deep(.v-icon) {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+}
+
+.home-tool-btn :deep(.v-icon.home-display-btn-chevron) {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+}
+
+/* Narrow surface (phone portrait, DUO HALF-PANEL, narrow desktop window): the
+   upload button keeps only its icon to save space; the localized title /
+   aria-label stay on the button so hover and assistive tech still read the
+   action, and the square geometry matches the icon-only sort / filter keys.
+   The threshold is the row's own width: a duo right half (~496px) can no
+   longer carry switch labels AND the upload label on one line, so it joins
+   the icon-only tier instead of wrapping or overflowing. */
+@container (max-width: 520px) {
+  .home-upload-label {
+    display: none;
+  }
+
+  .home-upload-btn {
+    padding: 0 !important;
+    width: 40px;
+    /* Vuetify's 64px button floor would keep the icon-only key wide. */
+    min-width: 0;
+    justify-content: center;
+  }
+}
+
+/* Even narrower (phone portrait rows measure ~310px): the switch labels leave
+   the flow too -- visually hidden, so the input's localized aria-label (Vuetify
+   mirrors it) keeps the accessible name -- and the slot gap tightens, so the
+   merged row stays on ONE line without squeezing the switches or overflowing. */
+@container (max-width: 400px) {
+  .home-switch-slot {
+    gap: 8px;
+  }
+
+  .home-switch-slot :deep(.v-label) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
 }
 
 .mobile-action-row {
@@ -5097,11 +5224,11 @@ export default {
 /* Dual-screen header: the controls form one band across the hinge instead of
    crowding into the left panel and leaving the right one empty.
 
-   Five tracks -- two per panel plus the hinge between -- so the four groups
-   land in a 2 x 2 arrangement: the search field above two equal-width action
-   buttons on the left, the view toggle above the switch row on the right. The
-   hinge track is what keeps the two halves visually separate without any
-   spacer element.
+   Five tracks -- two per panel plus the hinge between -- so the groups land
+   in a 2 x 2 arrangement: the search field above two equal-width action
+   buttons on the left, the merged toolbar row (switches + view settings +
+   upload) on the right. The hinge track is what keeps the two halves
+   visually separate without any spacer element.
 
    `.home-search-row` uses `display: contents`, which is the whole trick: sort
    and filter live inside that row for the single-panel layout, and dissolving
@@ -5132,12 +5259,17 @@ export default {
 }
 
 /* Two equal buttons rather than two icons: the row they sit on is otherwise
-   empty once the hinge has taken its share. */
+   empty once the hinge has taken its share. The 44px height lives on the
+   shared tool-button contract so sort / filter / view settings / upload grow
+   together inside the duo grid instead of drifting apart. */
 .duo-header .home-sort-btn,
 .duo-header .home-filter-btn {
   width: 100% !important;
-  height: 44px !important;
   grid-row: 2;
+}
+
+.duo-header .home-tool-btn {
+  height: 44px !important;
 }
 
 .duo-header .home-sort-btn {
@@ -5152,22 +5284,13 @@ export default {
   grid-column: 1 / 3;
 }
 
-.duo-header .home-tab-row {
-  grid-column: 4 / 6;
-  grid-row: 1;
-  justify-content: flex-end !important;
-}
-
-.duo-header .duo-switch-row {
+/* ZING-32: the merged switch + action row is ONE grid item in the right
+   half -- it keeps its space-between split inside its own tracks, never
+   crossing the hinge and never wrapping onto a second line. */
+.duo-header .home-toolbar-row {
   grid-column: 4 / 6;
   grid-row: 2;
   margin-top: 0 !important;
-}
-
-/* The right panel mirrors the app bar: its controls hug the outer edge, so the
-   two halves read as one band rather than two left-aligned columns. */
-.duo-header .duo-switch-row > .d-flex {
-  justify-content: flex-end;
 }
 
 /* "Load more" is centred in the content width, which is the whole viewport, so
@@ -5338,8 +5461,9 @@ export default {
   margin-left: 1px;
 }
 
-/* ZING-28: the merged display-settings entry and panel. The entry is the one
-   primary button on the row (grid glyph + chevron, as in the mockup); the
+/* ZING-28: the merged display-settings entry and panel. The entry shares the
+   row with the ZING-32 primary upload action and steps back tonally (grid
+   glyph + chevron, as in the mockup); the
    panel is a narrow card -- three view-mode selection cards on top, equal-
    width rounded density segments below, columns / gap ONLY behind "custom",
    and the resolved column / gap readout at the bottom. Selected options carry

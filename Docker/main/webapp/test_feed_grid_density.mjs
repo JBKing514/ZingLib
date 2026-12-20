@@ -559,7 +559,7 @@ test("ZING-29: the display prefs leave the auto-save chain and the view mode rid
 test("ZING-28: the merged display panel replaces the toggle and the density menu", () => {
   // ONE entry button (grid glyph + chevron) with a local title; the panel
   // carries the three view-mode cards on top and the density segments below.
-  assert.match(dash, /class="home-display-btn flex-shrink-0"/, "the single merged entry button");
+  assert.match(dash, /class="home-tool-btn home-display-btn flex-shrink-0"/, "the single merged entry button");
   assert.match(dash, /:title="t\('home\.display_settings'\)"/, "the entry is labelled display settings");
   assert.match(dash, /mdi-menu-down/, "the entry carries the down chevron");
   assert.match(dash, /v-for="card in feedViewModeCards"/, "three view-mode selection cards");

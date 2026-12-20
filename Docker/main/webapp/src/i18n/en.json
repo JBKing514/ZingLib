@@ -302,6 +302,7 @@
   "home.recommend.external_only": "External recommendation (cover vector)",
   "home.recommend.internal_only": "Internal recommendation (cover + inner-page vectors)",
   "home.display_settings": "Display settings",
+  "home.toolbar.upload": "Upload",
   "home.view_mode": "View mode",
   "home.view.wide": "Full",
   "home.view.compact": "Simple",

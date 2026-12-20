@@ -300,6 +300,7 @@
   "home.recommend.external_only": "库外推荐（封面向量）",
   "home.recommend.internal_only": "库内推荐（封面+内页向量）",
   "home.display_settings": "显示设置",
+  "home.toolbar.upload": "上传",
   "home.view_mode": "视图模式",
   "home.view.wide": "完整",
   "home.view.compact": "简约",

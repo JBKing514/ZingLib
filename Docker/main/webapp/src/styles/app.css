@@ -836,8 +836,20 @@ html.duo-active .home-sort-overlay > .home-sort-content {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  /* The density row folds 3+2 (user review round 2: the plain 3-across fold
+     left the second line hugging the left edge). Six EQUAL tracks keep every
+     card the same width on both lines, and starting the fourth card at track
+     2 centers the two leftover cards mathematically with zero overflow. */
   .vo-card-row--density {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .vo-card-row--density > .vo-card {
+    grid-column: span 2;
+  }
+
+  .vo-card-row--density > .vo-card:nth-child(4) {
+    grid-column: 2 / span 2;
   }
 
   /* The popover row keeps its five-across geometry on a phone as well: its

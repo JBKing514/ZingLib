@@ -50,58 +50,60 @@
       <rect x="62" y="42" width="16" height="3" rx="1.5" fill="currentColor" opacity="0.95" />
     </template>
 
-    <!-- UI template: desktop -- landscape list grid + centred hover window -->
+    <!-- UI template: desktop -- landscape frame + outer grid + centred hover window -->
     <template v-else-if="name === 'ui-desktop'">
-      <g fill="currentColor" opacity="0.3">
-        <rect x="12" y="14" width="14" height="11" rx="2" />
-        <rect x="30" y="14" width="14" height="11" rx="2" />
-        <rect x="52" y="14" width="14" height="11" rx="2" />
-        <rect x="70" y="14" width="14" height="11" rx="2" />
-        <rect x="12" y="34" width="14" height="11" rx="2" />
-        <rect x="30" y="34" width="14" height="11" rx="2" />
-        <rect x="52" y="34" width="14" height="11" rx="2" />
-        <rect x="70" y="34" width="14" height="11" rx="2" />
-        <rect x="12" y="50" width="14" height="8" rx="2" />
-        <rect x="30" y="50" width="14" height="8" rx="2" />
-        <rect x="52" y="50" width="14" height="8" rx="2" />
-        <rect x="70" y="50" width="14" height="8" rx="2" />
+      <rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2.5" />
+      <g fill="currentColor" opacity="0.35">
+        <rect x="15" y="16" width="12" height="9" rx="1.5" />
+        <rect x="69" y="16" width="12" height="9" rx="1.5" />
+        <rect x="15" y="29" width="12" height="9" rx="1.5" />
+        <rect x="69" y="29" width="12" height="9" rx="1.5" />
+        <rect x="15" y="42" width="12" height="6" rx="1.5" />
+        <rect x="69" y="42" width="12" height="6" rx="1.5" />
       </g>
-      <rect x="32" y="10" width="32" height="36" rx="4" fill="currentColor" opacity="0.6" stroke="currentColor" stroke-width="2" />
-      <rect x="37" y="36" width="22" height="3.5" rx="1.75" fill="currentColor" opacity="0.95" />
+      <rect x="31" y="14" width="34" height="36" rx="3.5" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="2.2" />
+      <rect x="36" y="19" width="24" height="19" rx="2" fill="currentColor" opacity="0.45" />
+      <rect x="36" y="42" width="18" height="3" rx="1.5" fill="currentColor" opacity="0.95" />
     </template>
 
-    <!-- Handedness: a COMPLETE single hand (palm + wrist + thumb + four
-         fingertips) gripping the phone grid -- right hand: palm at the
-         bottom-right, thumb over the right edge, fingertips wrapping the
-         left edge. The left hand is the same group mirrored, so the two
-         cards are exact mirror images and the thumb always rests on the
-         side the value names. -->
+    <!-- Handedness: unified right palm + wrist + thumb gripping the phone
+         bezel with four bezel-hugging fingertips and a clear dashed swipe arc;
+         left-handed card mirrors the exact same group across x=48. -->
     <template v-else-if="name === 'hand-right' || name === 'hand-left'">
       <g :transform="name === 'hand-left' ? 'scale(-1, 1) translate(-96, 0)' : undefined">
-        <g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" opacity="0.9">
-          <path d="M19 24 H36" />
-          <path d="M19 36 H37" />
-          <path d="M19 48 H36" />
-          <path d="M20 60 H34" />
+        <rect x="25" y="5" width="40" height="66" rx="6.5" fill="none" stroke="currentColor" stroke-width="2.8" />
+        <g fill="currentColor" opacity="0.22">
+          <rect x="30.5" y="11.5" width="12.5" height="12.5" rx="2" />
+          <rect x="47" y="11.5" width="12.5" height="12.5" rx="2" />
+          <rect x="30.5" y="28" width="12.5" height="12.5" rx="2" />
+          <rect x="47" y="28" width="12.5" height="12.5" rx="2" />
+          <rect x="30.5" y="44.5" width="12.5" height="12.5" rx="2" />
+          <rect x="47" y="44.5" width="12.5" height="12.5" rx="2" />
         </g>
-        <rect x="30" y="8" width="36" height="64" rx="6" fill="none" stroke="currentColor" stroke-width="2.5" />
-        <g fill="currentColor" opacity="0.4">
-          <rect x="35" y="14" width="11" height="12" rx="2" />
-          <rect x="50" y="14" width="11" height="12" rx="2" />
-          <rect x="35" y="30" width="11" height="12" rx="2" />
-          <rect x="50" y="30" width="11" height="12" rx="2" />
-          <rect x="35" y="46" width="11" height="12" rx="2" />
-          <rect x="50" y="46" width="11" height="12" rx="2" />
+        <path
+          d="M65 23 C74 28 79 39 79 54 C79 68 74 78 67 84 L67 90 A2 2 0 0 1 65 92 H47 A2 2 0 0 1 45 90 L45 82 C39 79.5 35.5 75.5 34 71 H58.5 A6.5 6.5 0 0 0 65 64.5 V59 C63 54 59.5 51 54.5 48.5 C49.5 46 46.5 43.5 46.2 39.8 C46 35.8 49.5 33.2 53.8 34.4 C61 36.4 67.5 42 71.5 48.5"
+          fill="currentColor"
+          fill-opacity="0.24"
+          stroke="currentColor"
+          stroke-width="2.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <g fill="currentColor" fill-opacity="0.40" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round">
+          <path d="M25 17 H20.5 A3.6 3.6 0 0 0 20.5 24.2 H25 Z" />
+          <path d="M25 27 H19 A3.7 3.7 0 0 0 19 34.4 H25 Z" />
+          <path d="M25 37 H20 A3.6 3.6 0 0 0 20 44.2 H25 Z" />
+          <path d="M25 47 H21.5 A3.4 3.4 0 0 0 21.5 53.8 H25 Z" />
         </g>
-        <path d="M67 71 L60 46" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" opacity="0.95" />
-        <!-- Dashed thumb-swipe arc (requirement #3): the thumb's travel path
-             across the screen face. It lives INSIDE the mirrored group, so
-             the left-hand card gets the exact mirror arc for free. -->
-        <path d="M61 44 Q53 35 44 39" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="4 4" opacity="0.8" />
-        <ellipse cx="66" cy="78" rx="14" ry="11" fill="currentColor" opacity="0.95" />
-        <!-- Wrist kept inside the 96x96 box: the round cap of a stroke-width
-             12 line adds ~6px past its endpoint, so 84,91 clipped. -->
-        <path d="M70 84 L82 89" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" opacity="0.95" />
+        <path
+          d="M34 42 C35.5 30 44 24.5 54 26"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.6"
+          stroke-linecap="round"
+          stroke-dasharray="4.5 4"
+          opacity="0.92"
+        />
       </g>
     </template>
 

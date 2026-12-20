@@ -64,22 +64,27 @@ test("the handedness schematic is a COMPLETE hand, mirrored for the left card", 
   const art = read("./src/components/VisualOptionArt.vue");
   const hand = art.slice(art.indexOf("name === 'hand-right'"), art.indexOf("name === 'grid-auto'"));
   assert.ok(hand.length > 0, "the hand branch exists");
-  // Palm: one filled ellipse. Wrist: one thick round-capped stroke. Thumb: one
-  // round-capped stroke resting over the phone's near edge. Four fingertips:
-  // four round-capped strokes wrapping the far edge -- palm + five fingers,
-  // the silhouette the user asked for instead of the ambiguous mitten.
-  assert.equal((hand.match(/<ellipse /g) || []).length, 1, "one palm ellipse");
-  const tipsAt = hand.indexOf('stroke-width="8"');
+  // Review round 2 (AB spec, verbatim paths): ONE unified palm + wrist +
+  // thumb silhouette (filled AND stroked) grips the bezel -- no detached
+  // ellipse or stick wrist -- plus four bezel-hugging fingertips.
+  assert.equal((hand.match(/fill-opacity="0\.24"/g) || []).length, 1, "one unified palm path");
+  assert.match(hand, /<path\s+d="M65 23 C74 28 79 39 79 54/, "palm path starts at the bezel");
+  const tipsAt = hand.indexOf('fill-opacity="0.40"');
   const fingertipGroup = hand.slice(tipsAt, hand.indexOf("</g>", tipsAt));
   assert.equal((fingertipGroup.match(/<path /g) || []).length, 4, "four fingertips");
-  assert.match(hand, /<path d="M67 71 L60 46"[^>]*stroke-width="9"/, "thumb over the near edge");
-  // Review round 1: the wrist stays INSIDE the 96x96 box (a stroke-width 12
-  // round cap adds ~6px past its endpoint, so the old 84,91 clipped).
-  assert.match(hand, /<path d="M70 84 L82 89"[^>]*stroke-width="12"/, "wrist connecting the palm");
   // Review round 1 (requirement #3): the dashed thumb-swipe arc lives inside
   // the mirrored group, so the left-hand card gets the mirror for free.
-  assert.equal((hand.match(/stroke-dasharray="4 4"/g) || []).length, 1, "one dashed swipe arc");
-  assert.match(hand, /<path d="M61 44 Q53 35 44 39"[^>]*stroke-dasharray="4 4"/, "arc on the thumb side");
+  assert.equal((hand.match(/stroke-dasharray="4\.5 4"/g) || []).length, 1, "one dashed swipe arc");
+  assert.match(hand, /<path\s+d="M34 42 C35\.5 30 44 24\.5 54 26"/, "arc on the thumb side");
+  // Review round 2: the desktop schematic carries the SAME outer frame as the
+  // tablet one (the user screenshot showed a frameless desktop card).
+  const desk = art.slice(art.indexOf("name === 'ui-desktop'"), art.indexOf("name === 'hand-right'"));
+  assert.match(
+    desk,
+    /<rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2\.5" \/>/,
+    "desktop outer frame",
+  );
+  assert.match(desk, /<rect x="31" y="14" width="34" height="36" rx="3\.5"/, "centred hover window");
   // Mirror symmetry: the left card wraps the SAME group in a horizontal flip,
   // so the thumb always rests on the side the bound value names.
   assert.match(hand, /scale\(-1, 1\) translate\(-96, 0\)/, "left hand is the mirrored group");
@@ -105,7 +110,8 @@ test("the shared card geometry is an 8px rectangle with theme-tinted selection",
   // three-across for the five density cards, both without horizontal scroll.
   assert.match(
     css,
-    /@media \(max-width: 599px\) \{[\s\S]*?\.vo-card-row \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);[\s\S]*?\.vo-card-row--density \{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/,
+    /@media \(max-width: 599px\) \{[\s\S]*?\.vo-card-row \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);[\s\S]*?\.vo-card-row--density \{\s*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);[\s\S]*?\.vo-card-row--density > \.vo-card \{\s*grid-column: span 2;[\s\S]*?\.vo-card-row--density > \.vo-card:nth-child\(4\) \{\s*grid-column: 2 \/ span 2;/,
+    "phone density row folds 3+2 centered on six equal tracks",
   );
   // The popover row stays five-across at every width (its cards are pocket),
   // including inside the phone media query that folds the other rows.
@@ -177,6 +183,7 @@ test("both locales carry the subtitles, the hint and the density card titles", (
       "settings.feed_grid.card.standard",
       "settings.feed_grid.card.compact",
       "settings.feed_grid.card.custom",
+      "settings.feed_grid.hint",
     ]) {
       assert.ok(String(dict[key] || "").trim(), `${locale} carries ${key}`);
     }
@@ -184,9 +191,12 @@ test("both locales carry the subtitles, the hint and the density card titles", (
   const zh = JSON.parse(read("./src/i18n/zh.json"));
   assert.equal(zh["settings.interaction.preview_ui_mode.phone.sub"], "全屏预览");
   assert.equal(zh["settings.interaction.preview_ui_mode.hint"], "根据设备及窗口尺寸自动选择布局。");
+  // Review round 2 (user): the density hint is ONE short line per locale.
+  assert.equal(zh["settings.feed_grid.hint"], "仅保存在当前浏览器，与本地库「显示设置」实时同步。");
   const en = JSON.parse(read("./src/i18n/en.json"));
   assert.equal(en["settings.feed_grid.card.compact"], "Compact");
   assert.equal(en["settings.interaction.preview_ui_mode.desktop.sub"], "Hover preview");
+  assert.equal(en["settings.feed_grid.hint"], "Saved locally in this browser and synced with Library Display Settings.");
 });
 
 test("the popover row renders the pocket cards of the same art table", () => {

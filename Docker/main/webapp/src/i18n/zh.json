@@ -835,7 +835,7 @@
   "settings.interaction.preview_drawer_side.right": "右手",
   "settings.interaction.preview_drawer_side.left": "左手",
   "settings.section.grid_density": "画廊网格密度",
-  "settings.feed_grid.hint": "画廊卡片网格的列数与间距。预设是一键密度方案：选命名预设会把列数 / 间距归位「自动」并立即生效；手动调列数或间距会自动切到「自定义」，两者都回到「自动」时预设归位「自动」；全部保持「自动」时沿用按屏幕宽度自动分列的默认行为。列表视图始终单列；双屏模式最多 4 列（预览面板展开时自动折半）。视图模式与密度选择随选随存，只保存在当前浏览器（localStorage），不写入数据库：刷新与重开 PWA 后保持，各浏览器相互独立，与 Dashboard「显示设置」面板实时同步，服务端配置不会覆盖本地选择。",
+  "settings.feed_grid.hint": "仅保存在当前浏览器，与本地库「显示设置」实时同步。",
   "settings.feed_grid.preset": "密度预设",
   "settings.feed_grid.preset.auto": "自动（默认）",
   "settings.feed_grid.preset.roomy": "宽松（3 列）",

@@ -835,7 +835,7 @@
   "settings.interaction.preview_drawer_side.right": "Right-handed",
   "settings.interaction.preview_drawer_side.left": "Left-handed",
   "settings.section.grid_density": "Gallery grid density",
-  "settings.feed_grid.hint": "Columns and spacing of the gallery card grid. Presets are one-click density schemes: picking a named preset resets columns / gap to auto and takes effect immediately; adjusting columns or gap by hand switches the preset to Custom, and returning both to auto puts the preset back to Auto; with everything on auto the viewport-based default layout applies. The list view is always one column; dual screen caps at 4 columns (halving while the preview panel is open). The view mode and these density choices save as you pick them -- in THIS browser only (localStorage), never in the database: they survive refreshes and PWA reopens, stay independent per browser, sync live with the Dashboard's display-settings panel, and server config never overwrites the local choice.",
+  "settings.feed_grid.hint": "Saved locally in this browser and synced with Library Display Settings.",
   "settings.feed_grid.preset": "Density preset",
   "settings.feed_grid.preset.auto": "Auto (default)",
   "settings.feed_grid.preset.roomy": "Roomy (3 columns)",

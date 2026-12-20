@@ -8,13 +8,12 @@
       <template #activator="{ props }">
         <v-btn
           v-bind="props"
+          icon="mdi-web"
           variant="text"
           class="topbar-lang-btn"
           :title="t('topbar.language.switch')"
           :aria-label="t('topbar.language.switch')"
-        >
-          <span class="topbar-lang-glyph" aria-hidden="true">🌐</span>
-        </v-btn>
+        />
       </template>
       <v-list density="compact" min-width="220">
         <v-list-subheader>{{ t('topbar.settings.language') }}</v-list-subheader>
@@ -156,27 +155,12 @@ const handleCycleTheme = async () => {
   overflow: visible;
 }
 
-/* ZING-31: the language entry is the globe emoji itself (user-confirmed),
-   replacing the gear. The glyph is decorative -- the button carries the
-   localized tooltip and accessible name -- so assistive tech reads
-   "Switch language", not the emoji. The box mirrors Vuetify's icon-button
-   geometry (calc(var(--v-btn-height) + 12px), zero padding, min-width
-   cleared) so swapping the gear for the globe never shifts the bar, and the
-   emoji font stack falls back across platforms instead of depending on the
-   MDI icon font. */
-.topbar-lang-btn {
-  width: calc(var(--v-btn-height) + 12px);
-  height: calc(var(--v-btn-height) + 12px);
-  min-width: 0;
-  padding: 0;
-}
-
-.topbar-lang-glyph {
-  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji",
-    "Twemoji Mozilla", "EmojiOne Color", sans-serif;
-  font-size: 22px;
-  line-height: 1;
-}
+/* ZING-31: the language entry is the monochrome MDI globe (mdi-web), not the
+   gear and not a colour emoji -- the icon inherits the button's currentColor
+   exactly like the neighbouring theme / notice / account buttons, so light
+   themes render it black and dark / OLED render it white. The native
+   icon-only v-btn geometry (48x48, the app's 8px radius) already matches the
+   neighbours; the class stays as a semantic hook for tests and CDP. */
 
 @media (max-width: 959px) {
   .app-header {

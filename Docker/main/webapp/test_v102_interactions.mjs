@@ -88,22 +88,23 @@ test("dashboard display settings keeps rectangular controls and equal-width segm
   assert.match(dash, /:focus-visible \{[\s\S]*?outline: 2px solid rgb\(var\(--v-theme-primary\)\)/);
 });
 
-test("the top bar language entry is the globe emoji with localized labels", () => {
-  // ZING-31: the user confirmed the language entry shows the globe emoji
-  // itself -- the gear is gone, and with it the only mdi-cog-outline in the
-  // top bar.
+test("the top bar language entry is the monochrome MDI globe with localized labels", () => {
+  // ZING-31: the user confirmed the language entry shows a globe -- first as
+  // a colour emoji, then (AB arbitration) as the monochrome MDI mdi-web so the
+  // icon inherits the button's currentColor like the neighbouring theme /
+  // notice / account buttons. The gear is gone either way.
   const topBar = read("./src/layouts/AppTopBar.vue");
   assert.doesNotMatch(topBar, /mdi-cog-outline/);
-  assert.match(topBar, /<span class="topbar-lang-glyph" aria-hidden="true">🌐<\/span>/);
-  // The localized tooltip and accessible name live on the button, so assistive
-  // tech reads the label instead of the decorative emoji.
+  assert.match(topBar, /icon="mdi-web"/);
+  assert.match(topBar, /class="topbar-lang-btn"/);
+  // No colour-emoji residue: the glyph span, the emoji font stack and the
+  // manual box override that existed while the emoji was the glyph.
+  assert.doesNotMatch(topBar, /topbar-lang-glyph/);
+  assert.doesNotMatch(topBar, /Apple Color Emoji/);
+  assert.doesNotMatch(topBar, /🌐/);
+  // The localized tooltip and accessible name live on the button.
   assert.match(topBar, /:title="t\('topbar\.language\.switch'\)"/);
   assert.match(topBar, /:aria-label="t\('topbar\.language\.switch'\)"/);
-  // The glyph keeps Vuetify's icon-button box so the swap never shifts the
-  // bar, with an emoji font stack that does not depend on the MDI font.
-  assert.match(topBar, /\.topbar-lang-btn \{[\s\S]*?width: calc\(var\(--v-btn-height\) \+ 12px\)/);
-  assert.match(topBar, /\.topbar-lang-btn \{[\s\S]*?padding: 0/);
-  assert.match(topBar, /\.topbar-lang-glyph \{[\s\S]*?Apple Color Emoji/);
   // Theme / notice buttons and the current-language highlight stay untouched.
   assert.match(topBar, /:icon="themeModeIcon"/);
   assert.match(topBar, /icon="mdi-bell-outline"/);

@@ -1668,6 +1668,14 @@ watch(() => currentPage.value, (p) => {
 });
 
 watch(() => route.params.arcid, () => {
+  // ZING-36: a reader -> tuning transition REUSES this component (vue-router
+  // keeps the instance when two routes share it), and the tuning route has no
+  // arcid to load -- so the demo re-initializes here instead of riding the
+  // outgoing gallery's state.
+  if (route.name === "reader-wheel-setup") {
+    initWheelSetupDemo();
+    return;
+  }
   if (route.name !== "reader") return;
   if (manifestReady.value) {
     previewProgressStore.publish({ arcid: arcid.value, page: progressPage.value, total: Number(totalPages.value || 0) });

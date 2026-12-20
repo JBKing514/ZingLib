@@ -184,6 +184,10 @@ test("the ReaderPage demo branch swaps the manifest for local sample pages", () 
   // Page AND thumb URLs resolve to the local samples in demo mode.
   assert.match(page, /function pageImageUrl\(page\) \{[\s\S]{0,240}?if \(wheelSetupMode\.value\) return demoPageSrc\(page\);/);
   assert.match(page, /function wheelThumbUrl\(page\) \{[\s\S]{0,240}?if \(wheelSetupMode\.value\) return demoThumbSrc\(page\);/);
+  // A reader -> tuning transition reuses the component (same route record),
+  // so the arcid watcher re-initializes the demo instead of riding the
+  // outgoing gallery's state.
+  assert.match(page, /watch\(\(\) => route\.params\.arcid, \(\) => \{[\s\S]{0,300}?if \(route\.name === "reader-wheel-setup"\) \{\s*\n\s*initWheelSetupDemo\(\);\s*\n\s*return;\s*\n\s*\}/);
 });
 
 test("every demo write path stands down and the tuning mode leaves cleanly", () => {

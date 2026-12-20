@@ -839,6 +839,13 @@ html.duo-active .home-sort-overlay > .home-sort-content {
   .vo-card-row--density {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  /* The popover row keeps its five-across geometry on a phone as well: its
+     cards are pocket-sized by design, and the media query above would
+     otherwise fold them 2-up and wrap the row into three lines. */
+  .vo-card-row--pocket {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 
 .vo-card {
@@ -878,8 +885,13 @@ html.duo-active .home-sort-overlay > .home-sort-content {
   font-weight: 600;
 }
 
+/* The full variant carries the issue's compact envelope: ~88-104px per card
+   WITH the 48px illustration band and the two label lines inside it, so the
+   padding / gaps stay tighter than the base card's fallback values. */
 .vo-card--full {
-  min-height: 96px;
+  min-height: 88px;
+  padding: 8px 6px;
+  gap: 4px;
 }
 
 .vo-card-art {

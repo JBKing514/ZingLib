@@ -34,7 +34,7 @@ test("VisualOptionCard is a real button with a pressed state and a select emit",
   const card = read("./src/components/VisualOptionCard.vue");
   assert.match(card, /<button\s*\n?\s*type="button"/, "keyboard focus and Enter/Space come from the button");
   assert.match(card, /class="vo-card"/);
-  assert.match(card, /:class="variant === 'pocket' \? 'vo-card--pocket' : 'vo-card--full'"/);
+  assert.match(card, /:class="\[variant === 'pocket' \? 'vo-card--pocket' : 'vo-card--full', \{ 'is-selected': selected \}\]"/);
   assert.match(card, /:aria-pressed="selected \? 'true' : 'false'"/);
   assert.match(card, /@click="\$emit\('select'\)"/);
   assert.match(card, /<VisualOptionArt :name="art" \/>/, "the illustration rides the card");
@@ -86,7 +86,7 @@ test("the shared card geometry is an 8px rectangle with theme-tinted selection",
   assert.doesNotMatch(block, /rgba?\(\s*\d+\s*,/);
   // Compact sizes: ~96px full card with a ~48px illustration band; the pocket
   // variant shrinks the SAME language for the popover.
-  assert.match(block, /\.vo-card--full \{\s*min-height: 96px;/);
+  assert.match(block, /\.vo-card--full \{\s*min-height: 88px;/);
   assert.match(block, /\.vo-card-art > svg \{[\s\S]*?height: 48px/);
   assert.match(block, /\.vo-card--pocket \.vo-card-art > svg \{[\s\S]*?height: 26px/);
   // Narrow screens fold the wide rows: 2x2 for the four UI-template cards,
@@ -95,8 +95,13 @@ test("the shared card geometry is an 8px rectangle with theme-tinted selection",
     css,
     /@media \(max-width: 599px\) \{[\s\S]*?\.vo-card-row \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);[\s\S]*?\.vo-card-row--density \{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/,
   );
-  // The popover row stays five-across at every width (its cards are pocket).
+  // The popover row stays five-across at every width (its cards are pocket),
+  // including inside the phone media query that folds the other rows.
   assert.match(css, /\.vo-card-row--pocket \{\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+  assert.match(
+    css,
+    /@media \(max-width: 599px\) \{[\s\S]*?\.vo-card-row--pocket \{\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);[\s\S]*?\n\}/,
+  );
 });
 
 test("the settings Interaction card binds the four UI templates and the two hands", () => {

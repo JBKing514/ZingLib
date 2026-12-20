@@ -10,7 +10,7 @@
   <button
     type="button"
     class="vo-card"
-    :class="variant === 'pocket' ? 'vo-card--pocket' : 'vo-card--full'"
+    :class="[variant === 'pocket' ? 'vo-card--pocket' : 'vo-card--full', { 'is-selected': selected }]"
     :aria-pressed="selected ? 'true' : 'false'"
     :aria-label="ariaLabel || undefined"
     :title="title || undefined"

@@ -1096,5 +1096,15 @@
   "tools.upload.remove": "移除此行",
   "tools.upload.clear_all": "清空清单",
   "tools.upload.busy_close_hint": "上传进行中，暂不能关闭窗口",
-  "tools.upload.name.whitespace": "名称不能以空白开头或结尾"
+  "tools.upload.name.whitespace": "名称不能以空白开头或结尾",
+  "settings.runtime.changelog": "更新日志",
+  "changelog.title": "更新日志",
+  "changelog.subtitle": "本次版本带来的变化",
+  "changelog.group.features": "新功能",
+  "changelog.group.improvements": "体验优化",
+  "changelog.group.fixes": "问题修复",
+  "changelog.history": "近期版本",
+  "changelog.published_at": "发布于 {date}",
+  "changelog.build": "构建 {build}",
+  "changelog.close": "关闭"
 }

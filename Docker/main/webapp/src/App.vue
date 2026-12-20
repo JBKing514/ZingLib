@@ -6,6 +6,7 @@
     />
     <setup-wizard :t="t" />
     <local-upload-dialog />
+    <changelog-dialog />
 
     <RouterView />
 
@@ -27,6 +28,7 @@ import { storeToRefs } from "pinia";
 import AuthGate from "./components/AuthGate.vue";
 import SetupWizard from "./components/SetupWizard.vue";
 import LocalUploadDialog from "./components/tools/LocalUploadDialog.vue";
+import ChangelogDialog from "./components/ChangelogDialog.vue";
 import { useLayoutStore } from "./stores/layoutStore";
 import { useDashboardStore } from "./stores/dashboardStore";
 import { useControlStore } from "./stores/controlStore";
@@ -35,10 +37,19 @@ import { useXpStore } from "./stores/xpStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useAppStore } from "./stores/appStore";
 import { useToastStore } from "./stores/useToastStore";
+import { useChangelogDialogStore } from "./stores/changelogDialogStore";
 import { useThemeManager } from "./composables/useThemeManager";
 import { formatDateMinute, formatDateTime } from "./utils/helpers";
 import { pathSettingsMap, settingsPathMap } from "./settingsTabs";
 import { cancelTagReapply, getTagReapplyStatus, getTasks, getVisualTaskStatus, stopTask, stopVisualTask } from "./api";
+import {
+  defaultStorage,
+  fetchVersionInfo,
+  readSeenVersion,
+  shouldAutoOpen,
+  versionKeyOf,
+  writeSeenVersion,
+} from "./utils/appVersion";
 import {
   BG_POLL_WAKE_EVENT,
   TASK_ACTIVE_STATUSES,
@@ -82,9 +93,11 @@ const {
 const {
   showAuthGate: authGateOpen,
   authReady,
+  showSetupWizard,
 } = storeToRefs(appStore);
 
 const toast = toastStore;
+const changelogDialogStore = useChangelogDialogStore();
 let authRequiredListener = null;
 let windowScrollListener = null;
 let windowResizeListener = null;
@@ -93,6 +106,46 @@ let backgroundPollWakeListener = null;
 let mainScrollEl = null;
 let lastVisualErrorSeq = 0;
 let appInitialized = false;
+// ZING-33: the upgrade check runs at most once per page load (the gate /
+// wizard state transitions below re-arm it, the flag stops a re-check after
+// a login -> logout -> login round trip from popping twice).
+let changelogChecked = false;
+
+/**
+ * ZING-33: the version-upgrade changelog check.
+ *
+ * Runs only once the user is ON the main interface (auth ready, gate and
+ * setup wizard both closed) -- never over the login screen or the first-run
+ * wizard. A first-use browser records the current identity silently instead
+ * of popping; only a PRIOR record that differs triggers the dialog, and the
+ * dialog itself writes the new identity when the user confirms it.
+ */
+async function runChangelogUpgradeCheck() {
+  if (changelogChecked) return;
+  changelogChecked = true;
+  const info = await fetchVersionInfo();
+  // Network / payload failure: silent skip, nothing blocks the app.
+  if (!info) return;
+  const storage = defaultStorage();
+  const currentKey = versionKeyOf(info);
+  const seenKey = readSeenVersion(storage);
+  if (!seenKey) {
+    writeSeenVersion(storage, currentKey);
+    return;
+  }
+  if (shouldAutoOpen(seenKey, currentKey)) {
+    changelogDialogStore.openDialog(info);
+  }
+}
+
+watch(
+  () => [authGateOpen.value, showSetupWizard.value, authReady.value],
+  ([gateOpen, wizardOpen, ready]) => {
+    if (!ready || gateOpen || wizardOpen) return;
+    runChangelogUpgradeCheck();
+  },
+  { immediate: true },
+);
 
 // ZING-18: the three background status endpoints no longer run two
 // unconditional 2.5s intervals (~36 requests / 30s on an idle page). Each

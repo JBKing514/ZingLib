@@ -1096,5 +1096,15 @@
   "tools.upload.remove": "Remove this row",
   "tools.upload.clear_all": "Clear list",
   "tools.upload.busy_close_hint": "Upload in progress — this dialog cannot be closed yet",
-  "tools.upload.name.whitespace": "Name cannot start or end with whitespace"
+  "tools.upload.name.whitespace": "Name cannot start or end with whitespace",
+  "settings.runtime.changelog": "Changelog",
+  "changelog.title": "Changelog",
+  "changelog.subtitle": "What changed in this version",
+  "changelog.group.features": "New features",
+  "changelog.group.improvements": "Improvements",
+  "changelog.group.fixes": "Fixes",
+  "changelog.history": "Recent releases",
+  "changelog.published_at": "Released {date}",
+  "changelog.build": "Build {build}",
+  "changelog.close": "Close"
 }

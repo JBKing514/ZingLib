@@ -398,7 +398,25 @@
         />
       </v-col>
       <v-col cols="12" md="12">
-        <div class="text-caption text-medium-emphasis">Version: {{ appVersion || '-' }}</div>
+        <!-- ZING-33: the version stamp and the changelog re-open button share
+             ONE wrapping row: the button sits beside `Version: ...` on desktop
+             and drops below it on narrow phones instead of overflowing. The
+             button is a plain 8px-radius v-btn (app.css `.v-btn`), never a
+             pill, matching the card's other outlined actions. -->
+        <div class="runtime-version-line">
+          <span class="text-caption text-medium-emphasis">Version: {{ appVersion || '-' }}</span>
+          <v-btn
+            class="changelog-open-btn"
+            size="small"
+            variant="outlined"
+            color="primary"
+            :title="t('settings.runtime.changelog')"
+            :aria-label="t('settings.runtime.changelog')"
+            @click="openChangelogDialog"
+          >
+            {{ t('settings.runtime.changelog') }}
+          </v-btn>
+        </div>
       </v-col>
       <v-col cols="12" md="12" class="d-flex align-center ga-2 flex-wrap">
         <v-chip variant="tonal" color="secondary">{{ t('settings.model.siglip_status', { mb: modelStatus.siglip?.size_mb || 0 }) }}</v-chip>
@@ -427,8 +445,10 @@ import { storeToRefs } from "pinia";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useAppStore } from "../../stores/appStore";
 import { useDashboardStore } from "../../stores/dashboardStore";
+import { useChangelogDialogStore } from "../../stores/changelogDialogStore";
 import { verifyPassword, validateSetupDb } from "../../api";
 import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../../utils/themePalette";
+import { embeddedVersion, fetchVersionInfo } from "../../utils/appVersion";
 
 /**
  * The database coordinates, in the order the panel binds them.
@@ -450,6 +470,7 @@ export default {
   setup() {
     const settingsStore = useSettingsStore();
     const appStore = useAppStore();
+    const changelogDialogStore = useChangelogDialogStore();
     const isRecoveryMode = computed(() => appStore.isRecoveryMode);
     // The account card renders the name as read-only text, so it needs the
     // store's user object in scope. Using it in the template without exposing it
@@ -760,19 +781,17 @@ export default {
       if (settingsStore.dbHealth?.ok === null || settingsStore.dbHealth?.ok === undefined) {
         await settingsStore.refreshDbHealth();
       }
-      const embeddedVersion = typeof __APP_VERSION__ !== "undefined" ? String(__APP_VERSION__ || "").trim() : "";
-      try {
-        const res = await fetch("/version.json", { cache: "no-store" });
-        if (!res.ok) {
-          appVersion.value = embeddedVersion;
-          return;
-        }
-        const data = await res.json();
-        appVersion.value = String(data?.version || "").trim() || embeddedVersion;
-      } catch {
-        appVersion.value = embeddedVersion;
-      }
+      // ZING-33: the SAME shared version source the upgrade check reads --
+      // live stamp with the embedded bundle version as fallback.
+      const info = await fetchVersionInfo();
+      appVersion.value = info?.version || embeddedVersion();
     });
+
+    // ZING-33: the settings entry re-opens the global changelog dialog; the
+    // dialog fetches the live stamp itself (no read-state restriction).
+    function openChangelogDialog() {
+      changelogDialogStore.openDialog();
+    }
 
     function onUnlockChange(val) {
       if (!val) {
@@ -853,6 +872,7 @@ export default {
       securityDefaults,
       securityDefaultFields,
       appVersion,
+      openChangelogDialog,
       passwordDialog, passwordStep, passwordOld, passwordNew, passwordNew2, passwordBusy, passwordUseRecovery,
       renameDialog, renamePassword, renameNewName, renameBusy,
       deleteDialog, deletePassword, deleteBusy,
@@ -915,5 +935,13 @@ export default {
   display: flex;
   align-items: center;
   margin-top: 6px;
+}
+
+/* ZING-33: version stamp + changelog button on one wrapping row. */
+.runtime-version-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 </style>

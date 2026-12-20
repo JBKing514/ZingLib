@@ -432,7 +432,10 @@ test("the toolbar menu writes the same config keys and the settings page binds t
   assert.match(dash, /setFeedGridGap\(opt\.value\)/, "gap chips write the gap key");
   // ZING-24 review AB #2: both surfaces route through the pure linkage
   // helpers and write all three config keys (auto-save persists them).
-  assert.match(dash, /setFeedGridPreset\(value\) \{[\s\S]{0,400}applyFeedGridPresetSelection\(/,
+  // ZING-28 widened the preset setter (custom-expand + memory restore + the
+  // review-blocker-1 leave-custom memory save ahead of the linkage call), so
+  // the window covers the whole body.
+  assert.match(dash, /setFeedGridPreset\(value\) \{[\s\S]{0,1800}applyFeedGridPresetSelection\(/,
     "the preset setter applies the linkage");
   assert.match(dash, /setFeedGridColumns\(value\) \{[\s\S]{0,400}applyFeedGridExplicitSelection\(/,
     "the column setter applies the linkage");
@@ -444,8 +447,12 @@ test("the toolbar menu writes the same config keys and the settings page binds t
   assert.match(generalSettings, /@update:model-value="onFeedGridGapChange"/, "the settings gap select links");
   assert.match(generalSettings, /applyFeedGridPresetSelection\(value/, "the settings page binds the same helper");
   assert.match(generalSettings, /applyFeedGridExplicitSelection\(/, "");
-  // The menu hides in list view -- there is no grid to densify.
-  assert.match(dash, /v-if="homeViewMode !== 'list'"/, "list view hides the density entry");
+  // ZING-28: the merged entry stays visible in EVERY view mode (the panel
+  // opens in list view too), and only the density SECTION hides there.
+  assert.match(dash, /v-if="homeViewMode !== 'list'"/, "list view hides the density section");
+  const entryAt = dash.indexOf('ref="displaySettingsEntry"');
+  assert.ok(entryAt > 0, "the merged display-settings entry exists");
+  assert.doesNotMatch(dash.slice(entryAt, entryAt + 420), /v-if=/, "the entry itself is not gated by view mode");
   for (const key of ["FEED_GRID_DENSITY", "FEED_GRID_COLUMNS", "FEED_GRID_GAP"]) {
     assert.match(generalSettings, new RegExp(`v-model="config\\.${key}"`), `the settings page binds ${key}`);
   }
@@ -458,6 +465,142 @@ test("the toolbar menu writes the same config keys and the settings page binds t
   for (const key of ["FEED_GRID_DENSITY", "FEED_GRID_COLUMNS", "FEED_GRID_GAP"]) {
     assert.match(constantsSrc, new RegExp(`"${key}": \\{"type": "text", "default": "auto"\\}`), `CONFIG_SPECS carries ${key}`);
   }
+});
+
+test("ZING-28: the merged display panel replaces the toggle and the density menu", () => {
+  // ONE entry button (grid glyph + chevron) with a local title; the panel
+  // carries the three view-mode cards on top and the density segments below.
+  assert.match(dash, /class="home-display-btn flex-shrink-0"/, "the single merged entry button");
+  assert.match(dash, /:title="t\('home\.display_settings'\)"/, "the entry is labelled display settings");
+  assert.match(dash, /mdi-menu-down/, "the entry carries the down chevron");
+  assert.match(dash, /v-for="card in feedViewModeCards"/, "three view-mode selection cards");
+  assert.match(dash, /:aria-pressed="homeViewMode === card\.value"/, "card selection is exposed to AT");
+  assert.match(dash, /@click="setFeedViewMode\(card\.value\)"/);
+  assert.match(dash, /v-for="opt in feedDensityPresetItems"/, "five equal-width preset segments");
+  assert.match(dash, /:aria-pressed="feedGridPresetValue === opt\.value"/);
+  assert.match(dash, /v-if="feedGridCustomOpen"/, "columns / gap expand only under custom");
+  assert.match(dash, /v-for="opt in feedDensityColumnItems"/);
+  assert.match(dash, /v-for="opt in feedDensityGapItems"/);
+  assert.match(dash, /feedDensityEffectiveLabel/, "the bottom readout shows the painted geometry");
+  // The panel stays open across clicks and closes on outside click / Esc.
+  assert.match(dash, /:close-on-content-click="false"/);
+  assert.match(dash, /@keydown\.esc="closeDisplaySettings"/);
+  // Both locales carry the new panel keys and the renamed view cards.
+  for (const locale of ["zh", "en"]) {
+    const dict = JSON.parse(read(`./src/i18n/${locale}.json`));
+    for (const key of [
+      "home.display_settings",
+      "home.view_mode",
+      "home.view.wide",
+      "home.view.compact",
+      "home.view.list",
+      "home.grid_density.columns.auto",
+      "home.grid_density.columns.n",
+      "home.grid_density.gap_option.auto",
+      "home.grid_density.gap_option.tight",
+      "home.grid_density.gap_option.compact",
+      "home.grid_density.gap_option.standard",
+      "home.grid_density.gap_option.roomy",
+    ]) {
+      assert.ok(String(dict[key] || "").trim(), `${locale} carries ${key}`);
+    }
+  }
+  assert.equal(JSON.parse(read("./src/i18n/zh.json"))["home.view.wide"], "完整");
+  assert.equal(JSON.parse(read("./src/i18n/en.json"))["home.view.wide"], "Full");
+});
+
+test("ZING-28: presets collapse the custom area and custom restores the last pick", () => {
+  const run = (name) => runInNewContext(`(() => ({ ${sliceMethod(dash, name)} }))()`, {
+    applyFeedGridPresetSelection,
+    applyFeedGridExplicitSelection,
+    normalizeFeedGridColumns,
+    normalizeFeedGridGap,
+    normalizeFeedGridPreset,
+    String,
+    Number,
+  });
+  const preset = run("setFeedGridPreset").setFeedGridPreset;
+  const columns = run("setFeedGridColumns").setFeedGridColumns;
+  const gap = run("setFeedGridGap").setFeedGridGap;
+  const ctx = {
+    config: { FEED_GRID_DENSITY: "auto", FEED_GRID_COLUMNS: "auto", FEED_GRID_GAP: "auto" },
+    feedGridCustomOpen: false,
+    feedGridCustomMemory: null,
+  };
+  // custom expands the area; with no memory yet it stays auto/auto.
+  preset.call(ctx, "custom");
+  assert.equal(ctx.feedGridCustomOpen, true, "custom expands the fine-tune area");
+  assert.equal(ctx.config.FEED_GRID_COLUMNS, "auto");
+  assert.equal(ctx.config.FEED_GRID_GAP, "auto");
+  // explicit picks are remembered and keep the area open.
+  columns.call(ctx, "3");
+  gap.call(ctx, "compact");
+  assert.equal(ctx.feedGridCustomOpen, true);
+  assert.equal(ctx.config.FEED_GRID_DENSITY, "custom");
+  assert.equal(ctx.feedGridCustomMemory.columns, "3");
+  assert.equal(ctx.feedGridCustomMemory.gap, "compact");
+  // a named preset paints its own geometry and collapses the area.
+  preset.call(ctx, "roomy");
+  assert.equal(ctx.feedGridCustomOpen, false, "a preset collapses the custom area");
+  assert.equal(ctx.config.FEED_GRID_DENSITY, "roomy");
+  assert.equal(ctx.config.FEED_GRID_COLUMNS, "auto");
+  assert.equal(ctx.config.FEED_GRID_GAP, "auto");
+  // switching back to custom restores the remembered pick.
+  preset.call(ctx, "custom");
+  assert.equal(ctx.feedGridCustomOpen, true);
+  assert.equal(ctx.config.FEED_GRID_COLUMNS, "3", "custom restores the last columns");
+  assert.equal(ctx.config.FEED_GRID_GAP, "compact", "custom restores the last gap");
+  assert.equal(ctx.config.FEED_GRID_DENSITY, "custom");
+  // Review blocker 2: one value back to auto keeps custom (and the area
+  // open) while the other stays explicit; BOTH back to auto puts the preset
+  // back to auto AND collapses the area -- the open state follows the
+  // linked preset, highlight and area never disagree.
+  columns.call(ctx, "auto");
+  assert.equal(ctx.config.FEED_GRID_DENSITY, "custom", "one explicit value left = still custom");
+  assert.equal(ctx.feedGridCustomOpen, true, "the area stays open while an explicit value remains");
+  gap.call(ctx, "auto");
+  assert.equal(ctx.config.FEED_GRID_DENSITY, "auto");
+  assert.equal(ctx.feedGridCustomOpen, false, "both back to auto collapses the custom area");
+});
+
+test("ZING-28: a pre-existing custom config survives a named-preset round trip", () => {
+  const run = (name) => runInNewContext(`(() => ({ ${sliceMethod(dash, name)} }))()`, {
+    applyFeedGridPresetSelection,
+    applyFeedGridExplicitSelection,
+    normalizeFeedGridColumns,
+    normalizeFeedGridGap,
+    normalizeFeedGridPreset,
+    String,
+    Number,
+  });
+  const preset = run("setFeedGridPreset").setFeedGridPreset;
+  // Review blocker 1: the server-loaded custom pair (no session pick yet) is
+  // remembered when leaving custom through a named preset, and a later click
+  // on custom restores it.
+  const ctx = {
+    config: { FEED_GRID_DENSITY: "custom", FEED_GRID_COLUMNS: "2", FEED_GRID_GAP: "tight" },
+    feedGridCustomOpen: false,
+    feedGridCustomMemory: null,
+  };
+  preset.call(ctx, "roomy");
+  assert.equal(ctx.feedGridCustomOpen, false, "a preset collapses the custom area");
+  assert.equal(ctx.config.FEED_GRID_DENSITY, "roomy");
+  assert.equal(ctx.config.FEED_GRID_COLUMNS, "auto");
+  assert.equal(ctx.config.FEED_GRID_GAP, "auto");
+  preset.call(ctx, "custom");
+  assert.equal(ctx.feedGridCustomOpen, true);
+  assert.equal(ctx.config.FEED_GRID_COLUMNS, "2", "pre-existing custom columns restored");
+  assert.equal(ctx.config.FEED_GRID_GAP, "tight", "pre-existing custom gap restored");
+  // An auto/auto state is not a custom pick: it never clobbers the memory.
+  const ctx2 = {
+    config: { FEED_GRID_DENSITY: "roomy", FEED_GRID_COLUMNS: "auto", FEED_GRID_GAP: "auto" },
+    feedGridCustomOpen: false,
+    feedGridCustomMemory: { columns: "3", gap: "compact" },
+  };
+  preset.call(ctx2, "compact");
+  assert.equal(ctx2.feedGridCustomMemory.columns, "3", "auto/auto leaves keep the memory");
+  preset.call(ctx2, "custom");
+  assert.equal(ctx2.config.FEED_GRID_COLUMNS, "3", "the untouched memory still restores");
 });
 
 test("the dense rules tighten cards without touching the auto-mode look", () => {

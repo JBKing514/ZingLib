@@ -16,7 +16,7 @@
     "plotly.js-dist-min": "^4.2.0",
     "vue": "^3.5.44",
     "vue-router": "^5.6.1",
-    "vuetify": "^4.4.0"
+    "vuetify": "^4.4.1"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",

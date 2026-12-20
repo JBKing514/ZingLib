@@ -4,6 +4,13 @@
 // view-settings entry stepping back tonally, and sort / filter / view settings
 // / upload sharing ONE geometry contract (height, 8px radius, 18px glyph).
 //
+// AB round 1 adds three contracts: the icon-only upload key centres its glyph
+// through a default-slot face (no residual `prepend-icon` margins) and stays
+// a true square via the shared `--home-tool-btn-size` variable (40px, 44px in
+// duo); the switch labels are NEVER hidden on narrow surfaces (the row's
+// `wrap` is the allowed last-resort fallback instead); and the narrow tiers
+// key off the row's own width.
+//
 // Source-text contracts in the house style: the view is a 5.5k-line SFC, so
 // these assertions pin the markup / handler / CSS shapes the CDP run measures
 // on desktop, phone and duo -- a regression that splits the row back into two
@@ -19,7 +26,10 @@ test("ZING-32: the switches and the view/upload actions share ONE space-between 
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.match(dash, /<div class="home-toolbar-row">/);
   assert.match(dash, /\.home-toolbar-row \{[\s\S]*?justify-content: space-between/);
-  assert.match(dash, /\.home-toolbar-row \{[\s\S]*?flex-wrap: nowrap/);
+  // `wrap` is the plan's last-resort fallback: a phone row physically cannot
+  // carry labelled switches AND the action group on ONE line, so the action
+  // group drops below instead of the switch labels being hidden.
+  assert.match(dash, /\.home-toolbar-row \{[\s\S]*?flex-wrap: wrap/);
   // The switch slot only exists on the local gallery tab ...
   assert.match(dash, /<div v-if="homeTab === 'local_gallery'" class="home-switch-slot">/);
   // ... and tabs without it keep the action group right-aligned through the
@@ -38,17 +48,30 @@ test("ZING-32: the switches and the view/upload actions share ONE space-between 
 test("ZING-32: the upload button reuses the app-wide dialog, never a second picker", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   // Solid primary flat button, icon + localized label.
-  assert.match(dash, /class="home-tool-btn home-upload-btn flex-shrink-0"[\s\S]{0,400}?color="primary"[\s\S]{0,200}?variant="flat"[\s\S]{0,200}?prepend-icon="mdi-upload"/);
+  assert.match(dash, /class="home-tool-btn home-upload-btn flex-shrink-0"[\s\S]{0,400}?color="primary"[\s\S]{0,200}?variant="flat"/);
   assert.match(dash, /<span class="home-upload-label">\{\{ t\('home\.toolbar\.upload'\) \}\}<\/span>/);
   // The localized tooltip and accessible name live on the button itself, so
   // they survive the narrow-screen label drop.
   const upload = dash.slice(
     dash.indexOf('class="home-tool-btn home-upload-btn'),
     dash.indexOf("</v-btn>", dash.indexOf("home-upload-btn")),
-  );
+  ).replace(/<!--[\s\S]*?-->/g, "");
   assert.match(upload, /:title="t\('home\.toolbar\.upload'\)"/);
   assert.match(upload, /:aria-label="t\('home\.toolbar\.upload'\)"/);
   assert.match(upload, /@click="openHomeUploadDialog"/);
+  // AB round 1: the glyph lives in the DEFAULT slot inside a centring face --
+  // a residual `prepend-icon` keeps Vuetify's asymmetric margins and pushes
+  // the icon off-centre once the label drops.
+  assert.doesNotMatch(upload, /prepend-icon/, "no prepend-icon margin survives the icon-only state");
+  assert.match(
+    upload,
+    /<span class="home-upload-btn-face">\s*<v-icon aria-hidden="true">mdi-upload<\/v-icon>\s*<span class="home-upload-label">/,
+  );
+  assert.match(
+    dash,
+    /\.home-upload-btn-face \{[\s\S]*?display: inline-flex;[\s\S]*?justify-content: center;/,
+    "the face centres its children, so a lone icon auto-centres",
+  );
   // The handler funnels through the shared store: folder mode aims at the
   // directory being browsed (normalized exactly like the folder scroll key),
   // every other tab at the library root; a successful import refreshes the feed.
@@ -92,15 +115,23 @@ test("ZING-32: the four toolbar buttons share ONE geometry contract", () => {
     "the phone sort / filter buttons carry the contract too",
   );
   // One height, 8px small-radius rectangle, 18px primary glyph ...
-  assert.match(dash, /\.home-tool-btn \{[\s\S]*?height: 40px;[\s\S]*?border-radius: 8px;/);
+  // ... carried by ONE size variable so the icon-only upload key stays a true
+  // square on every surface (40x40, and 44x44 inside the duo grid).
+  assert.match(dash, /\.home-tool-btn \{[\s\S]*?--home-tool-btn-size: 40px;[\s\S]*?height: var\(--home-tool-btn-size\);[\s\S]*?border-radius: 8px;/);
   assert.match(dash, /\.home-tool-btn :deep\(\.v-icon\) \{[\s\S]*?font-size: 18px/);
   // ... while the view-settings chevron stays a 14px accessory.
   assert.match(dash, /\.home-tool-btn :deep\(\.v-icon\.home-display-btn-chevron\) \{[\s\S]*?font-size: 14px/);
   // The duo grid grows all four together instead of drifting sort/filter apart.
-  assert.match(dash, /\.duo-header \.home-tool-btn \{[\s\S]*?height: 44px !important;/);
+  assert.match(dash, /\.duo-header \.home-tool-btn \{[\s\S]*?--home-tool-btn-size: 44px;/);
   const duoSortFilter = dash.indexOf(".duo-header .home-sort-btn,");
   const duoRule = dash.slice(duoSortFilter, dash.indexOf("}", duoSortFilter));
   assert.doesNotMatch(duoRule, /height/, "the duo height lives on the shared contract only");
+  const duoToolRule = dash.indexOf(".duo-header .home-tool-btn {");
+  assert.doesNotMatch(
+    dash.slice(duoToolRule, dash.indexOf("}", duoToolRule)),
+    /height:/,
+    "the duo rule only re-sizes the shared variable, never a bare height",
+  );
 });
 
 test("ZING-32: narrow surfaces drop the upload label, keeping a11y and square icon geometry", () => {
@@ -112,7 +143,14 @@ test("ZING-32: narrow surfaces drop the upload label, keeping a11y and square ic
   assert.match(dash, /@container \(max-width: 520px\) \{[\s\S]*?\.home-upload-label \{\s*display: none;\s*\}/);
   // The icon-only button stays square and centered, matching the icon-only
   // sort / filter keys; the localized title / aria-label stay on the button.
-  assert.match(dash, /@container \(max-width: 520px\) \{[\s\S]*?\.home-upload-btn \{[\s\S]*?width: 40px[\s\S]*?justify-content: center/);
+  assert.match(dash, /@container \(max-width: 520px\) \{[\s\S]*?\.home-upload-btn \{[\s\S]*?width: var\(--home-tool-btn-size\)[\s\S]*?justify-content: center/);
+  // AB round 1: the switch labels are NEVER hidden on narrow surfaces -- the
+  // 400px tier only tightens them; hiding them was the round-1 blocker.
+  const tier400 = dash.slice(dash.indexOf("@container (max-width: 400px) {"), dash.indexOf("@container (max-width: 400px) {") + 500);
+  assert.match(tier400, /\.home-switch-slot \{[\s\S]*?gap: 4px 10px/, "the narrow tier tightens the switch gap");
+  assert.match(tier400, /\.home-switch-slot :deep\(\.v-label\) \{[\s\S]*?font-size: 0\.8125rem/, "the narrow tier keeps the labels, only tightening");
+  assert.doesNotMatch(tier400, /clip: rect\(0 0 0 0\)/, "no visually-hidden clip on the switch labels");
+  assert.doesNotMatch(tier400, /position: absolute/, "no out-of-flow hiding of the switch labels");
 });
 
 test("ZING-32: the duo grid tracks the merged row as ONE item in the right half", () => {

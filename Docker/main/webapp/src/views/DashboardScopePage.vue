@@ -249,12 +249,19 @@
                   class="home-tool-btn home-upload-btn flex-shrink-0"
                   color="primary"
                   variant="flat"
-                  prepend-icon="mdi-upload"
                   :title="t('home.toolbar.upload')"
                   :aria-label="t('home.toolbar.upload')"
                   @click="openHomeUploadDialog"
                 >
-                  <span class="home-upload-label">{{ t('home.toolbar.upload') }}</span>
+                  <!-- ZING-32 AB round 1: the glyph lives in the DEFAULT slot
+                       inside a centring face. A residual `prepend-icon` keeps
+                       Vuetify's asymmetric `.v-btn__prepend` margins and the
+                       slot beside it, pushing the icon ~6px left of centre
+                       once the narrow-screen label drops. -->
+                  <span class="home-upload-btn-face">
+                    <v-icon aria-hidden="true">mdi-upload</v-icon>
+                    <span class="home-upload-label">{{ t('home.toolbar.upload') }}</span>
+                  </span>
                 </v-btn>
               </div>
             </div>
@@ -4729,16 +4736,19 @@ export default {
 /* ZING-32: the merged toolbar row. The switch slot and the action slot share
    ONE line, space-between; the action slot's margin-left:auto keeps it
    hugging the right edge on tabs that render no switch slot (favorites /
-   history), so no blank row is left behind. The row is also a size container:
-   the label-drop below keys off the row's OWN width, which is what makes duo
-   half-panels and phone portrait behave alike instead of trusting the device
-   type. */
+   history), so no blank row is left behind. `wrap` is only the last-resort
+   fallback the plan allows: a phone-portrait row physically cannot carry both
+   labelled switches and the action group on ONE line, so the action group
+   drops to a right-aligned second line instead of the switch labels being
+   hidden. The row is also a size container: the label-drop below keys off the
+   row's OWN width, which is what makes duo half-panels and phone portrait
+   behave alike instead of trusting the device type. */
 .home-toolbar-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   margin-top: 8px;
   container-type: inline-size;
 }
@@ -4765,7 +4775,11 @@ export default {
    button audit). The view-settings chevron is an accessory glyph and keeps
    its smaller size; the chevron's rotation transition is untouched. */
 .home-tool-btn {
-  height: 40px;
+  /* ONE size variable carries the shared geometry: 40px everywhere, 44px
+     inside the duo grid (AB round 1), so the icon-only upload key stays a
+     true square on every surface instead of 40x44. */
+  --home-tool-btn-size: 40px;
+  height: var(--home-tool-btn-size);
   border-radius: 8px;
   flex: 0 0 auto;
 }
@@ -4782,6 +4796,16 @@ export default {
   height: 14px;
 }
 
+/* The upload glyph + label share ONE centring face (AB round 1): with the
+   label hidden the face holds a single child and auto-centres it, which is
+   what keeps the icon dead-centre in the icon-only square. */
+.home-upload-btn-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
 /* Narrow surface (phone portrait, DUO HALF-PANEL, narrow desktop window): the
    upload button keeps only its icon to save space; the localized title /
    aria-label stay on the button so hover and assistive tech still read the
@@ -4796,33 +4820,26 @@ export default {
 
   .home-upload-btn {
     padding: 0 !important;
-    width: 40px;
+    width: var(--home-tool-btn-size);
     /* Vuetify's 64px button floor would keep the icon-only key wide. */
     min-width: 0;
     justify-content: center;
   }
 }
 
-/* Even narrower (phone portrait rows measure ~310px): the switch labels leave
-   the flow too -- visually hidden, so the input's localized aria-label (Vuetify
-   mirrors it) keeps the accessible name -- and the slot gap tightens, so the
-   merged row stays on ONE line without squeezing the switches or overflowing. */
+/* Even narrower (phone-portrait rows measure ~310px): the switch labels STAY
+   visible -- the brief never authorised hiding them -- and only tighten, so
+   both labelled switches still sit side by side on ONE switch row; the row's
+   `wrap` then drops the action group below as the last-resort fallback. */
 @container (max-width: 400px) {
   .home-switch-slot {
-    gap: 8px;
+    gap: 4px 10px;
   }
 
   .home-switch-slot :deep(.v-label) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    clip-path: inset(50%);
+    font-size: 0.8125rem;
+    padding-inline-start: 4px;
     white-space: nowrap;
-    border: 0;
   }
 }
 
@@ -5261,7 +5278,8 @@ export default {
 /* Two equal buttons rather than two icons: the row they sit on is otherwise
    empty once the hinge has taken its share. The 44px height lives on the
    shared tool-button contract so sort / filter / view settings / upload grow
-   together inside the duo grid instead of drifting apart. */
+   together inside the duo grid instead of drifting apart -- and the icon-only
+   upload key follows the SAME variable, staying 44x44 square (AB round 1). */
 .duo-header .home-sort-btn,
 .duo-header .home-filter-btn {
   width: 100% !important;
@@ -5269,7 +5287,7 @@ export default {
 }
 
 .duo-header .home-tool-btn {
-  height: 44px !important;
+  --home-tool-btn-size: 44px;
 }
 
 .duo-header .home-sort-btn {

@@ -29,12 +29,15 @@ import {
   pickOnColor,
   relativeLuminance,
   rgbToHsl,
+  THEME_PRESETS,
 } from "./src/utils/themePalette.js";
 import { useThemeManager } from "./src/composables/useThemeManager.js";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 
-const PRESETS = ["modern", "ocean", "sunset", "forest", "slate", "custom"];
+// ZING-35: the eight built-in presets (five carried over + lavender / rose /
+// crimson) plus custom -- nine registered theme families.
+const PRESETS = [...THEME_PRESETS, "custom"];
 const SEMANTIC_KEYS = ["primary", "secondary", "error", "info", "success", "warning"];
 const REQUIRED_THEME_KEYS = [
   ...SEMANTIC_KEYS,
@@ -191,7 +194,7 @@ test("custom on-* colours are the readable choice and info keeps its own hue", (
 
 test("every preset ships light/dark/OLED themes with complete colours and variables", () => {
   const themes = buildInitialThemes();
-  assert.equal(Object.keys(themes).length, 18, "6 presets x light/dark/darkOled");
+  assert.equal(Object.keys(themes).length, 27, "9 presets x light/dark/darkOled");
   for (const preset of PRESETS) {
     for (const suffix of ["Light", "Dark", "DarkOled"]) {
       const theme = themes[`${preset}${suffix}`];
@@ -227,8 +230,39 @@ test("OLED themes are true black with the elevation fog switched off", () => {
     assert.equal(theme.colors.surface, "#000000", name);
     assert.equal(theme.variables["elevation-overlay-color"], "#000000", name);
     assert.equal(theme.variables["elevation-overlay-opacity-step"], "0%", name);
-    assert.equal(theme.variables["border-color"], "#ffffff", name);
+  assert.equal(theme.variables["border-color"], "#ffffff", name);
     assert.equal(theme.variables["border-opacity"], 0.14, name);
+  }
+});
+
+test("every dark theme's identity colours clear 4.5:1 on their own surface", () => {
+  const themes = buildInitialThemes();
+  for (const preset of PRESETS) {
+    const dark = themes[`${preset}Dark`];
+    assert.ok(dark, `${preset}Dark exists`);
+    for (const key of ["primary", "secondary"]) {
+      const ratio = contrastRatio(dark.colors[key], dark.colors.surface);
+      assert.ok(
+        ratio >= 4.5,
+        `${preset}Dark ${key} ${dark.colors[key]} on ${dark.colors.surface} = ${ratio.toFixed(2)}:1`,
+      );
+    }
+    // The readable foregrounds follow from the identity colours.
+    for (const key of ["primary", "secondary"]) {
+      assert.equal(dark.colors[`on-${key}`], pickOnColor(dark.colors[key]), `${preset}Dark on-${key}`);
+    }
+  }
+  // The five ORIGINAL palettes keep their shipped values (backward compat).
+  const carried = {
+    modern: ["#2563eb", "#0ea5e9"],
+    ocean: ["#0f766e", "#0891b2"],
+    sunset: ["#ea580c", "#e11d48"],
+    forest: ["#166534", "#0f766e"],
+    slate: ["#334155", "#475569"],
+  };
+  for (const [preset, [primary, secondary]] of Object.entries(carried)) {
+    assert.equal(themes[`${preset}Light`].colors.primary, primary, `${preset} light primary`);
+    assert.equal(themes[`${preset}Light`].colors.secondary, secondary, `${preset} light secondary`);
   }
 });
 

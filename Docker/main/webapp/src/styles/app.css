@@ -956,3 +956,173 @@ html.duo-active .home-sort-overlay > .home-sort-content {
 .vo-card--pocket .vo-card-title {
   font-size: 10.5px;
 }
+
+/* ---------------------------------------------------------------------------
+   ZING-35: the appearance visual cards -- the theme-mode mini-window row and
+   the Tachiyomi-style palette-card row. Same 8px-rectangle language as
+   .vo-card (never a pill; theme-variable borders / tints; primary border +
+   round check badge when selected). The palette previews' colours arrive as
+   inline :style bindings from `getPresetPreviewColors`, so this block itself
+   carries no hardcoded hue.
+   --------------------------------------------------------------------------- */
+.vo-card-row--theme {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* The mini-window schematic needs a taller art band so the window reads as a
+   window; the whole card still lands inside the issue's 100-116px envelope. */
+.vo-card-row--theme .vo-card {
+  min-height: 104px;
+}
+
+.vo-card-row--theme .vo-card-art > svg {
+  height: 60px;
+  max-width: 108px;
+}
+
+.theme-oled-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.palette-card-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.palette-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 6px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  color: rgba(var(--v-theme-on-surface), 0.78);
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+}
+
+.palette-card:hover {
+  background: rgba(var(--v-theme-on-surface), 0.09);
+}
+
+.palette-card:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.palette-card.is-selected {
+  background: rgba(var(--v-theme-primary), 0.1);
+  border-color: rgba(var(--v-theme-primary), 0.6);
+}
+
+.palette-card.is-selected .palette-card-title {
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+}
+
+.palette-card-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  max-width: 96px;
+  min-height: 76px;
+  padding: 6px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.palette-card-topbar {
+  height: 8px;
+  border-radius: 4px;
+}
+
+.palette-card-surface {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+  min-height: 30px;
+  padding: 5px;
+  border-radius: 6px;
+}
+
+.palette-card-badge {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.palette-card-bottom {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: auto;
+}
+
+.palette-card-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.palette-card-bar {
+  flex: 1;
+  min-width: 0;
+  height: 8px;
+  border-radius: 4px;
+}
+
+.palette-card-title {
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-card-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+}
+
+.palette-card--custom .palette-card-preview--custom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--v-theme-primary), 0.12);
+  color: rgb(var(--v-theme-primary));
+}
+
+.palette-card-swatches {
+  display: flex;
+  gap: 4px;
+}
+
+.palette-card-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.35);
+}

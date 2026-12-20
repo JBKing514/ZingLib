@@ -74,7 +74,10 @@ test("private mode gives the app bar and sidebar an explicit private palette", (
 
 test("private mode forces a dark runtime theme and restores the saved mode on exit", () => {
   assert.match(app, /useThemeManager\(config, privateMode\)/);
-  assert.match(themeManager, /privateModeRef\?\.value === true \|\| modeSetting === "dark"/);
+  // ZING-35: the manager delegates the resolution to the SAME pure rule the
+  // settings page's preview cards call (privateMode included).
+  assert.match(themeManager, /resolveThemeAppearance\(config, \{/);
+  assert.match(themeManager, /privateMode: privateModeRef\?\.value === true/);
   assert.match(themeManager, /privateModeRef\?\.value,/,
     "theme resolution reruns when private mode changes");
   assert.doesNotMatch(app, /DATA_UI_THEME_MODE\s*=/,

@@ -162,11 +162,54 @@
         <circle cx="46" cy="44" r="5" />
       </g>
     </template>
+
+    <!-- ZING-35 theme mode: three mini-window schematics. Unlike every other
+         schematic these paint REAL colours (a light preview must stay light
+         on a dark installation), so they read the fixed palettes from
+         `THEME_MODE_PREVIEWS` -- passed in via the `palette` prop or the
+         built-in default for the branch. Window = frame + top bar + sidebar +
+         gallery grid cells; `theme-system` splits one window light/dark. -->
+    <template v-else-if="name === 'theme-light' || name === 'theme-dark'">
+      <rect x="4" y="6" width="88" height="52" rx="6" :fill="pv(name).bg" :stroke="pv(name).frame" stroke-width="2" />
+      <rect x="7" y="9" width="82" height="9" rx="3" :fill="pv(name).topbar" />
+      <rect x="7" y="21" width="20" height="34" rx="3" :fill="pv(name).sidebar" :stroke="pv(name).frame" stroke-width="0.75" opacity="0.9" />
+      <g :fill="pv(name).cell">
+        <rect x="31" y="21" width="17" height="15" rx="3" />
+        <rect x="52" y="21" width="17" height="15" rx="3" />
+        <rect x="73" y="21" width="13" height="15" rx="3" />
+        <rect x="31" y="40" width="17" height="15" rx="3" />
+        <rect x="52" y="40" width="17" height="15" rx="3" />
+        <rect x="73" y="40" width="13" height="15" rx="3" />
+      </g>
+    </template>
+
+    <template v-else-if="name === 'theme-system'">
+      <rect x="4" y="6" width="44" height="52" rx="6" :fill="modeLight.bg" />
+      <rect x="7" y="9" width="38" height="8" rx="3" :fill="modeLight.topbar" />
+      <rect x="7" y="20" width="12" height="35" rx="2.5" :fill="modeLight.sidebar" :stroke="modeLight.frame" stroke-width="0.75" opacity="0.9" />
+      <g :fill="modeLight.cell">
+        <rect x="22" y="20" width="10" height="15" rx="2.5" />
+        <rect x="35" y="20" width="10" height="15" rx="2.5" />
+        <rect x="22" y="39" width="10" height="15" rx="2.5" />
+        <rect x="35" y="39" width="10" height="15" rx="2.5" />
+      </g>
+      <rect x="48" y="6" width="44" height="52" rx="6" :fill="modeDark.bg" />
+      <rect x="51" y="9" width="38" height="8" rx="3" :fill="modeDark.topbar" />
+      <rect x="51" y="20" width="12" height="35" rx="2.5" :fill="modeDark.sidebar" />
+      <g :fill="modeDark.cell">
+        <rect x="66" y="20" width="10" height="15" rx="2.5" />
+        <rect x="79" y="20" width="10" height="15" rx="2.5" />
+        <rect x="66" y="39" width="10" height="15" rx="2.5" />
+        <rect x="79" y="39" width="10" height="15" rx="2.5" />
+      </g>
+      <rect x="46.5" y="6" width="3" height="52" :fill="pv(name).frame" />
+    </template>
   </svg>
 </template>
 
 <script>
 import { VISUAL_OPTION_ART_NAMES } from "../utils/visualOptionArt";
+import { THEME_MODE_PREVIEWS } from "../utils/themePalette";
 
 /**
  * Per-name aspect ratios: the landscape schematics are 96x64 (a 3:2 frame
@@ -186,6 +229,9 @@ const VIEW_BOXES = Object.freeze({
   "grid-standard": "0 0 96 64",
   "grid-compact": "0 0 96 64",
   "grid-custom": "0 0 96 64",
+  "theme-light": "0 0 96 64",
+  "theme-dark": "0 0 96 64",
+  "theme-system": "0 0 96 64",
 });
 
 export default {
@@ -193,11 +239,24 @@ export default {
   props: {
     /** One of `VISUAL_OPTION_ART_NAMES`. Unknown names paint nothing. */
     name: { type: String, required: true },
+    /**
+     * Fixed colour palette for the theme-mode schematics (ZING-35): the
+     * mini-window preview must show what light / dark LOOK like, not inherit
+     * the live theme. Null falls back to the built-in `THEME_MODE_PREVIEWS`
+     * entry for the branch; every currentColor schematic ignores it.
+     */
+    palette: { type: Object, default: null },
   },
-  setup() {
+  setup(props) {
     return {
       viewBoxFor: (name) => VIEW_BOXES[name] || "0 0 96 64",
       names: VISUAL_OPTION_ART_NAMES,
+      modeLight: THEME_MODE_PREVIEWS.light,
+      modeDark: THEME_MODE_PREVIEWS.dark,
+      pv: (name) =>
+        name === "theme-system"
+          ? props.palette || THEME_MODE_PREVIEWS.system
+          : props.palette || THEME_MODE_PREVIEWS[name] || {},
     };
   },
 };

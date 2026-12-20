@@ -16,6 +16,8 @@
 // hue while reaching 4.5:1 on the dark surface, and true-black OLED themes
 // with the elevation overlay switched off.
 
+import { asBool } from "./helpers.js";
+
 const HEX3_RE = /^#?([0-9a-fA-F]{3})$/;
 const HEX6_RE = /^#?([0-9a-fA-F]{6})$/;
 const FALLBACK_HEX = "#2563eb";
@@ -244,10 +246,22 @@ export const OLED_THEME_VARIABLE_OVERRIDES = Object.freeze({
 });
 
 // --- preset palettes ----------------------------------------------------------
-// primary / secondary / surface / background carry over unchanged from the
-// themes the app shipped before ZING-5; everything else is added here.
+// The five original presets' primary / secondary / surface / background carry
+// over UNCHANGED from the themes the app shipped before ZING-5; everything
+// else is added here. ZING-35 appends three high-recognition presets
+// (lavender / rose / crimson) to the same registry -- the display order below
+// is the order the settings cards and the setup wizard render them in.
 
-export const THEME_PRESETS = Object.freeze(["modern", "ocean", "sunset", "forest", "slate"]);
+export const THEME_PRESETS = Object.freeze([
+  "modern",
+  "ocean",
+  "forest",
+  "sunset",
+  "slate",
+  "lavender",
+  "rose",
+  "crimson",
+]);
 
 const PRESET_PALETTE = Object.freeze({
   modern: {
@@ -269,6 +283,21 @@ const PRESET_PALETTE = Object.freeze({
   slate: {
     light: { primary: "#334155", secondary: "#475569", surface: "#ffffff", background: "#f1f5f9" },
     dark: { primary: "#cbd5e1", secondary: "#94a3b8", surface: "#111827", background: "#020617" },
+  },
+  // ZING-35: three new presets. The dark identity colours are hand-picked to
+  // clear 4.5:1 on their own dark surface (verified by the contract test),
+  // and the OLED variants inherit them through buildOledTheme.
+  lavender: {
+    light: { primary: "#7c3aed", secondary: "#a855f7", surface: "#fcfaff", background: "#f5f1fc" },
+    dark: { primary: "#c4b5fd", secondary: "#d8b4fe", surface: "#201a2e", background: "#0e0b16" },
+  },
+  rose: {
+    light: { primary: "#be185d", secondary: "#d97706", surface: "#fffafc", background: "#fdf2f7" },
+    dark: { primary: "#f9a8d4", secondary: "#fcd34d", surface: "#2e1622", background: "#170a11" },
+  },
+  crimson: {
+    light: { primary: "#dc2626", secondary: "#0d9488", surface: "#fffafa", background: "#fdf3f3" },
+    dark: { primary: "#fca5a5", secondary: "#5eead4", surface: "#2b1416", background: "#160809" },
   },
 });
 
@@ -430,7 +459,7 @@ export function buildCustomThemes(colors = {}) {
 }
 
 /**
- * The complete registered theme set: six presets (five fixed + custom) x
+ * The complete registered theme set: nine presets (eight built-in + custom) x
  * light / dark / dark-OLED. Registered wholesale in `main.js` so Vuetify's
  * `computedThemes` merges nothing unexpected underneath, and so
  * `useThemeManager` can rebuild only the custom entries at runtime.
@@ -450,4 +479,95 @@ export function buildInitialThemes() {
   themes.customDark = custom.customDark;
   themes.customDarkOled = buildOledTheme(custom.customDark);
   return themes;
+}
+
+// --- ZING-35: resolution + preview helpers ------------------------------------
+// The settings page's visual cards must paint EXACTLY what the live theme
+// resolves to (same private-mode / system / OLED rules as
+// `useThemeManager`), and the mode cards need fixed mini-window palettes that
+// do not follow the live theme at all -- a "light" preview stays light on a
+// dark installation. All of that logic lives here as pure functions so the
+// contract tests exercise it without an app, and the manager and the page
+// share one source of truth.
+
+/** The three stored `DATA_UI_THEME_MODE` values. */
+export const THEME_MODES = Object.freeze(["light", "dark", "system"]);
+
+/** Stored preset -> registered preset key; unknown values fall back to modern. */
+export function normalizeThemePreset(value) {
+  const v = String(value ?? "").trim().toLowerCase();
+  return THEME_PRESETS.includes(v) || v === "custom" ? v : "modern";
+}
+
+/**
+ * Resolve the saved UI-theme config into the runtime appearance. Pure: the
+ * caller supplies `privateMode` (forced dark without touching the saved
+ * value) and `systemDark` (the matchMedia result), so `useThemeManager` and
+ * the settings page's preview cards resolve identically.
+ *
+ * `variant` is the preview / theme-name axis: "light" | "dark" | "oled"
+ * (OLED only ever applies while dark is in effect).
+ */
+export function resolveThemeAppearance(config = {}, options = {}) {
+  const { privateMode = false, systemDark = false } = options || {};
+  const storedMode = String(config?.DATA_UI_THEME_MODE ?? "system");
+  const mode = THEME_MODES.includes(storedMode) ? storedMode : "system";
+  const dark = privateMode === true || mode === "dark" || (mode === "system" && systemDark === true);
+  const preset = normalizeThemePreset(config?.DATA_UI_THEME_PRESET);
+  const oled = dark && asBool(config?.DATA_UI_THEME_OLED);
+  const variant = oled ? "oled" : dark ? "dark" : "light";
+  return { mode, preset, dark, oled, variant };
+}
+
+/**
+ * Fixed mini-window palettes for the three theme-mode cards. These are the
+ * ONE place the mode schematics get real colours (a light preview must not
+ * invert on a dark installation); every other surface stays theme-driven.
+ * `system` carries both halves plus the shared frame.
+ */
+export const THEME_MODE_PREVIEWS = Object.freeze({
+  light: Object.freeze({ frame: "#cbd5e1", bg: "#ffffff", sidebar: "#ffffff", topbar: "#e2e8f0", cell: "#dfe7f1", cellAlt: "#eef2f7" }),
+  dark: Object.freeze({ frame: "#64748b", bg: "#0f172a", sidebar: "#1e293b", topbar: "#334155", cell: "#3f4b5e", cellAlt: "#2c3a4d" }),
+  system: Object.freeze({ frame: "#94a3b8" }),
+});
+
+/**
+ * The colours one palette-preview card paints for a preset at a resolved
+ * variant: the preset's background / surface, its primary and secondary, and
+ * (custom only) its accent. OLED shows the dark identity colours over true
+ * black -- what `buildOledTheme` renders. Unknown presets read as modern.
+ */
+export function getPresetPreviewColors(preset, variant = "light", customColors = {}) {
+  const key = normalizeThemePreset(preset);
+  const isOled = variant === "oled";
+  const dark = isOled || variant === "dark";
+  if (key === "custom") {
+    const primary = normalizeHexColor(customColors.primary, CUSTOM_THEME_DEFAULT_COLORS.primary);
+    const secondary = normalizeHexColor(customColors.secondary, CUSTOM_THEME_DEFAULT_COLORS.secondary);
+    const accent = normalizeHexColor(customColors.accent, CUSTOM_THEME_DEFAULT_COLORS.accent);
+    const built = buildCustomThemes({ primary, secondary, accent });
+    const source = dark ? built.customDark : built.customLight;
+    return {
+      background: isOled ? "#000000" : source.colors.background,
+      surface: isOled ? "#000000" : source.colors.surface,
+      primary: source.colors.primary,
+      secondary: source.colors.secondary,
+      accent: source.colors.accent,
+    };
+  }
+  const def = PRESET_PALETTE[key];
+  if (dark) {
+    return {
+      background: isOled ? "#000000" : def.dark.background,
+      surface: isOled ? "#000000" : def.dark.surface,
+      primary: def.dark.primary,
+      secondary: def.dark.secondary,
+    };
+  }
+  return {
+    background: def.light.background,
+    surface: def.light.surface,
+    primary: def.light.primary,
+    secondary: def.light.secondary,
+  };
 }

@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import {
   DRAWER_SIDE_ART,
   FEED_GRID_DENSITY_ART,
+  THEME_MODE_ART,
   UI_TEMPLATE_ART,
   VISUAL_OPTION_ART_NAMES,
 } from "./src/utils/visualOptionArt.js";
@@ -19,15 +20,21 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("the art vocabulary covers every value each card surface offers", () => {
   assert.deepEqual(Object.keys(UI_TEMPLATE_ART).sort(), ["auto", "desktop", "phone", "tablet"]);
   assert.deepEqual(Object.keys(DRAWER_SIDE_ART).sort(), ["left", "right"]);
+  // ZING-35: the three theme-mode values map to the mini-window schematics.
+  assert.deepEqual(Object.keys(THEME_MODE_ART).sort(), ["dark", "light", "system"]);
+  assert.deepEqual(
+    Object.values(THEME_MODE_ART),
+    ["theme-light", "theme-dark", "theme-system"],
+  );
   assert.deepEqual(
     Object.keys(FEED_GRID_DENSITY_ART).sort(),
     [...FEED_GRID_PRESETS].sort(),
     "one illustration per density preset",
   );
-  for (const name of [...Object.values(UI_TEMPLATE_ART), ...Object.values(DRAWER_SIDE_ART), ...Object.values(FEED_GRID_DENSITY_ART)]) {
+  for (const name of [...Object.values(UI_TEMPLATE_ART), ...Object.values(DRAWER_SIDE_ART), ...Object.values(FEED_GRID_DENSITY_ART), ...Object.values(THEME_MODE_ART)]) {
     assert.ok(VISUAL_OPTION_ART_NAMES.includes(name), `${name} is a rendered schematic`);
   }
-  assert.equal(VISUAL_OPTION_ART_NAMES.length, 11, "eleven schematics, no strays");
+  assert.equal(VISUAL_OPTION_ART_NAMES.length, 14, "fourteen schematics, no strays");
 });
 
 test("VisualOptionCard is a real button with a pressed state and a select emit", () => {
@@ -37,7 +44,7 @@ test("VisualOptionCard is a real button with a pressed state and a select emit",
   assert.match(card, /:class="\[variant === 'pocket' \? 'vo-card--pocket' : 'vo-card--full', \{ 'is-selected': selected \}\]"/);
   assert.match(card, /:aria-pressed="selected \? 'true' : 'false'"/);
   assert.match(card, /@click="\$emit\('select'\)"/);
-  assert.match(card, /<VisualOptionArt :name="art" \/>/, "the illustration rides the card");
+  assert.match(card, /<VisualOptionArt :name="art" :palette="palette" \/>/, "the illustration rides the card");
   assert.match(card, /v-if="sublabel"/, "the sub-label line is optional");
 });
 
@@ -152,7 +159,7 @@ test("the settings Interaction card binds the four UI templates and the two hand
 
 test("the settings density card renders five cards off the shared art table", () => {
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
-  assert.match(page, /import \{ DRAWER_SIDE_ART, FEED_GRID_DENSITY_ART, UI_TEMPLATE_ART \} from "\.\.\/\.\.\/utils\/visualOptionArt"/);
+  assert.match(page, /import \{ DRAWER_SIDE_ART, FEED_GRID_DENSITY_ART, THEME_MODE_ART, UI_TEMPLATE_ART \} from "\.\.\/\.\.\/utils\/visualOptionArt"/);
   assert.match(page, /class="vo-card-row vo-card-row--density" role="radiogroup"/);
   assert.match(page, /Object\.entries\(FEED_GRID_DENSITY_ART\)\.map/, "one card per preset, in preset order");
   // The card titles are the short labels; the descriptive preset keys survive

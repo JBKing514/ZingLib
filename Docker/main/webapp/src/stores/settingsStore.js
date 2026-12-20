@@ -23,7 +23,7 @@ import { useToastStore } from "./useToastStore";
 import { useControlStore } from "./controlStore";
 import { useAppStore } from "./appStore";
 import { parseCsv } from "../utils/helpers";
-import { normalizeHexColor } from "../utils/themePalette";
+import { normalizeHexColor, THEME_PRESETS } from "../utils/themePalette";
 import {
   BUILTIN_LOCAL_CATEGORY_DEFS,
   buildEffectiveCategoryDefs,
@@ -122,14 +122,13 @@ export const useSettingsStore = defineStore("settings", () => {
     "FEED_GRID_GAP",
   ]);
   const _browserOwned = new Set(BROWSER_OWNED_KEYS);
-  const themeOptions = [
-    { title: "Modern", value: "modern" },
-    { title: "Ocean", value: "ocean" },
-    { title: "Sunset", value: "sunset" },
-    { title: "Forest", value: "forest" },
-    { title: "Slate", value: "slate" },
-    { title: "Custom", value: "custom" },
-  ];
+  // ZING-35: the preset list carries the localized elegant names (the setup
+  // wizard's select keeps binding it); `custom` stays last so the wizard's
+  // inline colour pickers remain the only place it is reachable.
+  const themeOptions = computed(() => [
+    ...THEME_PRESETS.map((value) => ({ title: _t(`settings.ui.preset.${value}`), value })),
+    { title: _t("settings.ui.preset.custom"), value: "custom" },
+  ]);
   const timezoneOptions = ref(["UTC", "Asia/Shanghai", "Asia/Tokyo", "America/New_York", "Europe/Berlin"]);
 
   let _t = (k, _vars = {}) => k;

@@ -36,6 +36,13 @@ export const DRAWER_SIDE_ART = Object.freeze({
   right: "hand-right",
 });
 
+/** Theme mode values (`DATA_UI_THEME_MODE`) -> illustration names (ZING-35). */
+export const THEME_MODE_ART = Object.freeze({
+  light: "theme-light",
+  dark: "theme-dark",
+  system: "theme-system",
+});
+
 /** Every illustration name `VisualOptionArt.vue` renders (contract pin). */
 export const VISUAL_OPTION_ART_NAMES = Object.freeze([
   "ui-auto",
@@ -49,4 +56,7 @@ export const VISUAL_OPTION_ART_NAMES = Object.freeze([
   "grid-standard",
   "grid-compact",
   "grid-custom",
+  "theme-light",
+  "theme-dark",
+  "theme-system",
 ]);

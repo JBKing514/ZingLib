@@ -17,7 +17,7 @@
     @click="$emit('select')"
   >
     <span class="vo-card-art" aria-hidden="true">
-      <VisualOptionArt :name="art" />
+      <VisualOptionArt :name="art" :palette="palette" />
     </span>
     <span class="vo-card-title">{{ label }}</span>
     <span v-if="sublabel" class="vo-card-sub">{{ sublabel }}</span>
@@ -45,6 +45,11 @@ export default {
     ariaLabel: { type: String, default: "" },
     /** Tooltip / extra description. */
     title: { type: String, default: "" },
+    /**
+     * Fixed colour palette passthrough for the theme-mode schematics
+     * (ZING-35): null keeps the component's built-in `THEME_MODE_PREVIEWS`.
+     */
+    palette: { type: Object, default: null },
   },
   emits: ["select"],
 };

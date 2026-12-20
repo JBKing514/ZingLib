@@ -306,14 +306,93 @@
     </v-expand-transition>
   </v-card>
 
+  <!-- ZING-35: the appearance card becomes visual. Theme mode is three
+       mini-window preview cards (light / dark / follow-system, the system
+       one a single window split light+dark); OLED stays a compact auxiliary
+       switch under the row with its unchanged dark-only semantics. The
+       preset select becomes a Tachiyomi-style palette card row -- the FIRST
+       card is `custom` (palette icon; selected it shows the three current
+       swatches) and opens the compact colour dialog, the eight built-in
+       presets render their resolved background / surface / primary /
+       secondary / accent as a real mini UI that repaints with the live
+       light / dark / OLED mode. Both v-selects and the three permanent
+       colour fields are gone; every key keeps the same auto-save chain. -->
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('settings.section.appearance') }}</div>
-    <v-row>
-      <v-col cols="12" md="4"><v-select v-model="config.DATA_UI_THEME_MODE" :items="themeModeOptions" item-title="title" item-value="value" :label="t('settings.ui.theme_mode')" variant="outlined" density="compact" color="primary" hide-details /></v-col>
-      <v-col cols="12" md="4"><v-select v-model="config.DATA_UI_THEME_PRESET" :items="themeOptions" item-title="title" item-value="value" :label="t('settings.ui.theme_preset')" variant="outlined" density="compact" color="primary" hide-details /></v-col>
-      <v-col cols="12" md="4"><v-switch v-model="config.DATA_UI_THEME_OLED" :label="t('settings.ui.theme_oled')" color="primary" inset hide-details /></v-col>
+    <div class="text-body-2 font-weight-medium mb-2">{{ t('settings.ui.theme_mode') }}</div>
+    <div class="vo-card-row vo-card-row--theme" role="radiogroup" :aria-label="t('settings.ui.theme_mode')">
+      <VisualOptionCard
+        v-for="opt in themeModeCards"
+        :key="opt.value"
+        :art="opt.art"
+        :palette="opt.palette"
+        :label="opt.title"
+        :selected="themeModeValue === opt.value"
+        @select="onThemeModeSelect(opt.value)"
+      />
+    </div>
+    <div class="theme-oled-row">
+      <v-switch v-model="config.DATA_UI_THEME_OLED" :label="t('settings.ui.theme_oled')" color="primary" inset density="compact" hide-details />
+      <span class="text-caption text-medium-emphasis">{{ t('settings.ui.theme_oled_hint') }}</span>
+    </div>
+    <div class="text-body-2 font-weight-medium mt-4 mb-2">{{ t('settings.ui.theme_preset') }}</div>
+    <div class="palette-card-row" role="radiogroup" :aria-label="t('settings.ui.theme_preset')">
+      <button
+        type="button"
+        class="palette-card palette-card--custom"
+        :class="{ 'is-selected': themePresetValue === 'custom' }"
+        :aria-pressed="themePresetValue === 'custom' ? 'true' : 'false'"
+        :title="t('settings.ui.preset.custom')"
+        @click="openCustomPaletteDialog"
+      >
+        <span class="palette-card-preview palette-card-preview--custom">
+          <v-icon size="26" aria-hidden="true">mdi-palette-outline</v-icon>
+        </span>
+        <span v-if="themePresetValue === 'custom'" class="palette-card-swatches" aria-hidden="true">
+          <span v-for="sw in customSwatches" :key="sw" class="palette-card-swatch" :style="{ background: sw }" :title="sw"></span>
+        </span>
+        <span class="palette-card-title">{{ t('settings.ui.preset.custom') }}</span>
+        <span v-if="themePresetValue === 'custom'" class="palette-card-check" aria-hidden="true">
+          <v-icon size="13">mdi-check</v-icon>
+        </span>
+      </button>
+      <button
+        v-for="opt in themePresetCards"
+        :key="opt.value"
+        type="button"
+        class="palette-card"
+        :class="{ 'is-selected': themePresetValue === opt.value }"
+        :aria-pressed="themePresetValue === opt.value ? 'true' : 'false'"
+        :title="opt.title"
+        @click="onThemePresetSelect(opt.value)"
+      >
+        <span class="palette-card-preview" :style="{ background: opt.preview.background }">
+          <span class="palette-card-topbar" :style="{ background: opt.preview.primary }"></span>
+          <span class="palette-card-surface" :style="{ background: opt.preview.surface }">
+            <span class="palette-card-badge" :style="{ background: opt.preview.primary }"></span>
+            <span class="palette-card-badge" :style="{ background: opt.preview.secondary }"></span>
+          </span>
+          <span class="palette-card-bottom">
+            <span class="palette-card-dot" :style="{ background: opt.preview.secondary }"></span>
+            <span class="palette-card-bar" :style="{ background: opt.preview.primary }"></span>
+          </span>
+        </span>
+        <span class="palette-card-title">{{ opt.title }}</span>
+        <span v-if="themePresetValue === opt.value" class="palette-card-check" aria-hidden="true">
+          <v-icon size="13">mdi-check</v-icon>
+        </span>
+      </button>
+    </div>
+  </v-card>
 
-      <v-col cols="12" md="4">
+  <!-- ZING-35: the custom colour dialog. Opening it changes nothing; the
+       three fields keep the existing normalize + auto-switch-to-custom +
+       auto-save behaviour, and the reset button restores the shipped
+       defaults (switching to custom only when a colour actually changes). -->
+  <v-dialog v-model="customPaletteDialog" max-width="440">
+    <v-card>
+      <v-card-title class="text-h6">{{ t('settings.ui.custom_palette_title') }}</v-card-title>
+      <v-card-text>
         <v-text-field
           v-model="config.DATA_UI_THEME_CUSTOM_PRIMARY"
           :label="t('settings.ui.custom_primary')"
@@ -324,8 +403,6 @@
           hide-details
           @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_PRIMARY')"
         />
-      </v-col>
-      <v-col cols="12" md="4">
         <v-text-field
           v-model="config.DATA_UI_THEME_CUSTOM_SECONDARY"
           :label="t('settings.ui.custom_secondary')"
@@ -334,10 +411,9 @@
           density="compact"
           color="primary"
           hide-details
+          class="mt-2"
           @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_SECONDARY')"
         />
-      </v-col>
-      <v-col cols="12" md="4">
         <v-text-field
           v-model="config.DATA_UI_THEME_CUSTOM_ACCENT"
           :label="t('settings.ui.custom_accent')"
@@ -346,35 +422,17 @@
           density="compact"
           color="primary"
           hide-details
+          class="mt-2"
           @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_ACCENT')"
         />
-      </v-col>
-      <v-col cols="12">
-        <div class="custom-color-preview">
-          <span
-            class="custom-color-swatch"
-            :style="{ background: config.DATA_UI_THEME_CUSTOM_PRIMARY || '#2563eb' }"
-            :title="config.DATA_UI_THEME_CUSTOM_PRIMARY || '#2563eb'"
-          ></span>
-          <span
-            class="custom-color-swatch"
-            :style="{ background: config.DATA_UI_THEME_CUSTOM_SECONDARY || '#0ea5e9' }"
-            :title="config.DATA_UI_THEME_CUSTOM_SECONDARY || '#0ea5e9'"
-          ></span>
-          <span
-            class="custom-color-swatch"
-            :style="{ background: config.DATA_UI_THEME_CUSTOM_ACCENT || '#f59e0b' }"
-            :title="config.DATA_UI_THEME_CUSTOM_ACCENT || '#f59e0b'"
-          ></span>
-          <span class="text-caption text-medium-emphasis">{{ t('settings.ui.custom_colors_current') }}</span>
-        </div>
-        <div v-if="config.DATA_UI_THEME_PRESET !== 'custom'" class="custom-color-hint text-caption text-medium-emphasis">
-          <v-icon size="14" class="mr-1">mdi-palette-outline</v-icon>
-          {{ t('settings.ui.custom_colors_hint') }}
-        </div>
-      </v-col>
-    </v-row>
-  </v-card>
+      </v-card-text>
+      <v-card-actions>
+        <v-btn variant="text" @click="resetCustomPaletteColors">{{ t('settings.ui.custom_palette_reset') }}</v-btn>
+        <v-spacer />
+        <v-btn color="primary" @click="customPaletteDialog = false">{{ t('settings.ui.custom_palette_done') }}</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('settings.section.runtime') }}</div>
@@ -435,17 +493,25 @@
 </template>
 
 <script>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useAppStore } from "../../stores/appStore";
 import { useDashboardStore } from "../../stores/dashboardStore";
 import { useChangelogDialogStore } from "../../stores/changelogDialogStore";
 import { verifyPassword, validateSetupDb } from "../../api";
-import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../../utils/themePalette";
+import {
+  CUSTOM_THEME_DEFAULT_COLORS,
+  getPresetPreviewColors,
+  normalizeHexColor,
+  normalizeThemePreset,
+  resolveThemeAppearance,
+  THEME_MODE_PREVIEWS,
+  THEME_PRESETS,
+} from "../../utils/themePalette";
 import { embeddedVersion, fetchVersionInfo } from "../../utils/appVersion";
 import VisualOptionCard from "../../components/VisualOptionCard.vue";
-import { DRAWER_SIDE_ART, FEED_GRID_DENSITY_ART, UI_TEMPLATE_ART } from "../../utils/visualOptionArt";
+import { DRAWER_SIDE_ART, FEED_GRID_DENSITY_ART, THEME_MODE_ART, UI_TEMPLATE_ART } from "../../utils/visualOptionArt";
 
 /**
  * The database coordinates, in the order the panel binds them.
@@ -881,6 +947,104 @@ export default {
       }
     }
 
+    // --- ZING-35: the visual appearance cards ---------------------------------
+    // The mode cards and the palette cards bind the SAME config keys the two
+    // selects used (same auto-save chain), and the palette previews resolve
+    // through the SAME pure rules the theme manager runs -- private mode and
+    // the matchMedia listener included -- so what a card paints is exactly
+    // what the live theme renders, in light / dark / OLED alike.
+    const themeModeValue = computed(() =>
+      String(settingsStore.config?.DATA_UI_THEME_MODE || "system").trim().toLowerCase()
+    );
+    const themeModeCards = computed(() =>
+      ["light", "dark", "system"].map((value) => ({
+        value,
+        art: THEME_MODE_ART[value],
+        palette: THEME_MODE_PREVIEWS[value],
+        title: tt(`theme.mode.${value}`),
+      })),
+    );
+    function onThemeModeSelect(value) {
+      settingsStore.config.DATA_UI_THEME_MODE = value;
+    }
+
+    const systemDark = ref(false);
+    let systemDarkMedia = null;
+    let systemDarkListener = null;
+    onMounted(() => {
+      if (typeof window !== "undefined" && window.matchMedia) {
+        systemDarkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+        systemDark.value = systemDarkMedia.matches === true;
+        systemDarkListener = () => {
+          systemDark.value = systemDarkMedia.matches === true;
+        };
+        if (typeof systemDarkMedia.addEventListener === "function") {
+          systemDarkMedia.addEventListener("change", systemDarkListener);
+        } else if (typeof systemDarkMedia.addListener === "function") {
+          systemDarkMedia.addListener(systemDarkListener);
+        }
+      }
+    });
+    onBeforeUnmount(() => {
+      if (systemDarkMedia && systemDarkListener) {
+        if (typeof systemDarkMedia.removeEventListener === "function") {
+          systemDarkMedia.removeEventListener("change", systemDarkListener);
+        } else if (typeof systemDarkMedia.removeListener === "function") {
+          systemDarkMedia.removeListener(systemDarkListener);
+        }
+      }
+      systemDarkMedia = null;
+      systemDarkListener = null;
+    });
+
+    const themePresetValue = computed(() =>
+      normalizeThemePreset(settingsStore.config?.DATA_UI_THEME_PRESET)
+    );
+    const resolvedThemeAppearance = computed(() =>
+      resolveThemeAppearance(settingsStore.config || {}, {
+        privateMode: dashboardStore.privateMode === true,
+        systemDark: systemDark.value,
+      })
+    );
+    const themePresetCards = computed(() =>
+      THEME_PRESETS.map((value) => ({
+        value,
+        title: tt(`settings.ui.preset.${value}`),
+        preview: getPresetPreviewColors(value, resolvedThemeAppearance.value.variant),
+      }))
+    );
+    function onThemePresetSelect(value) {
+      settingsStore.config.DATA_UI_THEME_PRESET = value;
+    }
+
+    // The selected custom card shows its three current colours as swatches.
+    const customSwatches = computed(() => [
+      normalizeHexColor(settingsStore.config?.DATA_UI_THEME_CUSTOM_PRIMARY, CUSTOM_THEME_DEFAULT_COLORS.primary),
+      normalizeHexColor(settingsStore.config?.DATA_UI_THEME_CUSTOM_SECONDARY, CUSTOM_THEME_DEFAULT_COLORS.secondary),
+      normalizeHexColor(settingsStore.config?.DATA_UI_THEME_CUSTOM_ACCENT, CUSTOM_THEME_DEFAULT_COLORS.accent),
+    ]);
+
+    const customPaletteDialog = ref(false);
+    function openCustomPaletteDialog() {
+      customPaletteDialog.value = true;
+    }
+    // Reset restores the shipped defaults; the preset only flips to custom
+    // when a colour actually changes, so "open, look, close" stays a no-op.
+    function resetCustomPaletteColors() {
+      let changed = false;
+      for (const key of Object.keys(CUSTOM_COLOR_FALLBACKS)) {
+        const current = String(settingsStore.config?.[key] || "").trim();
+        const def = CUSTOM_COLOR_FALLBACKS[key];
+        if (current !== def) {
+          settingsStore.config[key] = def;
+          changed = true;
+        }
+      }
+      if (changed && settingsStore.config.DATA_UI_THEME_PRESET !== "custom") {
+        settingsStore.config.DATA_UI_THEME_PRESET = "custom";
+      }
+    }
+
     function cancelUnlock() {
       unlockDialog.value = false;
       unlockPassword.value = "";
@@ -915,6 +1079,17 @@ export default {
       // live refs, and they win because they are spread last.
       ...storeToRefs(settingsStore),
       onCustomColorChanged,
+      // ZING-35: the visual appearance cards -- same bindings, same actions.
+      themeModeValue,
+      themeModeCards,
+      onThemeModeSelect,
+      themePresetValue,
+      themePresetCards,
+      onThemePresetSelect,
+      customSwatches,
+      customPaletteDialog,
+      openCustomPaletteDialog,
+      resetCustomPaletteColors,
       isRecoveryMode,
       authUser,
       settingsUnlocked,
@@ -974,29 +1149,6 @@ export default {
 .danger-zone-locked {
   opacity: 0.6;
   pointer-events: none;
-}
-
-/* Live preview of the three custom colours, so the auto-save + auto-switch
-   behaviour above is visible instead of silent. */
-.custom-color-preview {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.custom-color-swatch {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: 1px solid rgba(127, 127, 127, 0.4);
-  display: inline-block;
-}
-
-.custom-color-hint {
-  display: flex;
-  align-items: center;
-  margin-top: 6px;
 }
 
 /* ZING-33: version stamp + changelog button on one wrapping row. */

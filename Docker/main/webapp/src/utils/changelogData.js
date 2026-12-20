@@ -66,6 +66,10 @@ export const CHANGELOG_RELEASES = [
           zh: "通用设置交互区与画廊网格密度改为紧凑可视化图示卡片，本地库视图弹层同步袖珍化",
           en: "General settings interaction and gallery grid density become compact visual option cards, with a pocket popover row",
         },
+        {
+          zh: "外观设置可视化：主题模式迷你窗口卡 + Tachiyomi 风格配色方案卡与自定义调色弹窗，新增紫气薰衣 / 玫瑰流金 / 丹霞绯红三套预设",
+          en: "Visual appearance settings: theme-mode mini-window cards, Tachiyomi-style palette cards with a custom-color dialog, plus three new named palettes",
+        },
       ],
       fixes: [
         {

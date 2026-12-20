@@ -86,6 +86,15 @@ test("dashboard display settings keeps rectangular controls and equal-width segm
   assert.match(dash, /\.feed-display-view-card\.is-selected \{[\s\S]*?--v-theme-primary/);
   assert.match(dash, /\.feed-display-seg\.is-selected \{[\s\S]*?--v-theme-primary/);
   assert.match(dash, /:focus-visible \{[\s\S]*?outline: 2px solid rgb\(var\(--v-theme-primary\)\)/);
+  // ZING-34: the five preset segments became POCKET visual option cards -- the
+  // shared primitive, shrunk for the popover -- still writing the shared
+  // record through `setFeedGridPreset` inside a radiogroup container.
+  assert.match(dash, /class="vo-card-row vo-card-row--pocket" role="radiogroup"/);
+  assert.match(dash, /variant="pocket"/);
+  assert.match(dash, /:selected="feedGridPresetValue === opt\.value"/);
+  assert.match(dash, /@select="setFeedGridPreset\(opt\.value\)"/);
+  // The custom fine-tune area keeps its session-gated segments unchanged.
+  assert.match(dash, /v-if="feedGridCustomOpen" class="feed-display-custom"/);
 });
 
 test("the top bar language entry is the monochrome MDI globe with localized labels", () => {

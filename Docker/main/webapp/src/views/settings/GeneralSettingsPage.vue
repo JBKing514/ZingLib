@@ -208,42 +208,37 @@
 
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('settings.section.interaction') }}</div>
-    <v-row>
-      <v-col cols="12" md="6">
-        <v-select
-          v-model="config.REC_PREVIEW_UI_MODE"
-          :items="[
-            { title: t('settings.interaction.preview_ui_mode.auto'), value: 'auto' },
-            { title: t('settings.interaction.preview_ui_mode.phone'), value: 'phone' },
-            { title: t('settings.interaction.preview_ui_mode.tablet'), value: 'tablet' },
-            { title: t('settings.interaction.preview_ui_mode.desktop'), value: 'desktop' },
-          ]"
-          item-title="title"
-          item-value="value"
-          :label="t('settings.interaction.preview_ui_mode')"
-          variant="outlined"
-          density="compact"
-          color="primary"
-          hide-details
-        />
-      </v-col>
-      <v-col cols="12" md="6">
-        <v-select
-          v-model="config.REC_PREVIEW_DRAWER_SIDE"
-          :items="[
-            { title: t('settings.interaction.preview_drawer_side.right'), value: 'right' },
-            { title: t('settings.interaction.preview_drawer_side.left'), value: 'left' },
-          ]"
-          item-title="title"
-          item-value="value"
-          :label="t('settings.interaction.preview_drawer_side')"
-          variant="outlined"
-          density="compact"
-          color="primary"
-          hide-details
-        />
-      </v-col>
-    </v-row>
+    <!-- ZING-34: the two selects became schematic card rows. The UI template
+         row is four EQUAL-width cards (folding 2x2 on narrow screens, never
+         a horizontal scroll) with a one-line explainer below; the handedness
+         row is two cards whose SVGs draw a COMPLETE hand (palm + wrist +
+         thumb + four fingertips) gripping the phone grid, mirrored so the
+         thumb rests on the side the value names. Both keep binding the same
+         config keys through the existing auto-save chain. -->
+    <div class="text-body-2 font-weight-medium mb-2">{{ t('settings.interaction.preview_ui_mode') }}</div>
+    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.interaction.preview_ui_mode')">
+      <VisualOptionCard
+        v-for="opt in uiTemplateCards"
+        :key="opt.value"
+        :art="opt.art"
+        :label="opt.title"
+        :sublabel="opt.sub"
+        :selected="config.REC_PREVIEW_UI_MODE === opt.value"
+        @select="onUiTemplateSelect(opt.value)"
+      />
+    </div>
+    <div class="text-caption text-medium-emphasis mt-2">{{ t('settings.interaction.preview_ui_mode.hint') }}</div>
+    <div class="text-body-2 font-weight-medium mt-4 mb-2">{{ t('settings.interaction.preview_drawer_side') }}</div>
+    <div class="vo-card-row vo-card-row--hand" role="radiogroup" :aria-label="t('settings.interaction.preview_drawer_side')">
+      <VisualOptionCard
+        v-for="opt in handednessCards"
+        :key="opt.value"
+        :art="opt.art"
+        :label="opt.label"
+        :selected="config.REC_PREVIEW_DRAWER_SIDE === opt.value"
+        @select="onDrawerSideSelect(opt.value)"
+      />
+    </div>
   </v-card>
 
   <!-- ZING-24: gallery grid density. ZING-29: the three selects bind the
@@ -256,59 +251,59 @@
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-1">{{ t('settings.section.grid_density') }}</div>
     <div class="text-body-2 text-medium-emphasis mb-3">{{ t('settings.feed_grid.hint') }}</div>
-    <v-row>
-      <v-col cols="12" md="4">
-        <v-select
-          :model-value="feedGridPresetValue"
-          :items="[
-            { title: t('settings.feed_grid.preset.auto'), value: 'auto' },
-            { title: t('settings.feed_grid.preset.roomy'), value: 'roomy' },
-            { title: t('settings.feed_grid.preset.standard'), value: 'standard' },
-            { title: t('settings.feed_grid.preset.compact'), value: 'compact' },
-            { title: t('settings.feed_grid.preset.custom'), value: 'custom' },
-          ]"
-          item-title="title"
-          item-value="value"
-          :label="t('settings.feed_grid.preset')"
-          variant="outlined"
-          density="compact"
-          color="primary"
-          hide-details
-          @update:model-value="onFeedGridPresetChange"
-        />
-      </v-col>
-      <v-col cols="12" md="4">
-        <v-select
-          :model-value="feedGridColumnValue"
-          :items="feedGridColumnItems"
-          item-title="title"
-          item-value="value"
-          :label="t('settings.feed_grid.columns')"
-          variant="outlined"
-          density="compact"
-          color="primary"
-          hide-details
-          @update:model-value="onFeedGridColumnsChange"
-        />
-      </v-col>
-      <v-col cols="12" md="4">
-        <v-select
-          :model-value="feedGridGapValue"
-          :items="feedGridGapItems"
-          item-title="title"
-          item-value="value"
-          :label="t('settings.feed_grid.gap')"
-          variant="outlined"
-          density="compact"
-          color="primary"
-          hide-details
-          @update:model-value="onFeedGridGapChange"
-        />
-      </v-col>
-      <v-col cols="12">
-        <div class="text-caption text-medium-emphasis">{{ t('settings.feed_grid.gap.auto_hint') }}</div>
-      </v-col>
-    </v-row>
+    <!-- ZING-34: the preset select became five schematic density cards
+         sharing the popover's illustration language (the popover renders the
+         SAME cards in its pocket variant). The columns / gap fine-tune
+         selects collapse into a smooth zone that opens ONLY under a custom
+         scheme -- and the open state is DERIVED from the linked preference
+         record, never from the popover's session flag (which a panel close
+         resets), so a restored custom config never shows a collapsed zone. -->
+    <div class="vo-card-row vo-card-row--density" role="radiogroup" :aria-label="t('settings.feed_grid.preset')">
+      <VisualOptionCard
+        v-for="opt in feedGridPresetCards"
+        :key="opt.value"
+        :art="opt.art"
+        :label="opt.title"
+        :title="opt.hint"
+        :selected="feedGridPresetValue === opt.value"
+        @select="onFeedGridPresetChange(opt.value)"
+      />
+    </div>
+    <v-expand-transition>
+      <div v-if="feedGridCustomExpanded" class="feed-grid-custom-zone">
+        <v-row class="mt-3">
+          <v-col cols="12" md="6">
+            <v-select
+              :model-value="feedGridColumnValue"
+              :items="feedGridColumnItems"
+              item-title="title"
+              item-value="value"
+              :label="t('settings.feed_grid.columns')"
+              variant="outlined"
+              density="compact"
+              color="primary"
+              hide-details
+              @update:model-value="onFeedGridColumnsChange"
+            />
+          </v-col>
+          <v-col cols="12" md="6">
+            <v-select
+              :model-value="feedGridGapValue"
+              :items="feedGridGapItems"
+              item-title="title"
+              item-value="value"
+              :label="t('settings.feed_grid.gap')"
+              variant="outlined"
+              density="compact"
+              color="primary"
+              hide-details
+              @update:model-value="onFeedGridGapChange"
+            />
+          </v-col>
+        </v-row>
+        <div class="text-caption text-medium-emphasis mt-1">{{ t('settings.feed_grid.gap.auto_hint') }}</div>
+      </div>
+    </v-expand-transition>
   </v-card>
 
   <v-card class="pa-4 mb-4">
@@ -449,6 +444,8 @@ import { useChangelogDialogStore } from "../../stores/changelogDialogStore";
 import { verifyPassword, validateSetupDb } from "../../api";
 import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../../utils/themePalette";
 import { embeddedVersion, fetchVersionInfo } from "../../utils/appVersion";
+import VisualOptionCard from "../../components/VisualOptionCard.vue";
+import { DRAWER_SIDE_ART, FEED_GRID_DENSITY_ART, UI_TEMPLATE_ART } from "../../utils/visualOptionArt";
 
 /**
  * The database coordinates, in the order the panel binds them.
@@ -467,6 +464,7 @@ const DB_KEYS = [
 ];
 
 export default {
+  components: { VisualOptionCard },
   setup() {
     const settingsStore = useSettingsStore();
     const appStore = useAppStore();
@@ -528,6 +526,51 @@ export default {
       { title: settingsStore.t("settings.feed_grid.gap.standard"), value: "standard" },
       { title: settingsStore.t("settings.feed_grid.gap.roomy"), value: "roomy" },
     ]);
+
+    // --- ZING-34: visual option cards -----------------------------------------
+    // The Interaction and density cards bind the SAME keys / record the selects
+    // used (the config auto-save chain for the two preview keys, dashboardStore's
+    // shared actions for the density trio), so switching to schematic cards
+    // changes the presentation only: one write path per key, and zero new
+    // /api/config writes on the density side (localStorage only).
+    const uiTemplateCards = computed(() =>
+      Object.entries(UI_TEMPLATE_ART).map(([value, art]) => ({
+        value,
+        art,
+        title: tt(`settings.interaction.preview_ui_mode.${value}`),
+        sub: tt(`settings.interaction.preview_ui_mode.${value}.sub`),
+      })),
+    );
+    const handednessCards = computed(() =>
+      ["left", "right"].map((value) => ({
+        value,
+        art: DRAWER_SIDE_ART[value],
+        label: tt(`settings.interaction.preview_drawer_side.${value}`),
+      })),
+    );
+    function onUiTemplateSelect(value) {
+      settingsStore.config.REC_PREVIEW_UI_MODE = value;
+    }
+    function onDrawerSideSelect(value) {
+      settingsStore.config.REC_PREVIEW_DRAWER_SIDE = value;
+    }
+    const feedGridPresetCards = computed(() =>
+      Object.entries(FEED_GRID_DENSITY_ART).map(([value, art]) => ({
+        value,
+        art,
+        title: tt(`settings.feed_grid.card.${value}`),
+        hint: tt(`settings.feed_grid.preset.${value}`),
+      })),
+    );
+    // The fine-tune zone follows the LINKED custom state of the shared record
+    // (preset custom, or either explicit key off auto) -- deliberately NOT the
+    // popover's session `feedGridCustomOpen`, which a panel close resets: a
+    // restored or settings-page custom config must show its zone expanded.
+    const feedGridCustomExpanded = computed(
+      () => feedGridPresetValue.value === "custom"
+        || feedGridColumnValue.value !== "auto"
+        || feedGridGapValue.value !== "auto",
+    );
 
     // --- account flows --------------------------------------------------------
     // Three dialogs, each with its own gate. The fields live here rather than in
@@ -895,6 +938,13 @@ export default {
       onFeedGridPresetChange,
       onFeedGridColumnsChange,
       onFeedGridGapChange,
+      // ZING-34: the schematic card rows -- same bindings, same actions.
+      uiTemplateCards,
+      handednessCards,
+      onUiTemplateSelect,
+      onDrawerSideSelect,
+      feedGridPresetCards,
+      feedGridCustomExpanded,
     };
   },
 };

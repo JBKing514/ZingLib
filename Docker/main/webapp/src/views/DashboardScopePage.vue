@@ -199,16 +199,22 @@
                       <template v-if="homeViewMode !== 'list'">
                         <v-divider class="feed-display-divider" />
                         <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density') }}</div>
-                        <div class="feed-display-seg-row" role="group" :aria-label="t('home.grid_density.preset')">
-                          <button
+                        <!-- ZING-34: the five preset segments became the SAME
+                             schematic cards the settings density card renders,
+                             in the pocket variant: five narrow cards that fit
+                             the ~300-340px popover at 390x844 without a single
+                             pixel of horizontal overflow, still writing the
+                             shared record through `setFeedGridPreset`. -->
+                        <div class="vo-card-row vo-card-row--pocket" role="radiogroup" :aria-label="t('home.grid_density.preset')">
+                          <VisualOptionCard
                             v-for="opt in feedDensityPresetItems"
                             :key="opt.value"
-                            type="button"
-                            class="feed-display-seg"
-                            :class="{ 'is-selected': feedGridPresetValue === opt.value }"
-                            :aria-pressed="feedGridPresetValue === opt.value"
-                            @click="setFeedGridPreset(opt.value)"
-                          >{{ opt.title }}</button>
+                            variant="pocket"
+                            :art="opt.art"
+                            :label="opt.title"
+                            :selected="feedGridPresetValue === opt.value"
+                            @select="setFeedGridPreset(opt.value)"
+                          />
                         </div>
                         <div v-if="feedGridCustomOpen" class="feed-display-custom">
                           <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.columns') }}</div>
@@ -1026,6 +1032,8 @@ import {
 
 import { createFeedCoverWindow, FEED_THUMB_PLACEHOLDER } from "../utils/feedCoverWindow";
 import FeedCoverImage from "../components/FeedCoverImage.vue";
+import VisualOptionCard from "../components/VisualOptionCard.vue";
+import { FEED_GRID_DENSITY_ART } from "../utils/visualOptionArt";
 
 // ZING-16: measured row geometry per layout signature (the engine's
 // `rowHeightCache`). Module scope, like feedScrollMemory: the cache has to
@@ -1176,7 +1184,7 @@ export default {
   props: {
     scope: { type: String, default: "local" },
   },
-  components: { PreviewCard, TagExploreOverlay, FeedPager, FeedPullToPage, CardProgressBadge, CardRatingBadge, FeedCard, FeedCoverImage },
+  components: { PreviewCard, TagExploreOverlay, FeedPager, FeedPullToPage, CardProgressBadge, CardRatingBadge, FeedCard, FeedCoverImage, VisualOptionCard },
   data() {
     return {
       feedDeferredKeys: new Set(),
@@ -1542,7 +1550,11 @@ export default {
       return normalizeFeedGridGap(this.feedGridPrefs?.gap);
     },
     feedDensityPresetItems() {
-      return FEED_GRID_PRESETS.map((value) => ({ value, title: this.t(`home.grid_density.preset.${value}`) }));
+      return FEED_GRID_PRESETS.map((value) => ({
+        value,
+        title: this.t(`home.grid_density.preset.${value}`),
+        art: FEED_GRID_DENSITY_ART[value],
+      }));
     },
     // ZING-28: the three view-mode selection cards of the merged display
     // settings panel (the old toolbar's three-button toggle). The panel is

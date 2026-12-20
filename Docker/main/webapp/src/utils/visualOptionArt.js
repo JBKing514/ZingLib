@@ -1,0 +1,52 @@
+/**
+ * ZING-34: the shared illustration vocabulary of the visual option cards.
+ *
+ * Why this module exists: the settings page's Interaction card (UI template +
+ * handedness), its Gallery grid density card and the Dashboard's display
+ * settings popover all render the SAME compact schematic cards, and a later
+ * appearance / reader visual rework will reuse the same language. The
+ * illustrations live in ONE component (`VisualOptionArt.vue`) keyed by name,
+ * so a surface never grows a private variant of a diagram; this module is the
+ * name table the surfaces bind through (value -> art name), keeping the
+ * mapping next to the cards instead of inside a template.
+ *
+ * Pure module, no Vue imports: the Node contract tests import it directly.
+ */
+
+/** UI template values (`REC_PREVIEW_UI_MODE`) -> illustration names. */
+export const UI_TEMPLATE_ART = Object.freeze({
+  auto: "ui-auto",
+  phone: "ui-phone",
+  tablet: "ui-tablet",
+  desktop: "ui-desktop",
+});
+
+/** Grid density presets (`feedGridPrefs.preset`) -> illustration names. */
+export const FEED_GRID_DENSITY_ART = Object.freeze({
+  auto: "grid-auto",
+  roomy: "grid-roomy",
+  standard: "grid-standard",
+  compact: "grid-compact",
+  custom: "grid-custom",
+});
+
+/** Handedness values (`REC_PREVIEW_DRAWER_SIDE`) -> illustration names. */
+export const DRAWER_SIDE_ART = Object.freeze({
+  left: "hand-left",
+  right: "hand-right",
+});
+
+/** Every illustration name `VisualOptionArt.vue` renders (contract pin). */
+export const VISUAL_OPTION_ART_NAMES = Object.freeze([
+  "ui-auto",
+  "ui-phone",
+  "ui-tablet",
+  "ui-desktop",
+  "hand-left",
+  "hand-right",
+  "grid-auto",
+  "grid-roomy",
+  "grid-standard",
+  "grid-compact",
+  "grid-custom",
+]);

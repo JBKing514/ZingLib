@@ -62,6 +62,10 @@ export const CHANGELOG_RELEASES = [
           zh: "预览卡操作行随左右手习惯自动镜像",
           en: "The preview action row mirrors automatically for left-handed use",
         },
+        {
+          zh: "通用设置交互区与画廊网格密度改为紧凑可视化图示卡片，本地库视图弹层同步袖珍化",
+          en: "General settings interaction and gallery grid density become compact visual option cards, with a pocket popover row",
+        },
       ],
       fixes: [
         {

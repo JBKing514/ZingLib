@@ -489,25 +489,40 @@ test("both entries write the SAME shared record through the store's actions", ()
   assert.match(dashboardStoreSrc, /\n    feedGridPrefs,\n    feedGridCustomOpen,\n    setFeedViewMode,\n    setFeedGridPreset,\n    setFeedGridColumns,\n    setFeedGridGap,/,
     "the store exports the record, the open state and the four actions");
   // The settings card edits the same record through the same actions.
-  assert.match(generalSettings, /@update:model-value="onFeedGridPresetChange"/, "the settings preset select links");
+  // ZING-34: the preset select became a schematic CARD ROW -- the cards emit
+  // `select` into the SAME shared action and render the record's live value
+  // through `:selected`, so the switch changed the presentation only; the
+  // columns / gap fine-tune selects keep their controlled v-select binding.
+  assert.match(generalSettings, /@select="onFeedGridPresetChange\(opt\.value\)"/, "the settings preset cards link");
   assert.match(generalSettings, /@update:model-value="onFeedGridColumnsChange"/, "the settings column select links");
   assert.match(generalSettings, /@update:model-value="onFeedGridGapChange"/, "the settings gap select links");
   assert.match(generalSettings, /dashboardStore\.setFeedGridPreset\(value\)/, "the settings page binds the shared preset action");
   assert.match(generalSettings, /dashboardStore\.setFeedGridColumns\(value\)/, "the settings page binds the shared column action");
   assert.match(generalSettings, /dashboardStore\.setFeedGridGap\(value\)/, "the settings page binds the shared gap action");
-  // The selects are CONTROLLED views onto the record -- no v-model double
-  // write: the action owns the linkage, and every select renders the
-  // record's live value.
+  // The controls are CONTROLLED views onto the record -- no double write: the
+  // action owns the linkage, and every control renders the record's value.
+  assert.match(generalSettings, /:selected="feedGridPresetValue === opt\.value"/, "the preset cards render the record's preset");
+  assert.match(generalSettings, /:model-value="feedGridColumnValue"/, "the settings page controls feedGridColumnValue");
+  assert.match(generalSettings, /:model-value="feedGridGapValue"/, "the settings page controls feedGridGapValue");
   for (const [binding, field] of [
     ["feedGridPresetValue", "preset"],
     ["feedGridColumnValue", "columns"],
     ["feedGridGapValue", "gap"],
   ]) {
-    assert.match(generalSettings, new RegExp(`:model-value="${binding}"`), `the settings page controls ${binding}`);
     assert.match(generalSettings,
       new RegExp(`${binding} = computed\\(\\(\\) => dashboardStore\\.feedGridPrefs\\.${field}\\)`),
       `${binding} reads the record's ${field}`);
   }
+  // ZING-34: the fine-tune zone opens off the LINKED record state (custom
+  // preset, or either explicit key off auto) -- deliberately NOT the popover's
+  // session `feedGridCustomOpen`, which a panel close resets: a restored or
+  // settings-page custom config must show its zone expanded.
+  assert.match(generalSettings, /const feedGridCustomExpanded = computed\(/, "the settings page derives its own expand state");
+  assert.match(generalSettings, /feedGridPresetValue\.value === "custom"/, "the derived state follows the custom preset");
+  assert.match(generalSettings, /feedGridColumnValue\.value !== "auto"/, "and the explicit columns");
+  assert.match(generalSettings, /feedGridGapValue\.value !== "auto"/, "and the explicit gap");
+  assert.doesNotMatch(generalSettings, /v-if="feedGridCustomOpen"/, "the zone is not gated by the popover session flag");
+  assert.doesNotMatch(generalSettings, /feedGridCustomOpen\.value/, "nor is it read in script");
   assert.doesNotMatch(generalSettings, /v-model="config\.FEED_GRID_/, "the settings page no longer binds the server config");
   // ZING-28: the merged entry stays visible in EVERY view mode (the panel
   // opens in list view too), and only the density SECTION hides there.
@@ -565,8 +580,11 @@ test("ZING-28: the merged display panel replaces the toggle and the density menu
   assert.match(dash, /v-for="card in feedViewModeCards"/, "three view-mode selection cards");
   assert.match(dash, /:aria-pressed="homeViewMode === card\.value"/, "card selection is exposed to AT");
   assert.match(dash, /@click="setFeedViewMode\(card\.value\)"/);
-  assert.match(dash, /v-for="opt in feedDensityPresetItems"/, "five equal-width preset segments");
-  assert.match(dash, /:aria-pressed="feedGridPresetValue === opt\.value"/);
+  assert.match(dash, /v-for="opt in feedDensityPresetItems"/, "five preset options");
+  // ZING-34: the segments became pocket VisualOptionCards -- the pressed state
+  // lives in the shared primitive (`aria-pressed` inside VisualOptionCard),
+  // the page binds the selected view onto the record.
+  assert.match(dash, /:selected="feedGridPresetValue === opt\.value"/);
   assert.match(dash, /v-if="feedGridCustomOpen"/, "columns / gap expand only under custom");
   assert.match(dash, /v-for="opt in feedDensityColumnItems"/);
   assert.match(dash, /v-for="opt in feedDensityGapItems"/);

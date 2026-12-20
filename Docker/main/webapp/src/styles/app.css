@@ -791,3 +791,144 @@ html.duo-active .home-sort-overlay > .home-sort-content {
   max-width: calc(var(--duo-left-width) - 32px) !important;
   margin-inline: 0;
 }
+
+/* ---------------------------------------------------------------------------
+   ZING-34: the shared visual option card primitive (VisualOptionCard.vue).
+
+   One geometry for every schematic picker -- the settings Interaction card
+   (UI template / handedness), the Gallery grid density card and the
+   Dashboard popover's pocket row -- so a later appearance / reader visual
+   rework inherits the same rules. 8px rounded RECTANGLES (the ZING-31 button
+   contract, never a pill); every colour is a theme variable (on-surface
+   tints at rest, primary border + tinted surface + highlighted title when
+   selected), so light / dark / OLED / private modes and every palette adapt
+   without a single hardcoded hue. The full variant keeps the ~96px card
+   height / ~48px illustration band the issue asks for; the pocket variant is
+   the same language shrunk for the ~300-340px popover.
+   --------------------------------------------------------------------------- */
+.vo-card-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vo-card-row--hand {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.vo-card-row--density {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* The popover row stays five-across even on a phone: the pocket cards are
+   narrow by design and the 390x844 viewport must show zero horizontal
+   overflow. */
+.vo-card-row--pocket {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* Narrow screens fold the wide rows: the four UI-template cards become a
+   2x2 grid and the five density cards three-across, both without a single
+   pixel of horizontal scroll. */
+@media (max-width: 599px) {
+  .vo-card-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vo-card-row--density {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.vo-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 8px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  color: rgba(var(--v-theme-on-surface), 0.78);
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+}
+
+.vo-card:hover {
+  background: rgba(var(--v-theme-on-surface), 0.1);
+}
+
+.vo-card:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.vo-card.is-selected {
+  background: rgba(var(--v-theme-primary), 0.16);
+  border-color: rgba(var(--v-theme-primary), 0.55);
+  color: rgb(var(--v-theme-primary));
+}
+
+.vo-card.is-selected .vo-card-title {
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+}
+
+.vo-card--full {
+  min-height: 96px;
+}
+
+.vo-card-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.vo-card-art > svg {
+  display: block;
+  height: 48px;
+  width: 100%;
+  max-width: 96px;
+}
+
+.vo-card-title {
+  max-width: 100%;
+  font-size: 12.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vo-card-sub {
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.2;
+  opacity: 0.78;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The pocket variant: identical border / tint / selection language at the
+   size the display-settings popover affords (~56-64px per card). */
+.vo-card--pocket {
+  min-height: 0;
+  padding: 6px 3px;
+  gap: 3px;
+}
+
+.vo-card--pocket .vo-card-art > svg {
+  height: 26px;
+  max-width: 56px;
+}
+
+.vo-card--pocket .vo-card-title {
+  font-size: 10.5px;
+}

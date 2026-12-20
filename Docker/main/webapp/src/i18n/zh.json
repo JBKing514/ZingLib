@@ -1084,6 +1084,8 @@
   "settings.reader.wheel_natural": "自然滚动方向",
   "settings.reader.wheel_setup_title": "缩略图轮盘设置",
   "settings.reader.wheel_setup_subtitle": "在阅读器中实时调整轮盘的位置、弯曲度、范围和大小。",
+  "settings.reader.card_mode_paged": "分页",
+  "settings.reader.card_mode_continuous": "连续滚动",
   "home.progress.title": "阅读进度 {percent}%",
   "settings.local_lib.duo_mode": "双屏布局",
   "settings.local_lib.duo_mode_hint": "按两块屏幕分栏并避开中间铰链；仅在 Surface Duo 上自动开启，其他设备可手动启用",

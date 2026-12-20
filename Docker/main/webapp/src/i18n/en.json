@@ -1084,6 +1084,8 @@
   "settings.reader.wheel_natural": "Natural scrolling direction",
   "settings.reader.wheel_setup_title": "Thumbnail Wheel Settings",
   "settings.reader.wheel_setup_subtitle": "Adjust the wheel's position, curvature, extent and thumbnail size live in the reader.",
+  "settings.reader.card_mode_paged": "Paged",
+  "settings.reader.card_mode_continuous": "Continuous scroll",
   "home.progress.title": "Reading progress {percent}%",
   "settings.local_lib.duo_mode": "Dual-screen layout",
   "settings.local_lib.duo_mode_hint": "Split the layout across both panels and keep content off the hinge; enabled automatically on Surface Duo, manual elsewhere",

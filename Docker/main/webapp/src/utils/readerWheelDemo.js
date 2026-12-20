@@ -49,7 +49,10 @@ function demoPageSvg(page) {
  */
 export function demoPageSrc(page) {
   const count = Math.max(1, WHEEL_DEMO_PAGE_COUNT);
-  const p = Math.max(1, Math.min(count, Math.floor(Number(page || 1))));
+  // Review round 1 (non-blocking): a non-numeric argument must not leak a
+  // `NaN` page number into the sample artwork -- fall back to page one.
+  const n = Number(page);
+  const p = Math.max(1, Math.min(count, Number.isFinite(n) ? Math.floor(n) : 1));
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(demoPageSvg(p))}`;
 }
 

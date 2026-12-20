@@ -165,7 +165,17 @@ test("the tuning route reuses ReaderPage and the shell treats it as reader chrom
 test("the ReaderPage demo branch swaps the manifest for local sample pages", () => {
   const page = read("./src/views/ReaderPage.vue");
   assert.match(page, /import \{ WHEEL_DEMO_PAGE_COUNT, demoPageSrc, demoThumbSrc \} from "\.\.\/utils\/readerWheelDemo";/);
-  assert.match(page, /const wheelSetupMode = computed\(\(\) => route\.name === "reader-wheel-setup"\);/);
+  // Review round 1: the demo flag is PER-INSTANCE state. vue-router flips
+  // route.name to the target before the old component unmounts, so a live
+  // computed read false inside onBeforeUnmount and the real-reader cleanup
+  // fired a bookmark POST with the empty demo arcid (400).
+  assert.match(page, /const wheelSetupMode = ref\(route\.name === "reader-wheel-setup"\);/);
+  // The arcid watcher re-evaluates the flag when THIS instance switches mode
+  // (the reader -> tuning path reuses the component).
+  assert.match(
+    page,
+    /watch\(\(\) => route\.params\.arcid, \(\) => \{[\s\S]{0,400}?wheelSetupMode\.value = route\.name === "reader-wheel-setup";/,
+  );
 
   // loadManifest short-circuits into the demo init BEFORE any backend read.
   const loadManifest = page.match(/async function loadManifest\(\) \{[\s\S]*?\n\}/)?.[0] || "";
@@ -179,6 +189,12 @@ test("the ReaderPage demo branch swaps the manifest for local sample pages", () 
   assert.match(demo, /manifestReady\.value = true;/);
   assert.match(demo, /showUi\.value = true;/, "the wheel opens visible");
   assert.match(demo, /showQuickSettings\.value = true;/, "the quick panel opens with it");
+  // Review round 1: the outgoing gallery is stood down BEFORE the samples
+  // load -- session close, end recs, continuous refs, prefetch set, arcid.
+  assert.match(demo, /closeLocalReaderSession\(\)\.catch\(\(\) => null\);/);
+  assert.match(demo, /resetEndRecs\(\);/);
+  assert.match(demo, /resetContinuousPageRefs\(\);/);
+  assert.match(demo, /arcid\.value = "";/);
   assert.doesNotMatch(demo, /getReaderManifest|openReaderSession|postReaderBookmarkSet|postReaderReadEvent/, "zero backend reads in the demo init");
 
   // Page AND thumb URLs resolve to the local samples in demo mode.
@@ -187,26 +203,30 @@ test("the ReaderPage demo branch swaps the manifest for local sample pages", () 
   // A reader -> tuning transition reuses the component (same route record),
   // so the arcid watcher re-initializes the demo instead of riding the
   // outgoing gallery's state.
-  assert.match(page, /watch\(\(\) => route\.params\.arcid, \(\) => \{[\s\S]{0,300}?if \(route\.name === "reader-wheel-setup"\) \{\s*\n\s*initWheelSetupDemo\(\);\s*\n\s*return;\s*\n\s*\}/);
+  assert.match(page, /watch\(\(\) => route\.params\.arcid, \(\) => \{[\s\S]{0,900}?if \(route\.name === "reader-wheel-setup"\) \{\s*\n\s*initWheelSetupDemo\(\);\s*\n\s*return;\s*\n\s*\}/);
 });
 
 test("every demo write path stands down and the tuning mode leaves cleanly", () => {
   const page = read("./src/views/ReaderPage.vue");
   // No route-page sync, no bookmark, no read event, no dwell timer.
   assert.match(page, /function updateRoutePage\(\) \{[\s\S]{0,240}?if \(wheelSetupMode\.value\) return;/);
-  assert.match(page, /function syncBookmarkDebounced\(page = currentPage\.value, immediate = false\) \{[\s\S]{0,240}?if \(wheelSetupMode\.value\) return;/);
+  assert.match(page, /function syncBookmarkDebounced\(page = currentPage\.value, immediate = false\) \{[\s\S]{0,400}?if \(wheelSetupMode\.value\) return;/);
   assert.match(page, /async function recordReadEvent\(source = "reader-ui"\) \{[\s\S]{0,240}?if \(wheelSetupMode\.value\) return;/);
   assert.match(page, /function scheduleReadDwellQualify\(\) \{\s*\n\s*clearReadQualifyTimer\(\);\s*\n\s*if \(wheelSetupMode\.value\) return;/);
   // No long-press similar-gallery search.
   assert.match(page, /clearLongPressTimer\(\);\s*\n\s*\/\/ ZING-36[\s\S]*?if \(wheelSetupMode\.value\) return;/);
   // The unmount publish block is demo-gated.
-  assert.match(page, /if \(manifestReady\.value && !wheelSetupMode\.value\) \{/);
+  assert.match(page, /if \(manifestReady\.value && !wheelSetupMode\.value && String\(arcid\.value \|\| ""\)\.trim\(\)\) \{/);
   // A canvas tap folds ONLY the quick settings panel -- the wheel stays.
   assert.match(page, /function toggleUi\(\) \{[\s\S]*?if \(wheelSetupMode\.value\) \{\s*\n\s*showQuickSettings\.value = !showQuickSettings\.value;\s*\n\s*return;\s*\n\s*\}/);
   // Back replaces straight to the reader settings -- no history entry.
   assert.match(page, /function closeReader\(\) \{\s*\n[\s\S]*?if \(wheelSetupMode\.value\) \{\s*\n\s*router\.replace\(\{ name: "settings-reader" \}\)/);
   // The continuous end panel never shows in the demo.
   assert.match(page, /<ReaderEndPanel\s*\n\s*v-if="!wheelSetupMode"\s*\n\s*inline/);
+  // Review round 1: empty-arcid defense on both write paths, so even a
+  // mis-flagged unmount can never POST a bookmark / publish progress.
+  assert.match(page, /function syncBookmarkDebounced\(page = currentPage\.value, immediate = false\) \{[\s\S]{0,240}?if \(!String\(arcid\.value \|\| ""\)\.trim\(\)\) return;/);
+  assert.match(page, /if \(manifestReady\.value && !wheelSetupMode\.value && String\(arcid\.value \|\| ""\)\.trim\(\)\) \{/);
   // Wheel parameters keep their two-way binding to the shared config (the
   // auto-save chain is the persistence path -- untouched by the demo).
   assert.match(page, /settingsStore\.config\.READER_WHEEL_POSITION = String\(v \|\| "bottom"\);/);
@@ -236,6 +256,11 @@ test("the demo carries twenty distinct, clamped, data-URI sample pages", () => {
   // Out-of-range requests clamp into the sample range.
   assert.equal(demoPageSrc(0), demoPageSrc(1));
   assert.equal(demoPageSrc(999), demoPageSrc(WHEEL_DEMO_PAGE_COUNT));
+  // Review round 1 (non-blocking): a non-numeric argument falls back to page
+  // one instead of leaking a NaN page number into the artwork.
+  assert.equal(demoPageSrc("nope"), demoPageSrc(1));
+  assert.equal(demoPageSrc(undefined), demoPageSrc(1));
+  assert.equal(demoPageSrc(null), demoPageSrc(1));
   // The wheel thumbnails ARE the samples -- one generator, one cache identity.
   for (const p of [1, 7, WHEEL_DEMO_PAGE_COUNT]) {
     assert.equal(demoThumbSrc(p), demoPageSrc(p));
@@ -252,6 +277,10 @@ test("both locales carry the entry-button keys, the card labels and the fit re-w
   const sharedKeys = [
     "settings.reader.wheel_setup_title",
     "settings.reader.wheel_setup_subtitle",
+    // Review round 1 (non-blocking): the settings cards carry their own mode
+    // copy ("连续滚动"); the quick panel keeps the compact shared labels.
+    "settings.reader.card_mode_paged",
+    "settings.reader.card_mode_continuous",
     // The four card rows reuse the EXISTING label keys.
     "settings.reader.mode",
     "settings.reader.direction",
@@ -280,4 +309,8 @@ test("both locales carry the entry-button keys, the card labels and the fit re-w
   assert.equal(zh["settings.reader.fit_width"], "适应宽度");
   assert.equal(zh["settings.reader.fit_height"], "适应高度");
   assert.equal(en["settings.reader.wheel_setup_title"], "Thumbnail Wheel Settings");
+  assert.equal(zh["settings.reader.card_mode_continuous"], "连续滚动");
+  assert.equal(en["settings.reader.card_mode_continuous"], "Continuous scroll");
+  const readerPage = read("./src/views/settings/ReaderSettingsPage.vue");
+  assert.match(readerPage, /title: tt\(`settings\.reader\.card_mode_\$\{value\}`\)/, "the mode cards use the card-specific keys");
 });

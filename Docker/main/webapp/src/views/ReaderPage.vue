@@ -273,7 +273,14 @@ const readerQueue = useReaderQueueStore();
 // session, no progress writes -- locally generated sample pages drive the
 // wheel, while every wheel parameter keeps its two-way binding to
 // settingsStore.config and the debounced PUT /api/config auto-save.
-const wheelSetupMode = computed(() => route.name === "reader-wheel-setup");
+// ZING-36 review round 1: PER-INSTANCE state, not a live route.name computed.
+// vue-router flips route.name to the TARGET route before the old component
+// unmounts, so a live computed already read false inside onBeforeUnmount and
+// the real-reader cleanup fired `POST /api/reader/bookmark/set` with the
+// empty demo arcid (400 arcid required). The ref is set once per instance at
+// mount and only re-evaluated by the arcid watcher when THIS instance
+// switches mode, so it stays true through the demo's own unmount.
+const wheelSetupMode = ref(route.name === "reader-wheel-setup");
 
 // Keep the session identity when the router has already switched to the dashboard.
 const arcid = ref(String(route.params.arcid || "").trim());
@@ -1162,6 +1169,9 @@ function clearBookmarkSyncTimer() {
 }
 
 function syncBookmarkDebounced(page = currentPage.value, immediate = false) {
+  // Review round 1: no gallery identity, no bookmark -- a defense-in-depth
+  // guard so ANY mis-flagged path (empty arcid) can never POST again.
+  if (!String(arcid.value || "").trim()) return;
   // ZING-36: the demo writes no bookmarks -- there is no gallery to resume.
   if (wheelSetupMode.value) return;
   const p = Math.max(1, Math.min(Number(totalPages.value || 1), Number(page || 1)));
@@ -1668,6 +1678,11 @@ watch(() => currentPage.value, (p) => {
 });
 
 watch(() => route.params.arcid, () => {
+  // Review round 1: the demo flag follows THIS instance's mode. A switch INTO
+  // the tuning route re-evaluates it here (the reader -> tuning path reuses
+  // the component); initWheelSetupDemo below stands the outgoing gallery
+  // (session, polling, prefetch, end recs, arcid) down first.
+  wheelSetupMode.value = route.name === "reader-wheel-setup";
   // ZING-36: a reader -> tuning transition REUSES this component (vue-router
   // keeps the instance when two routes share it), and the tuning route has no
   // arcid to load -- so the demo re-initializes here instead of riding the
@@ -1777,7 +1792,9 @@ onBeforeUnmount(() => {
   clearLongPressTimer();
   clearBookmarkSyncTimer();
   clearReadQualifyTimer();
-  if (manifestReady.value && !wheelSetupMode.value) {
+  // Review round 1: the demo flag is per-instance (true through unmount) AND
+  // an empty arcid blocks the cleanup writes even on a mis-flagged path.
+  if (manifestReady.value && !wheelSetupMode.value && String(arcid.value || "").trim()) {
     // Publish before any network wait, including when returning via browser Back.
     previewProgressStore.publish({ arcid: arcid.value, page: progressPage.value, total: Number(totalPages.value || 0) });
     syncBookmarkDebounced(currentPage.value, true);
@@ -1805,6 +1822,17 @@ onBeforeUnmount(() => {
  * are tuned against the SAME render path the real reader uses.
  */
 function initWheelSetupDemo() {
+  // Review round 1: a same-instance reader -> tuning switch carries the old
+  // gallery's session, its 900ms status poll and the prefetch / end-rec state.
+  // Stand them all down and clear the gallery identity BEFORE the samples load,
+  // so the demo issues zero reader API requests (the old session's status poll
+  // and the continuous end-rec fetch were the remaining leaks). On a fresh
+  // mount every call below is a no-op.
+  closeLocalReaderSession().catch(() => null);
+  resetEndRecs();
+  resetContinuousPageRefs();
+  localPrefetchSeen.clear();
+  arcid.value = "";
   manifestRevision.value = "";
   resetWheelThumbPreload(true);
   resetWheelLookAhead();

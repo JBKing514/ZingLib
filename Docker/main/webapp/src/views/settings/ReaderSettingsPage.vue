@@ -236,7 +236,10 @@ export default {
       Object.entries(READER_MODE_ART).map(([value, art]) => ({
         value,
         art,
-        title: tt(`reader.mode.${value}`),
+        // Review round 1 (non-blocking): the settings cards carry their own
+        // copy ("连续滚动" per the issue's reference art); the reader's quick
+        // panel keeps the compact `reader.mode.*` labels for its toggle.
+        title: tt(`settings.reader.card_mode_${value}`),
       }))
     );
     const directionCards = computed(() =>

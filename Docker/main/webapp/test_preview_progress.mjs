@@ -98,6 +98,28 @@ for (const ready of [true, false]) {
   });
 }
 
+// ZING-36 review round 1: the route is ALREADY the target route when
+// onBeforeUnmount runs (vue-router flips route.name before unmounting), so
+// the demo flag must be per-instance: the demo's own unmount writes nothing,
+// and an empty arcid blocks the cleanup writes even on a mis-flagged path.
+test("the wheel-tuning demo unmounts without publishing or bookmarking", () => {
+  const calls = makeTeardown({
+    manifestReady: { value: true },
+    wheelSetupMode: { value: true },
+    arcid: { value: "" },
+  });
+  assert.deepEqual(calls, []);
+});
+
+test("an empty arcid blocks the cleanup writes even off-demo", () => {
+  const calls = makeTeardown({
+    manifestReady: { value: true },
+    wheelSetupMode: { value: false },
+    arcid: { value: "" },
+  });
+  assert.deepEqual(calls, []);
+});
+
 test("a reader parked on the end screen publishes the last real page", () => {
   // currentPage is one past the last page there, so only progressPage is valid.
   const calls = makeTeardown({ currentPage: { value: 41 }, progressPage: { value: 40 } });

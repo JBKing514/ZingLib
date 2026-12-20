@@ -101,7 +101,7 @@
                     :aria-label="t('home.display_settings')"
                   >
                     <span class="home-display-btn-face">
-                      <v-icon size="18" aria-hidden="true">mdi-view-quilt</v-icon>
+                      <v-icon size="18" aria-hidden="true">mdi-view-grid</v-icon>
                       <v-icon class="home-display-btn-chevron" size="14" aria-hidden="true">mdi-menu-down</v-icon>
                     </span>
                   </v-btn>
@@ -1758,6 +1758,15 @@ export default {
   },
   watch: {
 
+    // ZING-28 review blocker 2 (follow-up): the custom area's open state is
+    // panel-session UI state -- closing the panel (Esc, backdrop, entry
+    // toggle) collapses it again so every open starts "collapsed by default",
+    // and a settings-page or restored-config change can never leave the area
+    // expanded while the linked preset is no longer custom.
+    displaySettingsOpen(open) {
+      if (!open) this.feedGridCustomOpen = false;
+    },
+
     // Mirror the picker's lifetime into the store so the shell's sidebar gesture
     // can stand down while the picker owns the pointer. Watching the open flag
     // (rather than setting the store in each of the four close paths) keeps the
@@ -2368,6 +2377,16 @@ export default {
         }
         this.feedGridCustomOpen = true;
       } else {
+        // ZING-28 review blocker 1: leaving a custom state through a named
+        // preset must remember the effective custom pair -- including a
+        // PRE-EXISTING server-loaded one with no session pick yet -- so a
+        // later click on custom restores it. An auto/auto state is not a
+        // custom pick and never clobbers an existing memory.
+        const nCols = normalizeFeedGridColumns(cols);
+        const nGap = normalizeFeedGridGap(gap);
+        if (nCols !== "auto" || nGap !== "auto") {
+          this.feedGridCustomMemory = { columns: nCols, gap: nGap };
+        }
         // A named preset paints its own geometry and collapses the area; the
         // panel itself stays open so the presets can be compared live.
         this.feedGridCustomOpen = false;
@@ -2389,9 +2408,12 @@ export default {
       this.config.FEED_GRID_DENSITY = next.preset;
       this.config.FEED_GRID_COLUMNS = next.columns;
       this.config.FEED_GRID_GAP = next.gap;
-      // ZING-28: the custom area stays open and the pick is remembered so
-      // switching back to custom restores it.
-      this.feedGridCustomOpen = true;
+      // ZING-28: the pick is remembered so switching back to custom restores
+      // it, and the area's open state FOLLOWS the linked preset (review
+      // blocker 2): an explicit value left keeps custom (open), both keys
+      // back on auto collapse it -- the highlight and the area can never
+      // disagree.
+      this.feedGridCustomOpen = next.preset === "custom";
       this.feedGridCustomMemory = { columns: next.columns, gap: next.gap };
     },
     setFeedGridGap(value) {
@@ -2403,7 +2425,7 @@ export default {
       this.config.FEED_GRID_DENSITY = next.preset;
       this.config.FEED_GRID_COLUMNS = next.columns;
       this.config.FEED_GRID_GAP = next.gap;
-      this.feedGridCustomOpen = true;
+      this.feedGridCustomOpen = next.preset === "custom";
       this.feedGridCustomMemory = { columns: next.columns, gap: next.gap };
     },
     // The rail narrows the shell only on a PERMANENT drawer (desktop,

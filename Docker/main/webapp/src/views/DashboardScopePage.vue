@@ -308,12 +308,17 @@
                        the truncation budget on narrow screens. The reads stay
                        in this render effect, so an in-place category edit
                        still repaints the badge when the row is patched. -->
-                  <span
-                    v-if="categoryLabel(item)"
-                    class="cat-badge cat-badge-inline"
-                    :style="categoryBadgeStyle(item)"
+                   <span
+                     v-if="categoryLabel(item)"
+                     class="cat-badge cat-badge-inline"
+                     :style="categoryBadgeStyle(item)"
+                    :title="categoryLabel(item)"
                   >{{ categoryLabel(item) }}</span>
-                  <span class="text-truncate">{{ itemSubtitle(item, true) }}</span>
+                  <!-- ZING-30: the row subtitle drops the redundant "Local"
+                       source word and the category text (the inline badge
+                       spells the category out); time and the configured page
+                       count remain. -->
+                  <span class="text-truncate">{{ itemSubtitle(item, { omitCategory: true, omitSource: true }) }}</span>
                 </div>
               </template>
               <template #prepend>
@@ -471,8 +476,9 @@
                       v-if="categoryLabel(item)"
                       class="cat-badge cat-badge-inline"
                       :style="categoryBadgeStyle(item)"
+                      :title="categoryLabel(item)"
                     >{{ categoryLabel(item) }}</span>
-                    <span class="text-truncate">{{ itemSubtitle(item, true) }}</span>
+                    <span class="text-truncate">{{ itemSubtitle(item, { omitCategory: true, omitSource: true }) }}</span>
                   </div>
                 </template>
                 <template #prepend>
@@ -5249,24 +5255,24 @@ export default {
   max-height: 240px;
 }
 .feed-grid-dense :deep(.home-card .cat-badge) {
-  font-size: 9px;
-  padding: 2px 4px;
   right: 4px;
-  bottom: 4px;
+}
+/* ZING-30: the dense tier no longer RESIZES the capsules -- font size,
+   padding and ring dimensions come from the app.css base rules alone, so
+   switching density presets or column counts keeps the progress ring, the
+   percentage and the category badge at one visual size. What dense keeps
+   here is position only: the tighter insets, and on narrow NON-compact
+   cards the category capsule steps ABOVE the progress capsule instead of
+   sharing its bottom line -- the two stagger vertically, never overlap,
+   never leave the cover, and 100% stays fully visible. The cover box and
+   the grid row height do not move. */
+.feed-grid-dense :deep(.home-card:not(.compact) .cat-badge) {
+  bottom: 30px;
+  max-width: calc(100% - 12px);
 }
 .feed-grid-dense :deep(.home-card.compact .cat-badge) {
   top: 4px;
   bottom: auto;
-}
-.feed-grid-dense :deep(.home-card .progress-badge) {
-  font-size: 9px;
-  padding: 2px 4px;
-  gap: 2px;
-}
-.feed-grid-dense :deep(.home-card .progress-ring) {
-  width: 10px;
-  height: 10px;
-  flex: 0 0 10px;
 }
 .feed-grid-dense :deep(.home-card .progress-badge-anchor) {
   left: 4px;

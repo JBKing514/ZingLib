@@ -778,7 +778,17 @@ test("the dense rules tighten cards without touching the auto-mode look", () => 
   assert.match(denseBlock, /\.feed-grid > \.feed-grid-cell\s*\{[^}]*min-width: 0/, "cells never overflow their track");
   assert.match(denseBlock, /\.feed-grid-dense :deep\(\.home-card \.cover-ph\)[\s\S]*?aspect-ratio/, "dense covers adapt");
   assert.match(denseBlock, /\.feed-grid-dense :deep\(\.home-card \.cover-link-title\)[\s\S]*?font-size/, "dense titles shrink");
-  assert.match(denseBlock, /\.feed-grid-dense :deep\(\.home-card \.cat-badge\)/, "dense badges shrink");
+  // ZING-30: dense keeps POSITION on the capsules only -- the type size and
+  // padding come from the app.css base rules, so a density switch never
+  // resizes the progress ring, the percentage or the category badge.
+  assert.match(denseBlock, /\.feed-grid-dense :deep\(\.home-card \.cat-badge\)[\s\S]*?right: 4px/,
+    "dense keeps the capsule position inset");
+  assert.doesNotMatch(denseBlock, /\.feed-grid-dense :deep\(\.home-card \.cat-badge\) \{[^}]*font-size/,
+    "dense badges keep their type size");
+  assert.doesNotMatch(denseBlock, /\.feed-grid-dense :deep\(\.home-card \.progress-badge\) \{/,
+    "no dense progress-capsule scaling");
+  assert.doesNotMatch(denseBlock, /\.feed-grid-dense :deep\(\.home-card \.progress-ring\) \{/,
+    "no dense progress-ring scaling");
   assert.match(denseBlock, /\.duo-feed-grid > :deep\(\.feed-grid-cell\)/, "the duo cell backup moved to the cells");
 });
 

@@ -71,7 +71,7 @@ test("the page passes no display values, closures or layout state to the card", 
 test("the card's display reads live in its own template, not precomputed by the parent", () => {
   for (const expr of [
     "getGalleryTitle(item)",
-    "itemSubtitle(item)",
+    "itemSubtitle(item, { omitCategory: true, omitSource: true })",
     "itemRatingValue(item)",
     "categoryLabel(item)",
     "categoryBadgeStyle(item)",

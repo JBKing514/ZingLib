@@ -541,17 +541,29 @@ export const useDashboardStore = defineStore("dashboard", () => {
    * (a folder is a container, not a categorised work). Grid cards
    * (`FeedCard`), the tag-explore overlay and every other caller pass no
    * flag and keep the old output verbatim.
+   *
+   * ZING-30: the second argument is an options object OR the historic
+   * boolean (`true` == `{ omitCategory: true }`). `omitSource` drops the
+   * constant "Local" source word; the grid card's FULL view and both list
+   * branches pass `{ omitCategory: true, omitSource: true }`, so a work
+   * reads as `time · page count` -- the category, progress and rating
+   * badges already carry the rest. Segments are joined from the non-empty
+   * parts only, so dropping either word leaves no stray or doubled
+   * separator, and a missing time keeps the "-" placeholder. Folders and
+   * every default / boolean call keep the old output verbatim.
    */
-  function itemSubtitle(item, omitCategory = false) {
+  function itemSubtitle(item, opts = false) {
+    const o = typeof opts === "boolean" ? { omitCategory: opts } : (opts || {});
     if (String(item?.source || "") === "folder") {
       const c = Number(item?.meta?.folder_gallery_count || 0);
       return c > 0 ? `${_t("home.local.folder_item")} · ${c} ${_t("home.local.folder_galleries")}` : _t("home.local.folder_item");
     }
-    const src = "Local";
     const epoch = item?.meta?.read_time || item?.meta?.posted || item?.meta?.date_added;
-    const cat = omitCategory ? "" : categoryLabel(item);
+    const cat = o.omitCategory ? "" : categoryLabel(item);
     const page = isLocalGalleryTab() && isLocalFolderMode() ? "" : pageCountText(item);
-    return `${src} · ${formatEpoch(epoch)}${cat ? ` · ${cat}` : ""}${page ? ` · ${page}` : ""}`;
+    return [o.omitSource ? "" : "Local", formatEpoch(epoch), cat, page]
+      .filter((part) => part !== "" && part != null)
+      .join(" · ");
   }
 
   function itemRatingValue(item) {

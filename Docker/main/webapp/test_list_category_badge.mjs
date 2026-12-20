@@ -15,6 +15,16 @@
 //     segment (the badge spells it out) and keeps source / time / page
 //     count; folder text and the grid / overlay single-argument output are
 //     unchanged;
+//   * ZING-30: the options object (`omitCategory` / `omitSource`) reduces a
+//     work's subtitle to `time · page count` for the grid card's FULL view
+//     and both list branches, joined from the non-empty parts only (no
+//     stray separator, "-" placeholder kept); folder text and every
+//     default / boolean call keep the old output;
+//   * the cover and inline category capsules ellipsize a long name inside
+//     their width caps and carry the full name as a `title` hint;
+//   * the dense tier keeps POSITION only on the capsules -- no font size,
+//     padding or ring scaling -- and narrow non-compact cards stagger the
+//     category capsule above the progress capsule;
 //   * `categoryLabel` / `categoryBadgeStyle` resolve built-in AND custom
 //     categories and answer empty / the default colour when none is set --
 //     the badge's `v-if` then hides folders and uncategorised rows;
@@ -100,7 +110,7 @@ test("the badge rides the metadata line: progress capsule, then badge, then text
     const sub = subtitleOf(branch);
     const prog = sub.indexOf("CardProgressBadge");
     const badge = sub.indexOf("cat-badge cat-badge-inline");
-    const meta = sub.indexOf("itemSubtitle(item, true)");
+    const meta = sub.indexOf("itemSubtitle(item, { omitCategory: true, omitSource: true })");
     assert.ok(prog >= 0, "the progress capsule stays on the row");
     assert.ok(badge > prog, "the badge sits to the RIGHT of the progress capsule");
     assert.ok(meta > badge, "the metadata text comes after the badge");
@@ -141,21 +151,32 @@ function loadSubtitleFns() {
   );
 }
 
-test("the list subtitle drops the category segment; the grid subtitle keeps it", () => {
+test("the subtitle options reduce a work to time + page count; defaults keep the old output", () => {
   const fns = loadSubtitleFns();
   const work = { source: "works", arcid: "a", category: "doujin", meta: { read_time: 111 }, page_count: 24 };
   // Grid cards and the overlay call it without the flag -- unchanged output.
   assert.equal(fns.itemSubtitle(work), "Local · T111 · 同人誌 · 24P");
-  // List rows pass the flag: the badge carries the category, the text keeps
-  // source, time and page count -- nothing else loses information.
+  // The historic boolean form keeps working: category dropped, source kept.
   assert.equal(fns.itemSubtitle(work, true), "Local · T111 · 24P");
+  // ZING-30: the full view and both list branches pass both flags -- the
+  // badges carry category and progress, the text keeps time + page count.
+  assert.equal(fns.itemSubtitle(work, { omitCategory: true, omitSource: true }), "T111 · 24P");
+  // Each flag on its own still behaves: source alone, category alone.
+  assert.equal(fns.itemSubtitle(work, { omitSource: true }), "T111 · 同人誌 · 24P");
+  assert.equal(fns.itemSubtitle(work, { omitCategory: true }), "Local · T111 · 24P");
   // An uncategorised work: both forms are identical (nothing to dedup).
   const bare = { source: "works", arcid: "b", meta: { posted: 222 } };
   assert.equal(fns.itemSubtitle(bare), fns.itemSubtitle(bare, true));
   assert.equal(fns.itemSubtitle(bare, true), "Local · T222");
+  assert.equal(fns.itemSubtitle(bare, { omitCategory: true, omitSource: true }), "T222");
+  // Every optional segment empty: the join leaves NO stray or doubled
+  // separator -- only the time survives.
+  const pageless = { source: "works", arcid: "c", meta: { read_time: 333 } };
+  assert.equal(fns.itemSubtitle(pageless, { omitCategory: true, omitSource: true }), "T333");
   // Folders are containers: their text never changes with the flag.
   const folder = { source: "folder", path: "x", meta: { folder_gallery_count: 3 } };
   assert.equal(fns.itemSubtitle(folder), fns.itemSubtitle(folder, true));
+  assert.equal(fns.itemSubtitle(folder, { omitCategory: true, omitSource: true }), fns.itemSubtitle(folder));
   assert.match(fns.itemSubtitle(folder), /3/, "the folder count stays");
 });
 
@@ -188,13 +209,16 @@ test("categoryBadgeStyle feeds the shared gradient helper for built-in and custo
 
 // --- callers outside the list are untouched ----------------------------------
 
-test("grid cards and the tag-explore overlay keep the single-argument subtitle", () => {
-  assert.match(feedCard, /itemSubtitle\(item\)/, "the grid card passes no flag");
+test("the grid card and both list rows pass the ZING-30 options; the overlay keeps the default", () => {
+  assert.match(feedCard, /itemSubtitle\(item, \{ omitCategory: true, omitSource: true \}\)/,
+    "the grid card's full view drops source and category");
   assert.match(overlay, /itemSubtitle\(item\)/, "the overlay passes no flag");
   assert.match(dash, /:item-subtitle="itemSubtitle"/, "the overlay prop wiring is untouched");
   // The dedup form belongs to the list rows -- exactly the two branches.
-  assert.equal((dash.match(/itemSubtitle\(item, true\)/g) || []).length, 2,
-    "only the paged and virtual list rows drop the category segment");
+  assert.equal((dash.match(/itemSubtitle\(item, \{ omitCategory: true, omitSource: true \}\)/g) || []).length, 2,
+    "only the paged and virtual list rows drop source and category");
+  assert.doesNotMatch(dash, /itemSubtitle\(item, true\)/,
+    "the boolean form has no caller left in the page");
 });
 
 // --- the inline modifier ------------------------------------------------------
@@ -215,6 +239,51 @@ test("the .cat-badge-inline modifier overrides positioning only, after .cat-badg
     "the cover badge's metrics carry over untouched -- the row height stays put");
 });
 
+// --- ZING-30: capsule width caps, tooltips and dense stability -----------------
+
+test("the cover capsule ellipsizes inside the cover and hints the full name", () => {
+  const baseAt = css.indexOf("\n.cat-badge {");
+  assert.ok(baseAt >= 0, "the base capsule rule exists");
+  const rule = css.slice(baseAt, css.indexOf("}", baseAt));
+  assert.match(rule, /max-width: calc\(100% - 72px\);/,
+    "the capsule stays inside the cover AND leaves the progress capsule its line");
+  assert.match(rule, /white-space: nowrap;/, "one line only");
+  assert.match(rule, /overflow: hidden;/);
+  assert.match(rule, /text-overflow: ellipsis;/, "a long name truncates instead of stretching");
+  assert.match(feedCard, /:title="categoryLabel\(item\)"/, "the cover badge carries the full-name hint");
+  for (const branch of listBranches()) {
+    assert.match(branch, /:title="categoryLabel\(item\)"/, "every inline badge hints too");
+  }
+  const compactAt = css.indexOf(".home-card.compact .cat-badge {");
+  const compact = css.slice(compactAt, css.indexOf("}", compactAt));
+  assert.match(compact, /max-width: calc\(100% - 12px\);/,
+    "the exclusive compact top lane gets the full cover width");
+});
+
+test("the dense tier keeps position only on the capsules and staggers narrow cards", () => {
+  const scoped = dash.slice(dash.indexOf("<style scoped>"));
+  const catAt = /\.feed-grid-dense :deep\(\.home-card \.cat-badge\) \{([^}]*)\}/.exec(scoped);
+  assert.ok(catAt, "the dense position inset stays");
+  assert.match(catAt[1], /right: 4px;/);
+  assert.doesNotMatch(catAt[1], /font-size|padding/,
+    "type size and padding come from the app.css base rules alone");
+  assert.doesNotMatch(scoped, /\.feed-grid-dense :deep\(\.home-card \.progress-badge\) \{/,
+    "no dense progress-capsule type scaling");
+  assert.doesNotMatch(scoped, /\.feed-grid-dense :deep\(\.home-card \.progress-ring\) \{/,
+    "no dense progress-ring scaling");
+  const stagger = /\.feed-grid-dense :deep\(\.home-card:not\(\.compact\) \.cat-badge\) \{([^}]*)\}/.exec(scoped);
+  assert.ok(stagger, "narrow non-compact cards stagger the capsules");
+  assert.match(stagger[1], /bottom: 30px;/, "the category capsule clears the progress capsule");
+  assert.match(stagger[1], /max-width: calc\(100% - 12px\);/,
+    "the staggered capsule may use the full cover width");
+  // The pre-existing adaptations must not regress.
+  assert.match(scoped, /\.feed-grid-dense :deep\(\.home-card \.card-rating-badge\) \{/,
+    "the rating dense adaptation stays");
+  assert.match(scoped, /\.feed-grid-ultra :deep\(\.home-card \.rating-star:nth-child\(n \+ 2\)\)/,
+    "the ultra rating tier stays");
+  assert.match(scoped, /\.feed-grid-dense :deep\(\.home-card\.compact \.progress-badge-anchor\) \{[\s\S]*?bottom: 26px;/,
+    "the compact progress capsule safe distance stays");
+});
 // --- AB arbitration round 1 ---------------------------------------------------
 
 test("the gallery zone resets the subtitle slot's ancestor opacity (B1)", () => {

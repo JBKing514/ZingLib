@@ -52,14 +52,25 @@
           :percent="itemProgressPercent(item)"
           :title="t('home.progress.title', { percent: itemProgressPercent(item) })"
         />
-        <div v-if="categoryLabel(item)" class="cat-badge" :style="categoryBadgeStyle(item)">{{ categoryLabel(item) }}</div>
+        <!-- ZING-30: the capsule is width-capped inside the cover and
+             ellipsizes a long category name; the title carries the full
+             name for the hover / long-press hint. -->
+        <div
+          v-if="categoryLabel(item)"
+          class="cat-badge"
+          :style="categoryBadgeStyle(item)"
+          :title="categoryLabel(item)"
+        >{{ categoryLabel(item) }}</div>
       </div>
       <div v-if="viewMode === 'compact'" class="cover-title-overlay">{{ getGalleryTitle(item) }}</div>
     </div>
     <div v-if="viewMode !== 'compact'" class="pa-2">
       <div v-if="item.source !== 'folder'" class="text-body-2 font-weight-medium text-truncate cover-link-title d-block">{{ getGalleryTitle(item) }}</div>
       <div v-else class="text-body-2 font-weight-medium text-truncate cover-link-title d-block">{{ getGalleryTitle(item) }}</div>
-      <div class="text-caption text-medium-emphasis text-truncate">{{ itemSubtitle(item) }}</div>
+      <!-- ZING-30: the full view's subtitle drops the redundant "Local"
+           source word and the category text (the cover badge spells the
+           category out); time and the configured page count remain. -->
+      <div class="text-caption text-medium-emphasis text-truncate">{{ itemSubtitle(item, { omitCategory: true, omitSource: true }) }}</div>
       <CardRatingBadge v-if="itemRatingValue(item) !== null" class="d-flex align-center ga-1 mt-1" :value="itemRatingValue(item)" />
     </div>
   </v-card>

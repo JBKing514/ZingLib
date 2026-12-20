@@ -196,6 +196,9 @@ canvas {
   top: 8px;
   bottom: auto;
   z-index: 4;
+  /* ZING-30: the compact card's top lane belongs to the capsule alone --
+     no progress capsule rides there -- so it may use the full width. */
+  max-width: calc(100% - 12px);
 }
 
 .cat-badge {
@@ -215,6 +218,14 @@ canvas {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.24),
     0 1px 3px rgba(0, 0, 0, 0.38);
+  /* ZING-30: the capsule stays inside the cover and leaves the progress
+     capsule its bottom line -- a long category name truncates in ONE line
+     here instead of stretching over the ring or widening the card. The
+     element carries the full name as its `title` hint. */
+  max-width: calc(100% - 72px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Reading-progress capsule.

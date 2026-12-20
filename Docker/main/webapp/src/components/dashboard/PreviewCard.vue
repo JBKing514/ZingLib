@@ -2,6 +2,8 @@
   <v-card
     ref="cardEl"
     class="pa-2 hover-preview-card preview-card"
+    :class="previewSurfaceClass"
+    :style="popoverSurfaceStyle"
     variant="flat"
     @scroll.passive="onCardScroll"
     @touchstart.stop
@@ -212,6 +214,18 @@ const props = defineProps({
   // reader long-press search) keep the historic left-aligned row.
   actionHandedness: { type: String, default: "" },
   actionLayoutContext: { type: String, default: "" },
+  // ZING-27: the presentation contract -- the EMBEDDER declares how the card
+  // is shown; the viewport width no longer guesses it. "desktop-popover" is
+  // the dashboard hover ghost (bounded height, fills the ghost's content
+  // width, the card itself is the only vertical scroller); "mobile-panel" is
+  // the phone sheet / tablet drawer / duo pane (fills the pane, no self height
+  // cap, square corners); "" keeps the historic default -- base sizing plus
+  // the <=960px panel override (the reader long-press dialog relies on it).
+  presentationMode: { type: String, default: "" },
+  // ZING-27: the desktop popover's available height in px, computed by the
+  // embedder from the SAME source that places the ghost, so the card's bottom
+  // edge can never leave the viewport. 0 / absent falls back to 85vh.
+  popoverMaxHeightPx: { type: Number, default: 0 },
 });
 
 const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated", "edit-mode-changed"]);
@@ -411,6 +425,33 @@ function resolveActionsRowMirror(handedness, layoutContext) {
   return left !== edgeAligned;
 }
 const actionsRowMirror = computed(() => resolveActionsRowMirror(props.actionHandedness, props.actionLayoutContext));
+
+/**
+ * ZING-27: the surface contract. The mode comes from the embedder's prop
+ * ONLY -- never from a viewport width -- so a 950px desktop window keeps the
+ * popover contract while a wide phone sheet still gets the panel one.
+ */
+function resolvePreviewSurfaceMode(mode) {
+  const m = String(mode || "").trim().toLowerCase();
+  if (m === "desktop-popover") return "desktop-popover";
+  if (m === "mobile-panel") return "mobile-panel";
+  return "";
+}
+const previewSurfaceMode = computed(() => resolvePreviewSurfaceMode(props.presentationMode));
+const isDesktopPopoverSurface = computed(() => previewSurfaceMode.value === "desktop-popover");
+const isMobilePanelSurface = computed(() => previewSurfaceMode.value === "mobile-panel");
+const previewSurfaceClass = computed(() => ({
+  "preview-surface-popover": isDesktopPopoverSurface.value,
+  "preview-surface-panel": isMobilePanelSurface.value,
+}));
+// The popover's height budget lands as an INLINE max-height: it outranks every
+// stylesheet rule (including the <=960px override), and short content keeps its
+// natural height because max-height only LIMITS -- no stray scrollbar.
+const popoverSurfaceStyle = computed(() => {
+  if (!isDesktopPopoverSurface.value) return null;
+  const h = Math.round(Number(props.popoverMaxHeightPx || 0));
+  return h > 0 ? { maxHeight: `${h}px` } : null;
+});
 
 function onEditClick() {
   if (!canEditItem.value || editMode.value) return;
@@ -874,6 +915,29 @@ onBeforeUnmount(() => {
   touch-action: pan-y pinch-zoom;
 }
 
+/* ZING-27: the two declared surfaces. The embedder picks the mode via the
+   `presentationMode` prop; a viewport width no longer guesses it:
+   - preview-surface-popover (desktop hover ghost): fills the ghost's content
+     width -- the ~20px of dead space beside the historic 460px card was a
+     scroll-through zone whose wheel events fell to the page behind -- and the
+     embedder's inline max-height (fallback: the base 85vh rule above) bounds
+     it, making the card the ONLY vertical scroller (the overscroll-behavior
+     above keeps the wheel from chaining to the background at the ends).
+   - preview-surface-panel (phone sheet / tablet drawer / duo pane): fills the
+     pane, no self height cap, square corners -- the same rules the embedders'
+     :deep(.preview-card) overrides already apply, now declared by the
+     component itself instead of the viewport width. */
+.preview-card.preview-surface-popover {
+  width: 100%;
+}
+
+.preview-card.preview-surface-panel {
+  width: 100%;
+  max-height: none;
+  height: 100%;
+  border-radius: 0;
+}
+
 /* ZING-21: the action row's alignment contract. `flex-start` packs toward the
    row's start edge; under `row-reverse` the start edge IS the right edge, so
    the mirrored row docks right with one rule and no second justify value.
@@ -908,7 +972,11 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 960px) {
-  .preview-card {
+  /* ZING-27: the legacy phone-sheet override stays for embedders that declare
+     no mode (the reader long-press dialog), but the two declared surfaces opt
+     out explicitly -- a 950/960px desktop window keeps its popover contract
+     instead of losing the height cap and turning the card unscrollable. */
+  .preview-card:not(.preview-surface-popover):not(.preview-surface-panel) {
     width: 100%;
     max-height: none;
     height: 100%;

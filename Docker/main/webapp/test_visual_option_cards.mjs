@@ -52,6 +52,12 @@ test("VisualOptionArt renders every named schematic in currentColor only", () =>
   assert.doesNotMatch(art, /fill="rgb|stroke="rgb/);
   assert.match(art, /preserveAspectRatio="xMidYMid meet"/, "a narrow column letter-boxes, never overflows");
   assert.match(art, /aria-hidden="true"/);
+  // Review round 1 (P0): SVG only knows the camelCase `viewBox` -- a
+  // kebab-case `:view-box` binding compiles to an attribute the SVG ignores,
+  // and every schematic then painted 1:1 and got clipped by the CSS-sized
+  // viewport. Pin the binding AND the absence of the kebab variant.
+  assert.match(art, /:viewBox="viewBoxFor\(name\)"/, "camelCase viewBox binding");
+  assert.doesNotMatch(art, /:view-box=/, "no kebab-case viewBox binding");
 });
 
 test("the handedness schematic is a COMPLETE hand, mirrored for the left card", () => {
@@ -67,7 +73,13 @@ test("the handedness schematic is a COMPLETE hand, mirrored for the left card", 
   const fingertipGroup = hand.slice(tipsAt, hand.indexOf("</g>", tipsAt));
   assert.equal((fingertipGroup.match(/<path /g) || []).length, 4, "four fingertips");
   assert.match(hand, /<path d="M67 71 L60 46"[^>]*stroke-width="9"/, "thumb over the near edge");
-  assert.match(hand, /<path d="M70 84 L84 91"[^>]*stroke-width="12"/, "wrist connecting the palm");
+  // Review round 1: the wrist stays INSIDE the 96x96 box (a stroke-width 12
+  // round cap adds ~6px past its endpoint, so the old 84,91 clipped).
+  assert.match(hand, /<path d="M70 84 L82 89"[^>]*stroke-width="12"/, "wrist connecting the palm");
+  // Review round 1 (requirement #3): the dashed thumb-swipe arc lives inside
+  // the mirrored group, so the left-hand card gets the mirror for free.
+  assert.equal((hand.match(/stroke-dasharray="4 4"/g) || []).length, 1, "one dashed swipe arc");
+  assert.match(hand, /<path d="M61 44 Q53 35 44 39"[^>]*stroke-dasharray="4 4"/, "arc on the thumb side");
   // Mirror symmetry: the left card wraps the SAME group in a horizontal flip,
   // so the thumb always rests on the side the bound value names.
   assert.match(hand, /scale\(-1, 1\) translate\(-96, 0\)/, "left hand is the mirrored group");
@@ -109,12 +121,22 @@ test("the settings Interaction card binds the four UI templates and the two hand
   assert.match(page, /import VisualOptionCard from "\.\.\/\.\.\/components\/VisualOptionCard\.vue"/);
   // UI template row: radiogroup + one card per config value + the explainer.
   assert.match(page, /class="vo-card-row" role="radiogroup" :aria-label="t\('settings\.interaction\.preview_ui_mode'\)"/);
-  assert.match(page, /:selected="config\.REC_PREVIEW_UI_MODE === opt\.value"/);
+  // Review round 1: the comparison values are normalized (trim + lowercase),
+  // so a legacy config carrying case or whitespace still highlights a card.
+  assert.match(
+    page,
+    /const uiTemplateValue = computed\(\(\) =>\s*\n\s*String\(settingsStore\.config\?\.REC_PREVIEW_UI_MODE \|\| ""\)\.trim\(\)\.toLowerCase\(\)/,
+  );
+  assert.match(
+    page,
+    /const drawerSideValue = computed\(\(\) =>\s*\n\s*String\(settingsStore\.config\?\.REC_PREVIEW_DRAWER_SIDE \|\| ""\)\.trim\(\)\.toLowerCase\(\)/,
+  );
+  assert.match(page, /:selected="uiTemplateValue === opt\.value"/);
   assert.match(page, /@select="onUiTemplateSelect\(opt\.value\)"/);
   assert.match(page, /t\('settings\.interaction\.preview_ui_mode\.hint'\)/);
   // Handedness row: two mirrored-hand cards, value mapping left -> 'left'.
   assert.match(page, /class="vo-card-row vo-card-row--hand" role="radiogroup"/);
-  assert.match(page, /:selected="config\.REC_PREVIEW_DRAWER_SIDE === opt\.value"/);
+  assert.match(page, /:selected="drawerSideValue === opt\.value"/);
   assert.match(page, /@select="onDrawerSideSelect\(opt\.value\)"/);
   assert.match(page, /\["left", "right"\]\.map\(\(value\) => \(\{\s*\n\s*value,\s*\n\s*art: DRAWER_SIDE_ART\[value\]/);
   // The selects are gone: the cards are the only pickers for these keys.

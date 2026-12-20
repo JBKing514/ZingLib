@@ -6,7 +6,7 @@
        The SVG is decorative: aria-hidden + focusable=false, the card's label
        carries the accessible name. -->
   <svg
-    :view-box="viewBoxFor(name)"
+    :viewBox="viewBoxFor(name)"
     class="vo-art"
     aria-hidden="true"
     focusable="false"
@@ -79,10 +79,10 @@
     <template v-else-if="name === 'hand-right' || name === 'hand-left'">
       <g :transform="name === 'hand-left' ? 'scale(-1, 1) translate(-96, 0)' : undefined">
         <g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" opacity="0.9">
-          <path d="M19 24 H33" />
-          <path d="M19 36 H34" />
-          <path d="M19 48 H33" />
-          <path d="M20 60 H31" />
+          <path d="M19 24 H36" />
+          <path d="M19 36 H37" />
+          <path d="M19 48 H36" />
+          <path d="M20 60 H34" />
         </g>
         <rect x="30" y="8" width="36" height="64" rx="6" fill="none" stroke="currentColor" stroke-width="2.5" />
         <g fill="currentColor" opacity="0.4">
@@ -94,8 +94,14 @@
           <rect x="50" y="46" width="11" height="12" rx="2" />
         </g>
         <path d="M67 71 L60 46" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" opacity="0.95" />
+        <!-- Dashed thumb-swipe arc (requirement #3): the thumb's travel path
+             across the screen face. It lives INSIDE the mirrored group, so
+             the left-hand card gets the exact mirror arc for free. -->
+        <path d="M61 44 Q53 35 44 39" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="4 4" opacity="0.8" />
         <ellipse cx="66" cy="78" rx="14" ry="11" fill="currentColor" opacity="0.95" />
-        <path d="M70 84 L84 91" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" opacity="0.95" />
+        <!-- Wrist kept inside the 96x96 box: the round cap of a stroke-width
+             12 line adds ~6px past its endpoint, so 84,91 clipped. -->
+        <path d="M70 84 L82 89" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" opacity="0.95" />
       </g>
     </template>
 

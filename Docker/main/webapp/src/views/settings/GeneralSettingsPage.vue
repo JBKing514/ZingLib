@@ -223,7 +223,7 @@
         :art="opt.art"
         :label="opt.title"
         :sublabel="opt.sub"
-        :selected="config.REC_PREVIEW_UI_MODE === opt.value"
+        :selected="uiTemplateValue === opt.value"
         @select="onUiTemplateSelect(opt.value)"
       />
     </div>
@@ -235,7 +235,7 @@
         :key="opt.value"
         :art="opt.art"
         :label="opt.label"
-        :selected="config.REC_PREVIEW_DRAWER_SIDE === opt.value"
+        :selected="drawerSideValue === opt.value"
         @select="onDrawerSideSelect(opt.value)"
       />
     </div>
@@ -533,6 +533,16 @@ export default {
     // shared actions for the density trio), so switching to schematic cards
     // changes the presentation only: one write path per key, and zero new
     // /api/config writes on the density side (localStorage only).
+    // ZING-34 review round 1: the stored config strings are normalized before
+    // comparing, so a hand-edited or legacy value carrying case or whitespace
+    // still highlights its card instead of leaving the row without a selected
+    // card (the density row normalizes the same way through feedGridDensity).
+    const uiTemplateValue = computed(() =>
+      String(settingsStore.config?.REC_PREVIEW_UI_MODE || "").trim().toLowerCase()
+    );
+    const drawerSideValue = computed(() =>
+      String(settingsStore.config?.REC_PREVIEW_DRAWER_SIDE || "").trim().toLowerCase()
+    );
     const uiTemplateCards = computed(() =>
       Object.entries(UI_TEMPLATE_ART).map(([value, art]) => ({
         value,
@@ -941,6 +951,8 @@ export default {
       // ZING-34: the schematic card rows -- same bindings, same actions.
       uiTemplateCards,
       handednessCards,
+      uiTemplateValue,
+      drawerSideValue,
       onUiTemplateSelect,
       onDrawerSideSelect,
       feedGridPresetCards,

@@ -510,7 +510,10 @@ export function normalizeThemePreset(value) {
  */
 export function resolveThemeAppearance(config = {}, options = {}) {
   const { privateMode = false, systemDark = false } = options || {};
-  const storedMode = String(config?.DATA_UI_THEME_MODE ?? "system");
+  // Same trim + lowercase normalisation the settings page's selected-mode
+  // card uses, so a hand-edited or legacy " DARK " resolves identically in
+  // the live theme and in the preview cards (AB round 1).
+  const storedMode = String(config?.DATA_UI_THEME_MODE ?? "system").trim().toLowerCase();
   const mode = THEME_MODES.includes(storedMode) ? storedMode : "system";
   const dark = privateMode === true || mode === "dark" || (mode === "system" && systemDark === true);
   const preset = normalizeThemePreset(config?.DATA_UI_THEME_PRESET);

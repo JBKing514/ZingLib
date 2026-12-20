@@ -346,10 +346,15 @@
         @click="openCustomPaletteDialog"
       >
         <span class="palette-card-preview palette-card-preview--custom">
-          <v-icon size="26" aria-hidden="true">mdi-palette-outline</v-icon>
-        </span>
-        <span v-if="themePresetValue === 'custom'" class="palette-card-swatches" aria-hidden="true">
-          <span v-for="sw in customSwatches" :key="sw" class="palette-card-swatch" :style="{ background: sw }" :title="sw"></span>
+          <!-- ZING-35 AB round: the swatches live INSIDE the fixed-height
+               preview box, so selecting custom never reflows the row (the old
+               sibling placement grew the first row 114px -> 132px). The index
+               is the key: two identical colours are distinct slots, not a
+               duplicate-key warning. -->
+          <v-icon size="22" aria-hidden="true">mdi-palette-outline</v-icon>
+          <span v-if="themePresetValue === 'custom'" class="palette-card-swatches" aria-hidden="true">
+            <span v-for="(sw, idx) in customSwatches" :key="idx" class="palette-card-swatch" :style="{ background: sw }" :title="sw"></span>
+          </span>
         </span>
         <span class="palette-card-title">{{ t('settings.ui.preset.custom') }}</span>
         <span v-if="themePresetValue === 'custom'" class="palette-card-check" aria-hidden="true">

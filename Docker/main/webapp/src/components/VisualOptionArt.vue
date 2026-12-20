@@ -184,25 +184,29 @@
     </template>
 
     <template v-else-if="name === 'theme-system'">
-      <rect x="4" y="6" width="44" height="52" rx="6" :fill="modeLight.bg" />
-      <rect x="7" y="9" width="38" height="8" rx="3" :fill="modeLight.topbar" />
-      <rect x="7" y="20" width="12" height="35" rx="2.5" :fill="modeLight.sidebar" :stroke="modeLight.frame" stroke-width="0.75" opacity="0.9" />
+      <!-- ZING-35 AB round: ONE unified 88x52 window split by a straight seam
+           at x=48 -- the reference's "single window, light left / dark right".
+           Two rounded halves with their own sidebars read as two patched
+           windows and lost the outer frame on light cards; the half-window
+           <path>s below keep the rounded OUTER corners and flat inner edges
+           (no clipPath, so no id collisions between instances). -->
+      <path d="M48 6 H10 A6 6 0 0 0 4 12 V52 A6 6 0 0 0 10 58 H48 Z" :fill="modeLight.bg" />
+      <path d="M48 6 H86 A6 6 0 0 1 92 12 V52 A6 6 0 0 1 86 58 H48 Z" :fill="modeDark.bg" />
+      <path d="M48 9 H10 A3 3 0 0 0 7 12 V15 A3 3 0 0 0 10 18 H48 Z" :fill="modeLight.topbar" />
+      <path d="M48 9 H86 A3 3 0 0 1 89 12 V15 A3 3 0 0 1 86 18 H48 Z" :fill="modeDark.topbar" />
+      <rect x="7" y="21" width="18" height="34" rx="3" :fill="modeLight.sidebar" :stroke="modeLight.frame" stroke-width="0.75" opacity="0.9" />
       <g :fill="modeLight.cell">
-        <rect x="22" y="20" width="10" height="15" rx="2.5" />
-        <rect x="35" y="20" width="10" height="15" rx="2.5" />
-        <rect x="22" y="39" width="10" height="15" rx="2.5" />
-        <rect x="35" y="39" width="10" height="15" rx="2.5" />
+        <rect x="29" y="21" width="16" height="15" rx="3" />
+        <rect x="29" y="40" width="16" height="15" rx="3" />
       </g>
-      <rect x="48" y="6" width="44" height="52" rx="6" :fill="modeDark.bg" />
-      <rect x="51" y="9" width="38" height="8" rx="3" :fill="modeDark.topbar" />
-      <rect x="51" y="20" width="12" height="35" rx="2.5" :fill="modeDark.sidebar" />
       <g :fill="modeDark.cell">
-        <rect x="66" y="20" width="10" height="15" rx="2.5" />
-        <rect x="79" y="20" width="10" height="15" rx="2.5" />
-        <rect x="66" y="39" width="10" height="15" rx="2.5" />
-        <rect x="79" y="39" width="10" height="15" rx="2.5" />
+        <rect x="51" y="21" width="16" height="15" rx="3" />
+        <rect x="71" y="21" width="17" height="15" rx="3" />
+        <rect x="51" y="40" width="16" height="15" rx="3" />
+        <rect x="71" y="40" width="17" height="15" rx="3" />
       </g>
-      <rect x="46.5" y="6" width="3" height="52" :fill="pv(name).frame" />
+      <line x1="48" y1="6" x2="48" y2="58" :stroke="pv(name).frame" stroke-width="1.5" />
+      <rect x="4" y="6" width="88" height="52" rx="6" fill="none" :stroke="pv(name).frame" stroke-width="2" />
     </template>
   </svg>
 </template>
@@ -253,10 +257,14 @@ export default {
       names: VISUAL_OPTION_ART_NAMES,
       modeLight: THEME_MODE_PREVIEWS.light,
       modeDark: THEME_MODE_PREVIEWS.dark,
+      // The art names carry a `theme-` prefix while THEME_MODE_PREVIEWS is
+      // keyed light / dark / system: strip the prefix before the lookup, or
+      // the documented null-palette fallback degrades to an empty object and
+      // the mini-window paints blank (AB round 1).
       pv: (name) =>
-        name === "theme-system"
-          ? props.palette || THEME_MODE_PREVIEWS.system
-          : props.palette || THEME_MODE_PREVIEWS[name] || {},
+        props.palette ||
+        THEME_MODE_PREVIEWS[String(name || "").replace(/^theme-/, "")] ||
+        {},
     };
   },
 };

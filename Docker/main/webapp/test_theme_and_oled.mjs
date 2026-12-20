@@ -230,7 +230,7 @@ test("OLED themes are true black with the elevation fog switched off", () => {
     assert.equal(theme.colors.surface, "#000000", name);
     assert.equal(theme.variables["elevation-overlay-color"], "#000000", name);
     assert.equal(theme.variables["elevation-overlay-opacity-step"], "0%", name);
-  assert.equal(theme.variables["border-color"], "#ffffff", name);
+    assert.equal(theme.variables["border-color"], "#ffffff", name);
     assert.equal(theme.variables["border-opacity"], 0.14, name);
   }
 });

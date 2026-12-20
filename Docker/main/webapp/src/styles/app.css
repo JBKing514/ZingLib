@@ -990,7 +990,10 @@ html.duo-active .home-sort-overlay > .home-sort-content {
 
 .palette-card-row {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  /* ZING-35 AB round: 96px minimum tracks let the nine cards sit in ONE row
+     at 1440x900 (~99px cards) and fold to a clean 3x3 grid at 390x844 --
+     the old 112px orphaned the ninth card on both widths. */
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   gap: 8px;
 }
 
@@ -1002,7 +1005,7 @@ html.duo-active .home-sort-overlay > .home-sort-content {
   justify-content: center;
   gap: 6px;
   min-width: 0;
-  padding: 8px 6px;
+  padding: 8px 4px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
   border-radius: 8px;
   background: rgba(var(--v-theme-on-surface), 0.04);
@@ -1036,7 +1039,7 @@ html.duo-active .home-sort-overlay > .home-sort-content {
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  max-width: 96px;
+  max-width: 92px;
   min-height: 76px;
   padding: 6px;
   border-radius: 8px;
@@ -1086,7 +1089,7 @@ html.duo-active .home-sort-overlay > .home-sort-content {
 
 .palette-card-title {
   max-width: 100%;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
@@ -1109,6 +1112,10 @@ html.duo-active .home-sort-overlay > .home-sort-content {
 
 .palette-card--custom .palette-card-preview--custom {
   display: flex;
+  /* Column so the selected-state swatches stack UNDER the icon inside the
+     fixed 76px preview box: selecting custom keeps the row height exact. */
+  flex-direction: column;
+  gap: 6px;
   align-items: center;
   justify-content: center;
   background: rgba(var(--v-theme-primary), 0.12);

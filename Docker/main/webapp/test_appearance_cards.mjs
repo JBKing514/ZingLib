@@ -48,6 +48,14 @@ test("resolveThemeAppearance mirrors the manager rules (private / system / OLED)
   assert.equal(a.mode, "system");
   assert.equal(a.variant, "dark");
   assert.equal(a.preset, "modern");
+  // Legacy values carrying case / whitespace resolve through the SAME trim +
+  // lowercase normalisation the settings page's selected-mode card uses
+  // (AB round 1: " DARK " is dark, not a silent fallback to system).
+  a = resolveThemeAppearance({ DATA_UI_THEME_MODE: " DARK ", DATA_UI_THEME_PRESET: "modern" });
+  assert.equal(a.mode, "dark");
+  assert.equal(a.dark, true);
+  a = resolveThemeAppearance({ DATA_UI_THEME_MODE: "Light", DATA_UI_THEME_PRESET: "modern" });
+  assert.equal(a.mode, "light");
 });
 
 test("normalizeThemePreset trims, lowercases and falls back to modern", () => {
@@ -94,7 +102,8 @@ test("getPresetPreviewColors paints each preset at the resolved variant", () => 
   const customOled = getPresetPreviewColors("custom", "oled", { primary: "#123456", secondary: "#abcdef", accent: "#654321" });
   assert.equal(customOled.background, "#000000");
   assert.equal(customOled.surface, "#000000");
-  assert.equal(customOled.accent, customOled.accent);
+  // The OLED accent is the ADAPTED dark accent, not a self-comparison.
+  assert.equal(customOled.accent, buildCustomThemes({ primary: "#123456", secondary: "#abcdef", accent: "#654321" }).customDark.colors.accent);
   // Illegal colours normalize to the shipped defaults instead of leaking.
   const bad = getPresetPreviewColors("custom", "dark", { primary: "nonsense" });
   // The dark variant is the ADAPTED default primary (4.5:1 on its surface).
@@ -251,4 +260,39 @@ test("the setup wizard keeps binding the localized themeOptions without regressi
   assert.match(store, /\{ title: _t\("settings\.ui\.preset\.custom"\), value: "custom" \}/);
   const manager = read("./src/composables/useThemeManager.js");
   assert.match(manager, /resolveThemeAppearance\(config, \{/, "the manager shares the page's resolver");
+});
+
+// --- 3. AB arbitration round (ZING-35 review) --------------------------------
+
+test("the AB round fixes land: pv fallback, nested swatches, unified system frame, 96px grid", () => {
+  const art = read("./src/components/VisualOptionArt.vue");
+  // pv() strips the `theme-` prefix before the THEME_MODE_PREVIEWS lookup, so
+  // the documented null-palette fallback paints instead of blanking.
+  assert.match(art, /THEME_MODE_PREVIEWS\[String\(name \|\| ""\)\.replace\(\/\^theme-\/, ""\)\]/);
+  // The system schematic is ONE unified window: an outer frame, a straight
+  // centre seam and a SINGLE light sidebar -- not two patched rounded halves.
+  const sysAt = art.indexOf("name === 'theme-system'");
+  const sys = art.slice(sysAt, art.indexOf("</template>", sysAt));
+  assert.ok(sysAt > 0, "the theme-system branch exists");
+  assert.match(sys, /<rect x="4" y="6" width="88" height="52" rx="6" fill="none"/, "unified outer frame");
+  assert.match(sys, /<line x1="48" y1="6" x2="48" y2="58"/, "straight centre seam");
+  assert.equal((sys.match(/modeLight\.sidebar/g) || []).length, 1, "one sidebar, not two");
+  assert.doesNotMatch(sys, /rx="6" :fill="modeLight\.bg"/, "no second rounded half-window");
+  assert.doesNotMatch(sys, /<clipPath/, "no id-carrying clipPath");
+
+  const page = read("./src/views/settings/GeneralSettingsPage.vue");
+  // The swatches nest INSIDE the fixed-height custom preview (selecting custom
+  // must not reflow the row) and key by index (two identical colours are
+  // distinct slots, not duplicate Vue keys).
+  const previewAt = page.indexOf("palette-card-preview palette-card-preview--custom");
+  const swatchesAt = page.indexOf("palette-card-swatches");
+  const titleAt = page.indexOf("palette-card-title", previewAt);
+  assert.ok(previewAt > 0 && swatchesAt > previewAt && titleAt > swatchesAt, "preview > swatches > title order");
+  assert.ok(page.indexOf("</span>", previewAt) > swatchesAt, "the swatches open before any closing tag -> nested");
+  assert.match(page, /v-for="\(sw, idx\) in customSwatches" :key="idx"/);
+
+  const css = read("./src/styles/app.css");
+  assert.match(css, /\.palette-card-row \{[\s\S]*?minmax\(96px, 1fr\)/, "96px tracks: 9x1 desktop, 3x3 phone");
+  assert.match(css, /\.palette-card-preview \{[\s\S]*?max-width: 92px/);
+  assert.match(css, /\.palette-card--custom \.palette-card-preview--custom \{[\s\S]*?flex-direction: column/, "swatches stack under the icon");
 });

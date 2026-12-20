@@ -88,6 +88,56 @@ test("dashboard display settings keeps rectangular controls and equal-width segm
   assert.match(dash, /:focus-visible \{[\s\S]*?outline: 2px solid rgb\(var\(--v-theme-primary\)\)/);
 });
 
+test("the top bar language entry is the globe emoji with localized labels", () => {
+  // ZING-31: the user confirmed the language entry shows the globe emoji
+  // itself -- the gear is gone, and with it the only mdi-cog-outline in the
+  // top bar.
+  const topBar = read("./src/layouts/AppTopBar.vue");
+  assert.doesNotMatch(topBar, /mdi-cog-outline/);
+  assert.match(topBar, /<span class="topbar-lang-glyph" aria-hidden="true">🌐<\/span>/);
+  // The localized tooltip and accessible name live on the button, so assistive
+  // tech reads the label instead of the decorative emoji.
+  assert.match(topBar, /:title="t\('topbar\.language\.switch'\)"/);
+  assert.match(topBar, /:aria-label="t\('topbar\.language\.switch'\)"/);
+  // The glyph keeps Vuetify's icon-button box so the swap never shifts the
+  // bar, with an emoji font stack that does not depend on the MDI font.
+  assert.match(topBar, /\.topbar-lang-btn \{[\s\S]*?width: calc\(var\(--v-btn-height\) \+ 12px\)/);
+  assert.match(topBar, /\.topbar-lang-btn \{[\s\S]*?padding: 0/);
+  assert.match(topBar, /\.topbar-lang-glyph \{[\s\S]*?Apple Color Emoji/);
+  // Theme / notice buttons and the current-language highlight stay untouched.
+  assert.match(topBar, /:icon="themeModeIcon"/);
+  assert.match(topBar, /icon="mdi-bell-outline"/);
+  assert.match(topBar, /:active="lang === opt\.value"/);
+  for (const locale of ["zh", "en"]) {
+    const dict = JSON.parse(read(`./src/i18n/${locale}.json`));
+    assert.ok(
+      String(dict["topbar.language.switch"] || "").trim(),
+      `${locale} carries the switch-language label`,
+    );
+  }
+});
+
+test("main UI action controls stay small-radius rectangles while tags and badges keep their pill form", () => {
+  // The unlayered global rule outranks Vuetify's layered 4px base AND the
+  // 50% circle it gives icon-only buttons: every action button stays a small
+  // rounded rectangle, so no control is a forced pill.
+  const css = read("./src/styles/app.css");
+  assert.match(css, /\.v-btn \{[\s\S]*?border-radius: 8px/);
+  // Reader quick-settings segmented toggles are equal-width options.
+  const rqs = read("./src/components/reader/ReaderQuickSettings.vue");
+  assert.match(rqs, /\.v-btn-toggle \.v-btn\) \{[\s\S]*?flex: 1 1 0/);
+  // The library display-mode and Xp chart toggles carry no pill radius of
+  // their own (the global 8px rule covers them).
+  for (const file of ["./src/views/settings/LocalLibSettingsPage.vue", "./src/views/XpPage.vue"]) {
+    assert.doesNotMatch(read(file), /border-radius: 999px/);
+  }
+  // Clickable tag pills and info badges intentionally KEEP the capsule form
+  // -- the audit must not have swept them into the rectangle rule.
+  const preview = read("./src/components/dashboard/PreviewCard.vue");
+  assert.match(preview, /\.tag-namespace-pill \{[\s\S]*?border-radius: 999px/);
+  assert.match(preview, /\.preview-thumb-label \{[\s\S]*?border-radius: 999px/);
+});
+
 test("mobile PreviewCard follows the scaled preview pane instead of raw viewport units", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.match(dash, /\.mobile-preview-fullscreen \{[\s\S]*?width: 100%;[\s\S]*?max-width: 100%;[\s\S]*?min-width: 0/);

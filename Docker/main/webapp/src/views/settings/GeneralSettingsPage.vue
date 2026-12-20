@@ -246,18 +246,20 @@
     </v-row>
   </v-card>
 
-  <!-- ZING-24: gallery grid density. The three selects bind the same config
-       keys the Dashboard toolbar menu writes, so either surface edits one
-       persisted setting; the diff auto-saver carries the change. Explicit
-       columns / gap win over a preset; everything on "auto" reproduces the
-       pre-ZING-24 viewport-based layout exactly. -->
+  <!-- ZING-24: gallery grid density. ZING-29: the three selects bind the
+       browser-local preference record (dashboardStore.feedGridPrefs) through
+       the SAME shared actions the Dashboard's display panel calls, so either
+       surface edits one preference and both stay in sync instantly; every
+       pick persists to localStorage on its own -- no auto-save, no server
+       write. Explicit columns / gap win over a preset; everything on "auto"
+       reproduces the pre-ZING-24 viewport-based layout exactly. -->
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-1">{{ t('settings.section.grid_density') }}</div>
     <div class="text-body-2 text-medium-emphasis mb-3">{{ t('settings.feed_grid.hint') }}</div>
     <v-row>
       <v-col cols="12" md="4">
         <v-select
-          v-model="config.FEED_GRID_DENSITY"
+          :model-value="feedGridPresetValue"
           :items="[
             { title: t('settings.feed_grid.preset.auto'), value: 'auto' },
             { title: t('settings.feed_grid.preset.roomy'), value: 'roomy' },
@@ -277,7 +279,7 @@
       </v-col>
       <v-col cols="12" md="4">
         <v-select
-          v-model="config.FEED_GRID_COLUMNS"
+          :model-value="feedGridColumnValue"
           :items="feedGridColumnItems"
           item-title="title"
           item-value="value"
@@ -291,7 +293,7 @@
       </v-col>
       <v-col cols="12" md="4">
         <v-select
-          v-model="config.FEED_GRID_GAP"
+          :model-value="feedGridGapValue"
           :items="feedGridGapItems"
           item-title="title"
           item-value="value"
@@ -424,12 +426,9 @@ import { computed, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useAppStore } from "../../stores/appStore";
+import { useDashboardStore } from "../../stores/dashboardStore";
 import { verifyPassword, validateSetupDb } from "../../api";
 import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../../utils/themePalette";
-import {
-  applyFeedGridExplicitSelection,
-  applyFeedGridPresetSelection,
-} from "../../utils/feedGridDensity";
 
 /**
  * The database coordinates, in the order the panel binds them.
@@ -466,39 +465,27 @@ export default {
     const unlockPending = ref(false);
     const appVersion = ref("");
 
-    // --- ZING-24 review AB #2: the two-way preset linkage, the same pure
-    // helpers the Dashboard density menu binds. Picking a named preset
-    // resets columns / gap to auto so the preset really paints; picking an
-    // explicit column / gap flips the preset to custom; returning both to
-    // auto from custom puts the preset back to auto.
+    // --- ZING-29: the density card edits the SAME browser-local preference
+    // record as the Dashboard's display panel (dashboardStore.feedGridPrefs),
+    // through the SAME shared actions. Picking a named preset resets columns /
+    // gap to auto so the preset really paints; picking an explicit column /
+    // gap flips the preset to custom; returning both to auto from custom puts
+    // the preset back to auto (the linkage lives in the store's pure helpers).
+    // Every pick previews immediately and persists to localStorage on its own
+    // -- no save button, no /api/config write -- and the two entries stay in
+    // sync without a refresh.
+    const dashboardStore = useDashboardStore();
+    const feedGridPresetValue = computed(() => dashboardStore.feedGridPrefs.preset);
+    const feedGridColumnValue = computed(() => dashboardStore.feedGridPrefs.columns);
+    const feedGridGapValue = computed(() => dashboardStore.feedGridPrefs.gap);
     function onFeedGridPresetChange(value) {
-      const next = applyFeedGridPresetSelection(value, {
-        columns: settingsStore.config.FEED_GRID_COLUMNS,
-        gap: settingsStore.config.FEED_GRID_GAP,
-      });
-      settingsStore.config.FEED_GRID_DENSITY = next.preset;
-      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
-      settingsStore.config.FEED_GRID_GAP = next.gap;
+      dashboardStore.setFeedGridPreset(value);
     }
     function onFeedGridColumnsChange(value) {
-      const next = applyFeedGridExplicitSelection({
-        preset: settingsStore.config.FEED_GRID_DENSITY,
-        columns: value,
-        gap: settingsStore.config.FEED_GRID_GAP,
-      });
-      settingsStore.config.FEED_GRID_DENSITY = next.preset;
-      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
-      settingsStore.config.FEED_GRID_GAP = next.gap;
+      dashboardStore.setFeedGridColumns(value);
     }
     function onFeedGridGapChange(value) {
-      const next = applyFeedGridExplicitSelection({
-        preset: settingsStore.config.FEED_GRID_DENSITY,
-        columns: settingsStore.config.FEED_GRID_COLUMNS,
-        gap: value,
-      });
-      settingsStore.config.FEED_GRID_DENSITY = next.preset;
-      settingsStore.config.FEED_GRID_COLUMNS = next.columns;
-      settingsStore.config.FEED_GRID_GAP = next.gap;
+      dashboardStore.setFeedGridGap(value);
     }
 
     // --- ZING-24: gallery grid density items ---------------------------------
@@ -877,6 +864,12 @@ export default {
       confirmUnlock,
       dbGateVerified, dbGateTesting, dbGateSaving,
       onDbFieldChanged, testDbGate, saveDbGate,
+      // ZING-29: the density card's live values -- views onto the shared
+      // browser-local record (dashboardStore.feedGridPrefs), so the Dashboard
+      // display panel and this card never drift.
+      feedGridPresetValue,
+      feedGridColumnValue,
+      feedGridGapValue,
       feedGridColumnItems,
       feedGridGapItems,
       onFeedGridPresetChange,

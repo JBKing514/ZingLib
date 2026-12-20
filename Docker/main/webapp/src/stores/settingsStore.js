@@ -105,6 +105,23 @@ export const useSettingsStore = defineStore("settings", () => {
     "POSTGRES_SSLMODE",
   ]);
   const _noAutoSave = new Set(NO_AUTOSAVE_KEYS);
+
+  /**
+   * Keys whose truth now lives in the BROWSER (ZING-29): the gallery display
+   * prefs are owned by `dashboardStore`'s localStorage record, shared by both
+   * settings entries. The three FEED_GRID_* server keys survive only as the
+   * one-time migration source (and the backend spec is unchanged), so they
+   * must never travel in an auto-save payload -- not on a display change, not
+   * riding along when OTHER settings save. Same rule as the danger zone
+   * above: the exclusion lives in the DIFF, the one funnel every implicit
+   * save passes through.
+   */
+  const BROWSER_OWNED_KEYS = Object.freeze([
+    "FEED_GRID_DENSITY",
+    "FEED_GRID_COLUMNS",
+    "FEED_GRID_GAP",
+  ]);
+  const _browserOwned = new Set(BROWSER_OWNED_KEYS);
   const themeOptions = [
     { title: "Modern", value: "modern" },
     { title: "Ocean", value: "ocean" },
@@ -473,11 +490,14 @@ export const useSettingsStore = defineStore("settings", () => {
     if (config.value.LOCAL_LIB_CUSTOM_NAMESPACES === undefined || config.value.LOCAL_LIB_CUSTOM_NAMESPACES === null || config.value.LOCAL_LIB_CUSTOM_NAMESPACES === "") {
       config.value.LOCAL_LIB_CUSTOM_NAMESPACES = "[]";
     }
-    // ZING-24: gallery grid density keys. Only the MISSING-value fallback lives
-    // here -- the settings selects bind these strings verbatim, and
-    // `utils/feedGridDensity.js` normalizes case / out-of-range values again at
-    // resolve time, so a hand-edited value degrades to "auto" instead of
-    // breaking the select binding.
+    // ZING-24: gallery grid density keys. ZING-29 moved the live display prefs
+    // to the browser's localStorage record (`dashboardStore.feedGridPrefs`);
+    // these server values survive as the ONE-TIME migration source only
+    // (`dashboardStore` reads them on the config's first arrival). The
+    // MISSING-value fallback keeps the migration -- and any legacy reader --
+    // on well-defined strings, and `utils/feedGridDensity.js` normalizes case
+    // / out-of-range values again, so a hand-edited value degrades to "auto"
+    // instead of breaking anything.
     if (!config.value.FEED_GRID_DENSITY) config.value.FEED_GRID_DENSITY = "auto";
     if (!config.value.FEED_GRID_COLUMNS) config.value.FEED_GRID_COLUMNS = "auto";
     if (!config.value.FEED_GRID_GAP) config.value.FEED_GRID_GAP = "auto";
@@ -595,6 +615,10 @@ export const useSettingsStore = defineStore("settings", () => {
       // in the watcher) keeps the rule in one place: every path that saves
       // implicitly goes through this diff, so a new caller cannot forget it.
       if (_noAutoSave.has(key)) return;
+      // ZING-29: the browser-owned display prefs never travel in an auto-save
+      // payload either -- same diff funnel, same reasoning (see
+      // BROWSER_OWNED_KEYS above).
+      if (_browserOwned.has(key)) return;
       if (_configValueChanged(key, desired[key], base[key])) dirty.push(key);
     });
     return { desired, dirty };
@@ -1135,6 +1159,7 @@ export const useSettingsStore = defineStore("settings", () => {
     commitConfigKeys,
     acceptConfigKeysAsSaved,
     NO_AUTOSAVE_KEYS,
+    BROWSER_OWNED_KEYS,
     downloadAppConfigBackupAction,
     onAppConfigRestoreChange,
     reloadIngestModels,

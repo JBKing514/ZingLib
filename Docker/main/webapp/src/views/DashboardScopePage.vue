@@ -974,8 +974,6 @@ import {
   FEED_GRID_AUTO_GAP_PX,
   FEED_GRID_GAP_KEYS,
   FEED_GRID_PRESETS,
-  applyFeedGridExplicitSelection,
-  applyFeedGridPresetSelection,
   normalizeFeedGridColumns,
   normalizeFeedGridGap,
   normalizeFeedGridPreset,
@@ -1293,11 +1291,13 @@ export default {
       _feedPreviewLandingActive: false,
       _longPressBodyPrevOverflow: "",
       _longPressBodyLocked: false,
-      // ZING-28: display-settings panel state. The custom pick memory is
-      // in-page only this stage -- ZING-29 moves it to localStorage.
+      // ZING-28: display-settings panel open state -- the ONLY piece of the
+      // panel that stays page-local. The custom-area open state, the custom
+      // pick memory and every density / view choice live in the shared
+      // browser-local record on `dashboardStore` (ZING-29), so the settings
+      // page's density card edits the same state and both entries stay in
+      // sync without a refresh.
       displaySettingsOpen: false,
-      feedGridCustomOpen: false,
-      feedGridCustomMemory: null,
     };
   },
   computed: {
@@ -1417,16 +1417,21 @@ export default {
       return hit || this.tempMobileItem || null;
     },
     // --- ZING-24: gallery grid density ---------------------------------------
-    // The single resolution point: stored config strings in, the EFFECTIVE
+    // The single resolution point: stored choice strings in, the EFFECTIVE
     // painted geometry out. Every consumer -- the grid containers, the virtual
     // window's row math (`feedVirtualColumns`), the row-gap estimate, the
     // layout signature and the long-press picker -- reads this one result, so
     // the painted grid and the window math can never disagree.
+    // ZING-29: the choices come from the browser-local preference record
+    // (`dashboardStore.feedGridPrefs`, shared with the settings card) instead
+    // of the server config -- only the USER'S choices are stored; the painted
+    // geometry below still resolves against the live viewport / duo / preview
+    // state, so a resize or a Duo fold never rewrites storage.
     feedGridDensity() {
       return resolveFeedGridDensity({
-        preset: this.config?.FEED_GRID_DENSITY,
-        columns: this.config?.FEED_GRID_COLUMNS,
-        gap: this.config?.FEED_GRID_GAP,
+        preset: this.feedGridPrefs?.preset,
+        columns: this.feedGridPrefs?.columns,
+        gap: this.feedGridPrefs?.gap,
         viewMode: this.homeViewMode,
         breakpointColumns: this.homeGridBreakpointColumns(),
         duoActive: this.dualScreenActive,
@@ -1487,17 +1492,19 @@ export default {
       if (!(cardW > 0)) return null;
       return Math.round(Math.min(1400, Math.max(150, cardW * 0.75)));
     },
-    // The toolbar menu's chip state: normalized so a hand-edited config value
-    // still highlights its nearest legal option instead of none.
+    // The panel's chip state: normalized so a corrupt stored value still
+    // highlights its nearest legal option instead of none. ZING-29: the
+    // record is the browser-local preference (the settings card reads the
+    // same one), not the server config.
     feedGridPresetValue() {
-      return normalizeFeedGridPreset(this.config?.FEED_GRID_DENSITY);
+      return normalizeFeedGridPreset(this.feedGridPrefs?.preset);
     },
     feedGridColumnValue() {
-      const v = normalizeFeedGridColumns(this.config?.FEED_GRID_COLUMNS);
+      const v = normalizeFeedGridColumns(this.feedGridPrefs?.columns);
       return v === "auto" ? "auto" : String(v);
     },
     feedGridGapValue() {
-      return normalizeFeedGridGap(this.config?.FEED_GRID_GAP);
+      return normalizeFeedGridGap(this.feedGridPrefs?.gap);
     },
     feedDensityPresetItems() {
       return FEED_GRID_PRESETS.map((value) => ({ value, title: this.t(`home.grid_density.preset.${value}`) }));
@@ -2383,20 +2390,18 @@ export default {
       if (el.closest(SHELL_CLICK_KEEPS_PREVIEW)) return;
       this.closeMobilePreview();
     },
-    // ZING-24: the toolbar density menu writes the same config keys the
-    // settings page binds -- the store's deep watcher auto-saves the diff, so
-    // the change persists exactly like a settings edit.
-    // ZING-24 review AB #2: the two-way linkage lives in the pure resolver
-    // helpers, so the settings page binds the SAME rules -- picking a named
-    // preset resets columns/gap to "auto" (the preset really paints), picking
-    // an explicit column/gap flips the preset to "custom", and returning both
-    // to "auto" from "custom" puts the preset back to "auto".
-    // ZING-28: the view-mode cards write the store's view mode exactly like
-    // the old toggle did; the panel stays open so the modes can be compared.
-    setFeedViewMode(value) {
-      const v = String(value || "");
-      if (["wide", "compact", "list"].includes(v)) this.homeViewMode = v;
-    },
+    // ZING-24/28: the display panel's chips and view cards write the choices
+    // through `dashboardStore`'s shared actions (`setFeedViewMode`,
+    // `setFeedGridPreset`, `setFeedGridColumns`, `setFeedGridGap` -- exposed
+    // by `setup()` returning the store, so the template keeps calling them by
+    // name). ZING-29: those actions commit the browser-local preference
+    // record (instant preview + auto-save to localStorage, no /api/config
+    // write) and apply the same two-way linkage the pure helpers define:
+    // picking a named preset resets columns/gap to "auto" and collapses the
+    // custom area, picking an explicit column/gap flips the preset to
+    // "custom" and keeps the area open, returning both to "auto" puts the
+    // preset back. The settings page's density card calls the SAME actions,
+    // so neither entry can drift.
     // Esc inside the panel closes it and hands focus back to the entry.
     closeDisplaySettings() {
       this.displaySettingsOpen = false;
@@ -2405,72 +2410,6 @@ export default {
         const el = (entry && entry.$el) || entry;
         if (el && typeof el.focus === "function") el.focus();
       });
-    },
-    setFeedGridPreset(value) {
-      const p = normalizeFeedGridPreset(value);
-      let cols = this.config.FEED_GRID_COLUMNS;
-      let gap = this.config.FEED_GRID_GAP;
-      if (p === "custom") {
-        // ZING-28: clicking custom re-opens the fine-tune area and restores
-        // the last custom pick when a named preset reset the keys to auto in
-        // between (the memory is in-page only this stage -- ZING-29 persists).
-        const mem = this.feedGridCustomMemory;
-        if (mem && normalizeFeedGridColumns(cols) === "auto" && normalizeFeedGridGap(gap) === "auto") {
-          cols = mem.columns;
-          gap = mem.gap;
-        }
-        this.feedGridCustomOpen = true;
-      } else {
-        // ZING-28 review blocker 1: leaving a custom state through a named
-        // preset must remember the effective custom pair -- including a
-        // PRE-EXISTING server-loaded one with no session pick yet -- so a
-        // later click on custom restores it. An auto/auto state is not a
-        // custom pick and never clobbers an existing memory.
-        const nCols = normalizeFeedGridColumns(cols);
-        const nGap = normalizeFeedGridGap(gap);
-        if (nCols !== "auto" || nGap !== "auto") {
-          this.feedGridCustomMemory = { columns: nCols, gap: nGap };
-        }
-        // A named preset paints its own geometry and collapses the area; the
-        // panel itself stays open so the presets can be compared live.
-        this.feedGridCustomOpen = false;
-      }
-      const next = applyFeedGridPresetSelection(p, { columns: cols, gap });
-      this.config.FEED_GRID_DENSITY = next.preset;
-      this.config.FEED_GRID_COLUMNS = next.columns;
-      this.config.FEED_GRID_GAP = next.gap;
-      if (p === "custom" && (next.columns !== "auto" || next.gap !== "auto")) {
-        this.feedGridCustomMemory = { columns: next.columns, gap: next.gap };
-      }
-    },
-    setFeedGridColumns(value) {
-      const next = applyFeedGridExplicitSelection({
-        preset: this.config.FEED_GRID_DENSITY,
-        columns: value,
-        gap: this.config.FEED_GRID_GAP,
-      });
-      this.config.FEED_GRID_DENSITY = next.preset;
-      this.config.FEED_GRID_COLUMNS = next.columns;
-      this.config.FEED_GRID_GAP = next.gap;
-      // ZING-28: the pick is remembered so switching back to custom restores
-      // it, and the area's open state FOLLOWS the linked preset (review
-      // blocker 2): an explicit value left keeps custom (open), both keys
-      // back on auto collapse it -- the highlight and the area can never
-      // disagree.
-      this.feedGridCustomOpen = next.preset === "custom";
-      this.feedGridCustomMemory = { columns: next.columns, gap: next.gap };
-    },
-    setFeedGridGap(value) {
-      const next = applyFeedGridExplicitSelection({
-        preset: this.config.FEED_GRID_DENSITY,
-        columns: this.config.FEED_GRID_COLUMNS,
-        gap: value,
-      });
-      this.config.FEED_GRID_DENSITY = next.preset;
-      this.config.FEED_GRID_COLUMNS = next.columns;
-      this.config.FEED_GRID_GAP = next.gap;
-      this.feedGridCustomOpen = next.preset === "custom";
-      this.feedGridCustomMemory = { columns: next.columns, gap: next.gap };
     },
     // The rail narrows the shell only on a PERMANENT drawer (desktop,
     // non-duo): mobile and duo force the overlay, where the rail flag moves

@@ -41,11 +41,17 @@ import {
   sliceFeedVirtualItems,
 } from "./src/utils/feedVirtualGrid.js";
 import { duoFeedCellStyle } from "./src/utils/duoFeedGrid.js";
+import {
+  applyFeedGridExplicitToPrefs,
+  applyFeedGridPresetToPrefs,
+  migrateFeedGridPrefsFromServerConfig,
+} from "./src/utils/feedGridPrefs.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const dash = read("./src/views/DashboardScopePage.vue");
 const generalSettings = read("./src/views/settings/GeneralSettingsPage.vue");
 const settingsStoreSrc = read("./src/stores/settingsStore.js");
+const dashboardStoreSrc = read("./src/stores/dashboardStore.js");
 const constantsSrc = read("../webapi/core/constants.py");
 
 /** A 120-item feed; tests override what they need. */
@@ -324,12 +330,38 @@ function sliceMethod(source, name) {
   throw new Error(`unbalanced: ${name}`);
 }
 
+/**
+ * Slice a top-level `function name(...) { ... }` DECLARATION out of a store
+ * source. The page's methods are object-literal properties (what
+ * `sliceMethod` handles); a setup store's actions carry the `function`
+ * keyword, and a bare `^\s*name\(` would match their CALL SITES first.
+ */
+function sliceStoreFunction(source, name) {
+  const at = new RegExp(`^\\s*function ${name}\\(`, "m").exec(source);
+  if (!at) throw new Error(`function not found: ${name}`);
+  let depth = 0;
+  for (let i = at.index; i < source.length; i += 1) {
+    const c = source[i];
+    if (c === "{") depth += 1;
+    else if (c === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(at.index, i + 1);
+    }
+  }
+  throw new Error(`unbalanced: ${name}`);
+}
+
 test("the page resolves density through the shared module and exposes it", () => {
   assert.match(dash, /from "\.\.\/utils\/feedGridDensity"/, "the page imports the resolver");
   assert.match(dash, /feedGridDensity\(\) \{[\s\S]*?resolveFeedGridDensity\(/, "the computed delegates to the module");
-  for (const key of ["FEED_GRID_DENSITY", "FEED_GRID_COLUMNS", "FEED_GRID_GAP"]) {
-    assert.match(dash, new RegExp(`feedGridDensity[\\s\\S]{0,400}${key}`), `the resolver reads config.${key}`);
-  }
+  // ZING-29: the choices come from the browser-local preference record
+  // (`dashboardStore.feedGridPrefs`, shared with the settings card) instead
+  // of the server config -- only the user's choices are stored; the painted
+  // geometry still resolves against the live viewport / duo / preview state.
+  assert.match(dash, /feedGridDensity\(\) \{[\s\S]{0,420}this\.feedGridPrefs\?\.preset/, "the resolver reads the record's preset");
+  assert.match(dash, /feedGridDensity\(\) \{[\s\S]{0,420}this\.feedGridPrefs\?\.columns/, "the resolver reads the record's columns");
+  assert.match(dash, /feedGridDensity\(\) \{[\s\S]{0,420}this\.feedGridPrefs\?\.gap/, "the resolver reads the record's gap");
+  assert.doesNotMatch(dash, /this\.config\?\.FEED_GRID_/, "the page never reads the server config for density");
   // The breakpoint ladder survives as the auto-mode SOURCE (duo branch moved
   // into the resolver), and `homeGridColumns` delegates to the resolution.
   assert.match(dash, /homeGridBreakpointColumns\(\) \{/, "the breakpoint source exists");
@@ -426,45 +458,102 @@ test("both grid branches render the CSS Grid container with the resolved style",
   assert.match(dash, /querySelector\("\.v-list-item"\) \|\| win\.querySelector\("\.feed-grid-cell"\)/, "origin refinement reads the cells");
 });
 
-test("the toolbar menu writes the same config keys and the settings page binds them", () => {
-  assert.match(dash, /setFeedGridPreset\(opt\.value\)/, "preset chips write the preset key");
-  assert.match(dash, /setFeedGridColumns\(opt\.value\)/, "column chips write the column key");
-  assert.match(dash, /setFeedGridGap\(opt\.value\)/, "gap chips write the gap key");
-  // ZING-24 review AB #2: both surfaces route through the pure linkage
-  // helpers and write all three config keys (auto-save persists them).
-  // ZING-28 widened the preset setter (custom-expand + memory restore + the
-  // review-blocker-1 leave-custom memory save ahead of the linkage call), so
-  // the window covers the whole body.
-  assert.match(dash, /setFeedGridPreset\(value\) \{[\s\S]{0,1800}applyFeedGridPresetSelection\(/,
-    "the preset setter applies the linkage");
-  assert.match(dash, /setFeedGridColumns\(value\) \{[\s\S]{0,400}applyFeedGridExplicitSelection\(/,
-    "the column setter applies the linkage");
-  assert.match(dash, /setFeedGridGap\(value\) \{[\s\S]{0,400}applyFeedGridExplicitSelection\(/,
-    "the gap setter applies the linkage");
-  assert.match(dash, /this\.config\.FEED_GRID_DENSITY = next\.preset/, "and write config (auto-save persists)");
+test("both entries write the SAME shared record through the store's actions", () => {
+  // The panel's chips keep calling the same action names -- via setup() they
+  // now resolve to `dashboardStore`'s shared actions, not page methods.
+  assert.match(dash, /setFeedGridPreset\(opt\.value\)/, "preset chips write the preset choice");
+  assert.match(dash, /setFeedGridColumns\(opt\.value\)/, "column chips write the column choice");
+  assert.match(dash, /setFeedGridGap\(opt\.value\)/, "gap chips write the gap choice");
+  assert.match(dash, /setFeedViewMode\(card\.value\)/, "the view cards write the view mode");
+  // ZING-29: the page holds NO density state of its own anymore -- the
+  // setters, the custom memory and the custom-area open state live in the
+  // store, so the settings card can edit the same record.
+  assert.doesNotMatch(dash, /setFeedGridPreset\(value\)/, "no page-local preset setter");
+  assert.doesNotMatch(dash, /setFeedGridColumns\(value\)/, "no page-local column setter");
+  assert.doesNotMatch(dash, /setFeedGridGap\(value\)/, "no page-local gap setter");
+  assert.doesNotMatch(dash, /feedGridCustomMemory/, "no page-local custom memory");
+  assert.doesNotMatch(dash, /this\.config\.FEED_GRID_/, "no server-config writes from the page");
+  // ZING-24 review AB #2's linkage now lives in the pure record helpers the
+  // store actions commit through (they carry ZING-28's custom memory and
+  // open-state rules too).
+  assert.match(dashboardStoreSrc, /function setFeedGridPreset\(value\) \{[\s\S]{0,300}applyFeedGridPresetToPrefs\(/,
+    "the store preset action applies the linkage");
+  assert.match(dashboardStoreSrc, /function setFeedGridColumns\(value\) \{[\s\S]{0,300}applyFeedGridExplicitToPrefs\(/,
+    "the store column action applies the linkage");
+  assert.match(dashboardStoreSrc, /function setFeedGridGap\(value\) \{[\s\S]{0,300}applyFeedGridExplicitToPrefs\(/,
+    "the store gap action applies the linkage");
+  assert.match(dashboardStoreSrc, /_feedGridCommitPrefs\(/, "the actions commit the record");
+  assert.match(dashboardStoreSrc, /writeFeedGridPrefs\(feedGridPrefs\)/, "every commit persists the record");
+  // The store exports the shared state and actions (setup() returns it, so
+  // both surfaces bind ONE state and ONE rule).
+  assert.match(dashboardStoreSrc, /\n    feedGridPrefs,\n    feedGridCustomOpen,\n    setFeedViewMode,\n    setFeedGridPreset,\n    setFeedGridColumns,\n    setFeedGridGap,/,
+    "the store exports the record, the open state and the four actions");
+  // The settings card edits the same record through the same actions.
   assert.match(generalSettings, /@update:model-value="onFeedGridPresetChange"/, "the settings preset select links");
   assert.match(generalSettings, /@update:model-value="onFeedGridColumnsChange"/, "the settings column select links");
   assert.match(generalSettings, /@update:model-value="onFeedGridGapChange"/, "the settings gap select links");
-  assert.match(generalSettings, /applyFeedGridPresetSelection\(value/, "the settings page binds the same helper");
-  assert.match(generalSettings, /applyFeedGridExplicitSelection\(/, "");
+  assert.match(generalSettings, /dashboardStore\.setFeedGridPreset\(value\)/, "the settings page binds the shared preset action");
+  assert.match(generalSettings, /dashboardStore\.setFeedGridColumns\(value\)/, "the settings page binds the shared column action");
+  assert.match(generalSettings, /dashboardStore\.setFeedGridGap\(value\)/, "the settings page binds the shared gap action");
+  // The selects are CONTROLLED views onto the record -- no v-model double
+  // write: the action owns the linkage, and every select renders the
+  // record's live value.
+  for (const [binding, field] of [
+    ["feedGridPresetValue", "preset"],
+    ["feedGridColumnValue", "columns"],
+    ["feedGridGapValue", "gap"],
+  ]) {
+    assert.match(generalSettings, new RegExp(`:model-value="${binding}"`), `the settings page controls ${binding}`);
+    assert.match(generalSettings,
+      new RegExp(`${binding} = computed\\(\\(\\) => dashboardStore\\.feedGridPrefs\\.${field}\\)`),
+      `${binding} reads the record's ${field}`);
+  }
+  assert.doesNotMatch(generalSettings, /v-model="config\.FEED_GRID_/, "the settings page no longer binds the server config");
   // ZING-28: the merged entry stays visible in EVERY view mode (the panel
   // opens in list view too), and only the density SECTION hides there.
   assert.match(dash, /v-if="homeViewMode !== 'list'"/, "list view hides the density section");
   const entryAt = dash.indexOf('ref="displaySettingsEntry"');
   assert.ok(entryAt > 0, "the merged display-settings entry exists");
   assert.doesNotMatch(dash.slice(entryAt, entryAt + 420), /v-if=/, "the entry itself is not gated by view mode");
-  for (const key of ["FEED_GRID_DENSITY", "FEED_GRID_COLUMNS", "FEED_GRID_GAP"]) {
-    assert.match(generalSettings, new RegExp(`v-model="config\\.${key}"`), `the settings page binds ${key}`);
-  }
   assert.match(generalSettings, /settings\.section\.grid_density/, "the settings card exists");
-  // The store backfills missing keys so the selects always bind a value.
+  // The store backfills missing server keys so the one-time migration always
+  // reads well-defined strings.
   for (const key of ["FEED_GRID_DENSITY", "FEED_GRID_COLUMNS", "FEED_GRID_GAP"]) {
     assert.match(settingsStoreSrc, new RegExp(`if \\(!config\\.value\\.${key}\\) config\\.value\\.${key} = "auto"`), `store default for ${key}`);
   }
-  // The backend knows the three keys (same -beta line, no schema change).
+  // The backend keeps the three keys (same -beta line, no schema change):
+  // they are the migration source now, not the live truth.
   for (const key of ["FEED_GRID_DENSITY", "FEED_GRID_COLUMNS", "FEED_GRID_GAP"]) {
     assert.match(constantsSrc, new RegExp(`"${key}": \\{"type": "text", "default": "auto"\\}`), `CONFIG_SPECS carries ${key}`);
   }
+});
+
+test("ZING-29: the display prefs leave the auto-save chain and the view mode rides the record", () => {
+  // The exclusion lives in the DIFF -- the one funnel every implicit save
+  // passes through -- beside the danger-zone rule (same file, same shape):
+  // a display change fires no /api/config write, and saving OTHER settings
+  // never carries the trio.
+  assert.match(settingsStoreSrc, /const BROWSER_OWNED_KEYS = Object\.freeze\(\[\s*"FEED_GRID_DENSITY",\s*"FEED_GRID_COLUMNS",\s*"FEED_GRID_GAP",\s*\]\);/);
+  assert.match(settingsStoreSrc, /const _browserOwned = new Set\(BROWSER_OWNED_KEYS\);/);
+  const dirty = sliceStoreFunction(settingsStoreSrc, "_dirtyConfigKeys");
+  assert.match(dirty, /if \(_browserOwned\.has\(key\)\) return;/);
+  assert.ok(
+    dirty.indexOf("_browserOwned.has(key)") < dirty.indexOf("_configValueChanged(key"),
+    "the exclusion must run before the key can be added to `dirty`",
+  );
+  assert.match(settingsStoreSrc, /\n    BROWSER_OWNED_KEYS,/, "the store exports the list for the contract");
+  // The view mode is a view onto the record: the direct write funnels
+  // through the persisting setter, so there is one path in.
+  assert.match(dashboardStoreSrc, /const homeViewMode = computed\(\{\s*get: \(\) => feedGridPrefs\.viewMode,\s*set: \(value\) => \{ setFeedViewMode\(value\); \},\s*\}\);/);
+  assert.match(dashboardStoreSrc, /function setFeedViewMode\(value\) \{[\s\S]{0,300}normalizeFeedGridViewMode\(value\)[\s\S]{0,200}_feedGridPersistPrefs\(\);/);
+  // The one-shot migration trigger: the config ref's arrival (a REPLACEMENT
+  // -- loadConfigData swaps the object), armed once, and the current value
+  // is checked too for a config that already arrived.
+  assert.match(dashboardStoreSrc, /watch\(_configRef, \(cfg\) => \{ _migrateFeedGridPrefsFromConfig\(cfg\); \}\);/);
+  assert.match(dashboardStoreSrc, /_migrateFeedGridPrefsFromConfig\(_configRef\.value\);/);
+  assert.match(dashboardStoreSrc, /if \(_feedGridPrefsAdopted\) return;/, "an existing record or an earlier pick wins");
+  assert.match(dashboardStoreSrc, /FEED_GRID_DENSITY === undefined && c\.FEED_GRID_COLUMNS === undefined && c\.FEED_GRID_GAP === undefined/,
+    "the empty pre-wizard config never persists defaults over the old values");
 });
 
 test("ZING-28: the merged display panel replaces the toggle and the density menu", () => {
@@ -509,98 +598,178 @@ test("ZING-28: the merged display panel replaces the toggle and the density menu
   assert.equal(JSON.parse(read("./src/i18n/en.json"))["home.view.wide"], "Full");
 });
 
-test("ZING-28: presets collapse the custom area and custom restores the last pick", () => {
-  const run = (name) => runInNewContext(`(() => ({ ${sliceMethod(dash, name)} }))()`, {
-    applyFeedGridPresetSelection,
-    applyFeedGridExplicitSelection,
-    normalizeFeedGridColumns,
-    normalizeFeedGridGap,
-    normalizeFeedGridPreset,
-    String,
-    Number,
-  });
-  const preset = run("setFeedGridPreset").setFeedGridPreset;
-  const columns = run("setFeedGridColumns").setFeedGridColumns;
-  const gap = run("setFeedGridGap").setFeedGridGap;
-  const ctx = {
-    config: { FEED_GRID_DENSITY: "auto", FEED_GRID_COLUMNS: "auto", FEED_GRID_GAP: "auto" },
-    feedGridCustomOpen: false,
-    feedGridCustomMemory: null,
+/**
+ * Records built INSIDE a VM realm carry that realm's Object.prototype, and
+ * strict deep-equality compares prototypes across realms -- compare them by
+ * value (a JSON round trip in the test realm) instead.
+ */
+const vmPlain = (value) => JSON.parse(JSON.stringify(value));
+
+/**
+ * Slice the store's REAL commit helper + the three density actions into a VM:
+ * the pure record helpers are injected, the record and the custom-area open
+ * state are plain stand-ins, and `_feedGridPersistPrefs` records every write
+ * instead of touching a storage. This is the store-level contract test -- the
+ * ZING-28 behavior (custom-area open state follows the linked preset; the
+ * custom memory survives named-preset round trips) now runs on the PERSISTED
+ * record. `initial` seeds the record (the migrated / user-picked states).
+ */
+function runStoreDensityActions(initial = {}) {
+  const state = {
+    viewMode: "wide",
+    preset: "auto",
+    columns: "auto",
+    gap: "auto",
+    customMemory: null,
+    ...initial,
   };
+  const vm = runInNewContext(`(() => {
+    const writes = [];
+    const feedGridPrefs = ${JSON.stringify(state)};
+    const feedGridCustomOpen = { value: false };
+    let _feedGridPrefsAdopted = false;
+    function _feedGridPersistPrefs() { writes.push(JSON.parse(JSON.stringify(feedGridPrefs))); }
+    ${sliceStoreFunction(dashboardStoreSrc, "_feedGridCommitPrefs")}
+    ${sliceStoreFunction(dashboardStoreSrc, "setFeedGridPreset")}
+    ${sliceStoreFunction(dashboardStoreSrc, "setFeedGridColumns")}
+    ${sliceStoreFunction(dashboardStoreSrc, "setFeedGridGap")}
+    return {
+      feedGridPrefs,
+      feedGridCustomOpen,
+      writes,
+      getAdopted: () => _feedGridPrefsAdopted,
+      markAdopted: () => { _feedGridPrefsAdopted = true; },
+      setFeedGridPreset,
+      setFeedGridColumns,
+      setFeedGridGap,
+    };
+  })()`, {
+    applyFeedGridPresetToPrefs,
+    applyFeedGridExplicitToPrefs,
+  });
+  return vm;
+}
+
+test("ZING-29: the store actions commit the record, the custom area and the memory together", () => {
+  const vm = runStoreDensityActions();
   // custom expands the area; with no memory yet it stays auto/auto.
-  preset.call(ctx, "custom");
-  assert.equal(ctx.feedGridCustomOpen, true, "custom expands the fine-tune area");
-  assert.equal(ctx.config.FEED_GRID_COLUMNS, "auto");
-  assert.equal(ctx.config.FEED_GRID_GAP, "auto");
+  vm.setFeedGridPreset("custom");
+  assert.equal(vm.feedGridCustomOpen.value, true, "custom expands the fine-tune area");
+  assert.equal(vm.feedGridPrefs.columns, "auto");
+  assert.equal(vm.feedGridPrefs.gap, "auto");
   // explicit picks are remembered and keep the area open.
-  columns.call(ctx, "3");
-  gap.call(ctx, "compact");
-  assert.equal(ctx.feedGridCustomOpen, true);
-  assert.equal(ctx.config.FEED_GRID_DENSITY, "custom");
-  assert.equal(ctx.feedGridCustomMemory.columns, "3");
-  assert.equal(ctx.feedGridCustomMemory.gap, "compact");
+  vm.setFeedGridColumns("3");
+  vm.setFeedGridGap("compact");
+  assert.equal(vm.feedGridCustomOpen.value, true);
+  assert.equal(vm.feedGridPrefs.preset, "custom");
+  assert.equal(vm.feedGridPrefs.columns, "3");
+  assert.equal(vm.feedGridPrefs.gap, "compact");
+  assert.deepEqual(vm.feedGridPrefs.customMemory, { columns: "3", gap: "compact" });
   // a named preset paints its own geometry and collapses the area.
-  preset.call(ctx, "roomy");
-  assert.equal(ctx.feedGridCustomOpen, false, "a preset collapses the custom area");
-  assert.equal(ctx.config.FEED_GRID_DENSITY, "roomy");
-  assert.equal(ctx.config.FEED_GRID_COLUMNS, "auto");
-  assert.equal(ctx.config.FEED_GRID_GAP, "auto");
+  vm.setFeedGridPreset("roomy");
+  assert.equal(vm.feedGridCustomOpen.value, false, "a preset collapses the custom area");
+  assert.equal(vm.feedGridPrefs.preset, "roomy");
+  assert.equal(vm.feedGridPrefs.columns, "auto");
+  assert.equal(vm.feedGridPrefs.gap, "auto");
+  assert.deepEqual(vm.feedGridPrefs.customMemory, { columns: "3", gap: "compact" }, "the effective pair is remembered");
   // switching back to custom restores the remembered pick.
-  preset.call(ctx, "custom");
-  assert.equal(ctx.feedGridCustomOpen, true);
-  assert.equal(ctx.config.FEED_GRID_COLUMNS, "3", "custom restores the last columns");
-  assert.equal(ctx.config.FEED_GRID_GAP, "compact", "custom restores the last gap");
-  assert.equal(ctx.config.FEED_GRID_DENSITY, "custom");
+  vm.setFeedGridPreset("custom");
+  assert.equal(vm.feedGridCustomOpen.value, true);
+  assert.equal(vm.feedGridPrefs.columns, "3", "custom restores the last columns");
+  assert.equal(vm.feedGridPrefs.gap, "compact", "custom restores the last gap");
+  assert.equal(vm.feedGridPrefs.preset, "custom");
   // Review blocker 2: one value back to auto keeps custom (and the area
   // open) while the other stays explicit; BOTH back to auto puts the preset
   // back to auto AND collapses the area -- the open state follows the
   // linked preset, highlight and area never disagree.
-  columns.call(ctx, "auto");
-  assert.equal(ctx.config.FEED_GRID_DENSITY, "custom", "one explicit value left = still custom");
-  assert.equal(ctx.feedGridCustomOpen, true, "the area stays open while an explicit value remains");
-  gap.call(ctx, "auto");
-  assert.equal(ctx.config.FEED_GRID_DENSITY, "auto");
-  assert.equal(ctx.feedGridCustomOpen, false, "both back to auto collapses the custom area");
+  vm.setFeedGridColumns("auto");
+  assert.equal(vm.feedGridPrefs.preset, "custom", "one explicit value left = still custom");
+  assert.equal(vm.feedGridCustomOpen.value, true, "the area stays open while an explicit value remains");
+  vm.setFeedGridGap("auto");
+  assert.equal(vm.feedGridPrefs.preset, "auto");
+  assert.equal(vm.feedGridCustomOpen.value, false, "both back to auto collapses the custom area");
+  // EVERY pick auto-saved the record: the writes are the persisted states,
+  // and the last one carries the final record (view mode included).
+  assert.ok(vm.writes.length >= 6, "each pick persists the record");
+  assert.deepEqual(vmPlain(vm.writes[vm.writes.length - 1]), {
+    viewMode: "wide",
+    preset: "auto",
+    columns: "auto",
+    gap: "auto",
+    customMemory: { columns: "auto", gap: "auto" },
+  });
+  assert.equal(vm.getAdopted(), true, "a user pick adopts the record (the migration stays disarmed)");
 });
 
-test("ZING-28: a pre-existing custom config survives a named-preset round trip", () => {
-  const run = (name) => runInNewContext(`(() => ({ ${sliceMethod(dash, name)} }))()`, {
-    applyFeedGridPresetSelection,
-    applyFeedGridExplicitSelection,
-    normalizeFeedGridColumns,
-    normalizeFeedGridGap,
-    normalizeFeedGridPreset,
-    String,
-    Number,
-  });
-  const preset = run("setFeedGridPreset").setFeedGridPreset;
-  // Review blocker 1: the server-loaded custom pair (no session pick yet) is
-  // remembered when leaving custom through a named preset, and a later click
-  // on custom restores it.
-  const ctx = {
-    config: { FEED_GRID_DENSITY: "custom", FEED_GRID_COLUMNS: "2", FEED_GRID_GAP: "tight" },
-    feedGridCustomOpen: false,
-    feedGridCustomMemory: null,
-  };
-  preset.call(ctx, "roomy");
-  assert.equal(ctx.feedGridCustomOpen, false, "a preset collapses the custom area");
-  assert.equal(ctx.config.FEED_GRID_DENSITY, "roomy");
-  assert.equal(ctx.config.FEED_GRID_COLUMNS, "auto");
-  assert.equal(ctx.config.FEED_GRID_GAP, "auto");
-  preset.call(ctx, "custom");
-  assert.equal(ctx.feedGridCustomOpen, true);
-  assert.equal(ctx.config.FEED_GRID_COLUMNS, "2", "pre-existing custom columns restored");
-  assert.equal(ctx.config.FEED_GRID_GAP, "tight", "pre-existing custom gap restored");
+test("ZING-29: a pre-existing custom record survives a named-preset round trip", () => {
+  // Review blocker 1 on the persisted record: a custom pair with NO memory
+  // yet (e.g. written before the memory existed, or hand-edited) is
+  // remembered when leaving it through a named preset, and a later click on
+  // custom restores it.
+  const vm = runStoreDensityActions({ preset: "custom", columns: "2", gap: "tight" });
+  vm.setFeedGridPreset("roomy");
+  assert.equal(vm.feedGridCustomOpen.value, false, "a preset collapses the custom area");
+  assert.equal(vm.feedGridPrefs.preset, "roomy");
+  assert.equal(vm.feedGridPrefs.columns, "auto");
+  assert.equal(vm.feedGridPrefs.gap, "auto");
+  assert.deepEqual(vm.feedGridPrefs.customMemory, { columns: "2", gap: "tight" }, "the pre-existing pair is remembered");
+  vm.setFeedGridPreset("custom");
+  assert.equal(vm.feedGridCustomOpen.value, true);
+  assert.equal(vm.feedGridPrefs.columns, "2", "pre-existing custom columns restored");
+  assert.equal(vm.feedGridPrefs.gap, "tight", "pre-existing custom gap restored");
   // An auto/auto state is not a custom pick: it never clobbers the memory.
-  const ctx2 = {
-    config: { FEED_GRID_DENSITY: "roomy", FEED_GRID_COLUMNS: "auto", FEED_GRID_GAP: "auto" },
-    feedGridCustomOpen: false,
-    feedGridCustomMemory: { columns: "3", gap: "compact" },
+  const vm2 = runStoreDensityActions({ preset: "roomy", customMemory: { columns: "3", gap: "compact" } });
+  vm2.setFeedGridPreset("compact");
+  assert.deepEqual(vm2.feedGridPrefs.customMemory, { columns: "3", gap: "compact" }, "auto/auto leaves keep the memory");
+  vm2.setFeedGridPreset("custom");
+  assert.equal(vm2.feedGridPrefs.columns, "3", "the untouched memory still restores");
+});
+
+test("ZING-29: the one-time migration seeds the record once, on the config's first arrival", () => {
+  const make = (initial = {}, adopted = false) => {
+    const vm = runInNewContext(`(() => {
+      const writes = [];
+      const feedGridPrefs = ${JSON.stringify({ viewMode: "wide", preset: "auto", columns: "auto", gap: "auto", customMemory: null, ...initial })};
+      const feedGridCustomOpen = { value: false };
+      let _feedGridPrefsAdopted = ${adopted ? "true" : "false"};
+      function _feedGridPersistPrefs() { writes.push(JSON.parse(JSON.stringify(feedGridPrefs))); }
+      ${sliceStoreFunction(dashboardStoreSrc, "_feedGridCommitPrefs")}
+      ${sliceStoreFunction(dashboardStoreSrc, "_migrateFeedGridPrefsFromConfig")}
+      return { feedGridPrefs, feedGridCustomOpen, writes, migrate: _migrateFeedGridPrefsFromConfig, getAdopted: () => _feedGridPrefsAdopted };
+    })()`, { migrateFeedGridPrefsFromServerConfig });
+    return vm;
   };
-  preset.call(ctx2, "compact");
-  assert.equal(ctx2.feedGridCustomMemory.columns, "3", "auto/auto leaves keep the memory");
-  preset.call(ctx2, "custom");
-  assert.equal(ctx2.config.FEED_GRID_COLUMNS, "3", "the untouched memory still restores");
+  // The empty pre-wizard config carries none of the keys: nothing is
+  // persisted -- the defaults must not swallow the old values' heads.
+  const empty = make();
+  empty.migrate({});
+  assert.equal(empty.writes.length, 0, "an empty config writes nothing");
+  assert.equal(empty.getAdopted(), false);
+  // The FIRST arrival with the keys migrates the old density -- including
+  // seeding the custom memory from a pre-existing custom pair -- and adopts.
+  const upgraded = make();
+  upgraded.migrate({ FEED_GRID_DENSITY: "custom", FEED_GRID_COLUMNS: "2", FEED_GRID_GAP: "tight" });
+  assert.deepEqual(vmPlain(upgraded.feedGridPrefs), {
+    viewMode: "wide",
+    preset: "custom",
+    columns: "2",
+    gap: "tight",
+    customMemory: { columns: "2", gap: "tight" },
+  });
+  assert.equal(upgraded.writes.length, 1, "the migration persists exactly once");
+  assert.equal(upgraded.getAdopted(), true);
+  // A LATER config load (backup restore, re-login, server edit) never
+  // overwrites the local choice.
+  upgraded.migrate({ FEED_GRID_DENSITY: "standard", FEED_GRID_COLUMNS: "auto", FEED_GRID_GAP: "auto" });
+  assert.equal(upgraded.feedGridPrefs.preset, "custom", "the local choice survives later config loads");
+  assert.equal(upgraded.feedGridPrefs.columns, "2");
+  assert.equal(upgraded.writes.length, 1, "no second write");
+  // A user pick made BEFORE the config arrives wins over the migration.
+  const picked = make({ preset: "compact" }, true);
+  picked.migrate({ FEED_GRID_DENSITY: "custom", FEED_GRID_COLUMNS: "5", FEED_GRID_GAP: "roomy" });
+  assert.equal(picked.feedGridPrefs.preset, "compact", "the pre-arrival pick is never overwritten");
+  assert.equal(picked.feedGridPrefs.columns, "auto");
+  assert.equal(picked.writes.length, 0);
 });
 
 test("the dense rules tighten cards without touching the auto-mode look", () => {

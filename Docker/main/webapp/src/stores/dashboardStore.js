@@ -6,6 +6,15 @@ import { useLayoutStore } from "./layoutStore";
 import { usePreviewProgressStore } from "./previewProgressStore";
 import { getCategoryLabel } from "../utils/categoryPresets";
 import { ensureHexColor, shiftHex } from "../utils/helpers";
+import {
+  applyFeedGridExplicitToPrefs,
+  applyFeedGridPresetToPrefs,
+  defaultFeedGridPrefs,
+  migrateFeedGridPrefsFromServerConfig,
+  normalizeFeedGridViewMode,
+  readFeedGridPrefs,
+  writeFeedGridPrefs,
+} from "../utils/feedGridPrefs";
 
 // The dashboard tabs that exist in a local-only build.
 //
@@ -54,7 +63,99 @@ export function normalizeFeedPageSize(value) {
 export const useDashboardStore = defineStore("dashboard", () => {
   const settingsStore = useSettingsStore();
   const homeTab = ref("local_gallery");
-  const homeViewMode = ref("wide");
+
+  // --- ZING-29: browser-local display preferences ---------------------------
+  // The gallery view mode and the grid density are per-BROWSER preferences
+  // now: ONE shared record behind BOTH settings entries (the dashboard's
+  // display panel and the General settings density card), persisted to
+  // localStorage instead of the server config's auto-save chain. The record
+  // holds the user's choices only -- the effective column count / gap is
+  // still resolved live from the viewport, the duo state and the preview pane
+  // (`utils/feedGridDensity.js`), so a window resize never rewrites storage.
+  //
+  // Adoption rules (the one-shot migration contract):
+  //   - a local record read at store creation wins over everything;
+  //   - a user pick made BEFORE the server config arrives wins over the
+  //     migration too (the record is persisted on every pick);
+  //   - the server's old FEED_GRID_* values seed the record exactly ONCE --
+  //     on the config's first arrival with the keys present -- and later
+  //     loads (refresh, backup restore, re-login) never overwrite it;
+  //   - defaults are never persisted ahead of the migration, or the empty
+  //     pre-wizard config would swallow the old density.
+  const _localFeedGridPrefs = readFeedGridPrefs();
+  const feedGridPrefs = reactive(_localFeedGridPrefs || defaultFeedGridPrefs());
+  // Session-only: whether the panel's custom fine-tune area is expanded. It
+  // follows the linked preset (open under custom, collapsed under a named
+  // preset) and resets on every panel close -- never persisted.
+  const feedGridCustomOpen = ref(false);
+  let _feedGridPrefsAdopted = Boolean(_localFeedGridPrefs);
+  let _feedGridConfigWatchArmed = false;
+
+  function _feedGridPersistPrefs() {
+    // Best effort: a refused write degrades to session-only, never to an
+    // error toast -- the in-memory choice stays authoritative either way.
+    writeFeedGridPrefs(feedGridPrefs);
+  }
+
+  /** Commit a prefs update from an entry: adopt, persist, and move the panel's
+   *  custom area with the linked preset. */
+  function _feedGridCommitPrefs(prefs, customOpen) {
+    Object.assign(feedGridPrefs, prefs);
+    feedGridCustomOpen.value = customOpen;
+    _feedGridPrefsAdopted = true;
+    _feedGridPersistPrefs();
+  }
+
+  /** The one-shot migration trigger (wired to the server config's arrival in
+   *  `init`): seeds the record from the old FEED_GRID_* values when -- and
+   *  only when -- no local record exists and the user has not picked yet. */
+  function _migrateFeedGridPrefsFromConfig(cfg) {
+    if (_feedGridPrefsAdopted) return;
+    const c = cfg && typeof cfg === "object" ? cfg : {};
+    // The empty pre-wizard config carries none of the keys: wait for the real
+    // arrival instead of persisting defaults over the old values' heads.
+    if (c.FEED_GRID_DENSITY === undefined && c.FEED_GRID_COLUMNS === undefined && c.FEED_GRID_GAP === undefined) return;
+    _feedGridCommitPrefs(migrateFeedGridPrefsFromServerConfig(c), feedGridCustomOpen.value);
+  }
+
+  /**
+   * Set the feed's view mode. Persisted with the rest of the record; the
+   * writable `homeViewMode` computed below funnels every direct write through
+   * here, so there is one path into the preference.
+   */
+  function setFeedViewMode(value) {
+    feedGridPrefs.viewMode = normalizeFeedGridViewMode(value);
+    _feedGridPrefsAdopted = true;
+    _feedGridPersistPrefs();
+  }
+
+  /** Pick a density preset (the panel's segments and the settings card's
+   *  preset select share this one action). */
+  function setFeedGridPreset(value) {
+    const result = applyFeedGridPresetToPrefs(feedGridPrefs, value);
+    _feedGridCommitPrefs(result.prefs, result.customOpen);
+  }
+
+  /** Pick an explicit column count (flips the preset to custom when explicit). */
+  function setFeedGridColumns(value) {
+    const result = applyFeedGridExplicitToPrefs(feedGridPrefs, { columns: value, gap: feedGridPrefs.gap });
+    _feedGridCommitPrefs(result.prefs, result.customOpen);
+  }
+
+  /** Pick an explicit gap tier (flips the preset to custom when explicit). */
+  function setFeedGridGap(value) {
+    const result = applyFeedGridExplicitToPrefs(feedGridPrefs, { columns: feedGridPrefs.columns, gap: value });
+    _feedGridCommitPrefs(result.prefs, result.customOpen);
+  }
+
+  // The view mode the feed renders in -- a view onto the persisted record, so
+  // both the display panel's cards and every consumer (the grid branches, the
+  // virtual window, the reader-return path) read ONE source, and a direct
+  // write (`this.homeViewMode = v`) lands in the record through the setter.
+  const homeViewMode = computed({
+    get: () => feedGridPrefs.viewMode,
+    set: (value) => { setFeedViewMode(value); },
+  });
   const homeSearchQuery = ref("");
   const imageSearchQuery = ref("");
   const homeSentinel = ref(null);
@@ -350,7 +451,19 @@ export const useDashboardStore = defineStore("dashboard", () => {
   }
 
   function init(deps = {}) {
-    if (deps.configRef) _configRef = deps.configRef;
+    if (deps.configRef) {
+      _configRef = deps.configRef;
+      // ZING-29: arm the one-shot display-prefs migration on the server
+      // config's arrival -- `loadConfigData` REPLACES the config object, so a
+      // shallow watch fires exactly then (in-place settings edits do not).
+      // The current value is checked too: a config that already arrived
+      // before this store was wired migrates immediately.
+      if (!_feedGridConfigWatchArmed) {
+        _feedGridConfigWatchArmed = true;
+        watch(_configRef, (cfg) => { _migrateFeedGridPrefsFromConfig(cfg); });
+        _migrateFeedGridPrefsFromConfig(_configRef.value);
+      }
+    }
     if (typeof deps.getConfig === "function") _getConfig = deps.getConfig;
     if (typeof deps.getLang === "function") _getLang = deps.getLang;
     if (typeof deps.getTab === "function") _getTab = deps.getTab;
@@ -1490,6 +1603,15 @@ export const useDashboardStore = defineStore("dashboard", () => {
     homeTab,
     setHomeTab,
     homeViewMode,
+    // ZING-29: the browser-local display preferences, shared by BOTH settings
+    // entries. `feedGridCustomOpen` is the panel's session-only custom-area
+    // state (follows the linked preset, reset on every panel close).
+    feedGridPrefs,
+    feedGridCustomOpen,
+    setFeedViewMode,
+    setFeedGridPreset,
+    setFeedGridColumns,
+    setFeedGridGap,
     homeSearchQuery,
     imageSearchQuery,
     homeSentinel,

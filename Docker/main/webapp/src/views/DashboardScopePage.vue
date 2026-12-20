@@ -600,6 +600,8 @@
               <PreviewCard
                 :item="desktopHoverPreviewItem"
                 :is-mobile="false"
+                presentation-mode="desktop-popover"
+                :popover-max-height-px="desktopHoverPreviewMaxHeightPx"
                 :hide-start-button="false"
                 :t="t"
                 :get-gallery-title="getGalleryTitle"
@@ -650,6 +652,7 @@
                 <PreviewCard
                   :item="resolvedMobilePreviewItem"
                   :is-mobile="true"
+                  presentation-mode="mobile-panel"
                   :defer-thumb-load-ms="previewThumbDeferMs"
                   :hide-start-button="false"
                   :t="t"
@@ -1052,6 +1055,44 @@ const AUTO_REFRESH_TOP_SLOP = 16;
 // result and offers the switch. Calling the composable again is free.
 const dualScreen = useDualScreen();
 
+/**
+ * ZING-27: the desktop hover ghost's placement AND its card's height budget
+ * from ONE computation -- the same source, so they can never disagree again
+ * (the historic 82vh placement vs 85vh card cap left the card's bottom edge
+ * ~20px below the viewport at 1440x900).
+ *
+ * The ghost docks beside the hovered card (right edge preferred, left edge
+ * fallback), clamped into the viewport's safe margin. The card's max-height
+ * is then everything left between the ghost's top and the viewport bottom
+ * minus the ghost's outer-card border (1px per side), capped at the
+ * placement height. max-height only LIMITS: short content keeps its natural
+ * height and shows no scrollbar, long content scrolls inside the card --
+ * the card is the only scroller and its bottom edge stays in the viewport
+ * at 950 / 960 / 961 / 1440px and at any window size.
+ */
+function resolveDesktopHoverPosition(rect, viewport) {
+  const vw = Math.max(0, Number(viewport?.width || 0));
+  const vh = Math.max(0, Number(viewport?.height || 0));
+  const PANEL_W = 480; // the ghost's outer card width (its template width prop)
+  const GAP = 6;
+  const MARGIN = 8; // viewport safe margin on every side
+  const GHOST_CHROME = 2; // the outer card's 1px border, top and bottom
+  const rightX = Number(rect?.right || 0) + GAP;
+  const leftX = Number(rect?.left || 0) - PANEL_W - GAP;
+  let x = rightX;
+  if (x + PANEL_W > vw - MARGIN) x = Math.max(MARGIN, leftX);
+  let y = Number(rect?.top || 0);
+  const panelH = Math.round(vh * 0.82); // the ghost's available height
+  if (y + panelH > vh - MARGIN) y = Math.max(MARGIN, vh - panelH - MARGIN);
+  x = Math.round(Math.max(MARGIN, x));
+  y = Math.round(Math.max(MARGIN, y));
+  // Same source: the card budget is the placement height -- or the real space
+  // left below the ghost when that is smaller -- minus the outer card border.
+  const spaceBelow = vh - MARGIN - y;
+  const maxHeightPx = Math.max(0, Math.min(panelH, spaceBelow) - GHOST_CHROME);
+  return { x, y, maxHeightPx, panelH };
+}
+
 export default {
   name: "DashboardScopePage",
   props: {
@@ -1074,6 +1115,9 @@ export default {
       desktopHoverPreviewX: 0,
       desktopHoverPreviewY: 0,
       desktopHoverPreviewKey: 0,
+      // ZING-27: the card's height budget, bound from the SAME position
+      // computation that placed the ghost (resolveDesktopHoverPosition).
+      desktopHoverPreviewMaxHeightPx: 0,
       // ZING-22: while the ghost's card is in its edit variant, the pointer
       // legitimately leaves the ghost (the form's select menus teleport to the
       // body) -- the ghost must not close out from under the form.
@@ -3688,6 +3732,7 @@ export default {
       this.desktopGhostEditActive = false;
       this.showDesktopHoverPreview = false;
       this.desktopHoverPreviewItem = null;
+      this.desktopHoverPreviewMaxHeightPx = 0;
     },
     clearDesktopHoverTimer() {
       if (this._hoverLeaveTimer) {
@@ -3701,13 +3746,23 @@ export default {
     _openDesktopHoverPreview(item, pos) {
       this.desktopHoverPreviewItem = item || null;
       const p = pos || { x: 8, y: 8 };
-      this.desktopHoverPreviewX = Number(p.x || 8);
-      this.desktopHoverPreviewY = Number(p.y || 8);
+      this._applyDesktopHoverPosition(p);
       this.showDesktopHoverPreview = !!item;
       this.desktopHoverPreviewKey = Number(this.desktopHoverPreviewKey || 0) + 1;
       // A new ghost card starts in the browse state; the fresh PreviewCard
       // instance does not emit an edit-mode change of its own.
       this.desktopGhostEditActive = false;
+    },
+    /**
+     * ZING-27: every ghost reposition funnels through here -- x, y AND the
+     * card's height budget move together (resolveDesktopHoverPosition returns
+     * all three from one computation), so the card can never keep a stale
+     * budget from a previous placement.
+     */
+    _applyDesktopHoverPosition(pos) {
+      this.desktopHoverPreviewX = Number(pos?.x || 8);
+      this.desktopHoverPreviewY = Number(pos?.y || 8);
+      this.desktopHoverPreviewMaxHeightPx = Math.max(0, Number(pos?.maxHeightPx || 0));
     },
     _scheduleDesktopHoverOpen(item, event) {
       const pos = this.positionDesktopHoverPreview(event);
@@ -3744,8 +3799,7 @@ export default {
       if (currentKey && currentKey === nextKey && this.desktopHoverPreviewItem) {
         const pos = this.positionDesktopHoverPreview(event);
         if (pos) {
-          this.desktopHoverPreviewX = Number(pos.x || 8);
-          this.desktopHoverPreviewY = Number(pos.y || 8);
+          this._applyDesktopHoverPosition(pos);
         }
         return;
       }
@@ -3760,8 +3814,7 @@ export default {
       const pos = this.positionDesktopHoverPreview();
       if (!pos) return;
       if (currentKey && currentKey === nextKey && this.desktopHoverPreviewItem) {
-        this.desktopHoverPreviewX = Number(pos.x || 8);
-        this.desktopHoverPreviewY = Number(pos.y || 8);
+        this._applyDesktopHoverPosition(pos);
         return;
       }
       if (pendingKey && pendingKey === nextKey) {
@@ -3811,16 +3864,11 @@ export default {
         rect = target.getBoundingClientRect();
         this._hoverTargetRect = rect;
       }
-      const panelW = 480;
-      const panelH = Math.round(window.innerHeight * 0.82);
-      const gap = 6;
-      const rightX = rect.right + gap;
-      const leftX = rect.left - panelW - gap;
-      let x = rightX;
-      if (x + panelW > window.innerWidth - 8) x = Math.max(8, leftX);
-      let y = rect.top;
-      if (y + panelH > window.innerHeight - 8) y = Math.max(8, window.innerHeight - panelH - 8);
-      return { x: Math.round(Math.max(8, x)), y: Math.round(Math.max(8, y)) };
+      // ZING-27: placement AND the card's height budget from one source.
+      return resolveDesktopHoverPosition(rect, {
+        width: Number(window.innerWidth || 0),
+        height: Number(window.innerHeight || 0),
+      });
     },
     showNlToggle() {
       return true;

@@ -35,6 +35,7 @@
             <PreviewCard
               :item="previewItem"
               :is-mobile="presentationMode !== 'desktop'"
+              :presentation-mode="presentationMode === 'desktop' ? 'desktop-popover' : 'mobile-panel'"
               :hide-start-button="false"
               :t="t"
               :get-gallery-title="getGalleryTitle"

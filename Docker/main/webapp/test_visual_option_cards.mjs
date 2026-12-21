@@ -23,7 +23,9 @@ import { THEME_MODE_PREVIEWS } from "./src/utils/themePalette.js";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("the art vocabulary covers every value each card surface offers", () => {
-  assert.deepEqual(Object.keys(UI_TEMPLATE_ART).sort(), ["auto", "desktop", "phone", "tablet"]);
+  // ZING-47: the fifth template (dual pane) joins the vocabulary.
+  assert.deepEqual(Object.keys(UI_TEMPLATE_ART).sort(), ["auto", "desktop", "duo", "phone", "tablet"]);
+  assert.equal(UI_TEMPLATE_ART.duo, "ui-dual", "the dual-pane value maps to its schematic");
   assert.deepEqual(Object.keys(DRAWER_SIDE_ART).sort(), ["left", "right"]);
   // ZING-35: the three theme-mode values map to the mini-window schematics.
   assert.deepEqual(Object.keys(THEME_MODE_ART).sort(), ["dark", "light", "system"]);
@@ -58,7 +60,7 @@ test("the art vocabulary covers every value each card surface offers", () => {
   ]) {
     assert.ok(VISUAL_OPTION_ART_NAMES.includes(name), `${name} is a rendered schematic`);
   }
-  assert.equal(VISUAL_OPTION_ART_NAMES.length, 23, "twenty-three schematics, no strays");
+  assert.equal(VISUAL_OPTION_ART_NAMES.length, 24, "twenty-four schematics, no strays");
 });
 
 test("VisualOptionCard is a real button with a pressed state and a select emit", () => {
@@ -181,7 +183,8 @@ test("the shared card geometry is an 8px rectangle with theme-tinted selection",
   );
 });
 
-test("the settings Interaction card binds the four UI templates and the two hands", () => {
+test("the settings Interaction card binds the five UI templates and the two hands", () => {
+  // ZING-47: five templates -- the row renders one card per shared-table entry.
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
   assert.match(page, /import VisualOptionCard from "\.\.\/\.\.\/components\/VisualOptionCard\.vue"/);
   // UI template row: radiogroup + one card per config value + the explainer.
@@ -198,6 +201,11 @@ test("the settings Interaction card binds the four UI templates and the two hand
   );
   assert.match(page, /:selected="uiTemplateValue === opt\.value"/);
   assert.match(page, /@select="onUiTemplateSelect\(opt\.value\)"/);
+  // ZING-47: under Auto the row shows what the resolution actually is, off
+  // the SAME reactive probe state the dashboard consumes.
+  assert.match(page, /v-if="uiTemplateValue === 'auto' && autoEffectiveLabel"/);
+  assert.match(page, /preview_ui_mode\.auto_effective/, "the live Auto caption is interpolated");
+  assert.match(page, /import \{ useDualScreen \} from "\.\.\/\.\.\/composables\/useDualScreen";/);
   // ZING-37: the redundant explainer under the UI template cards is GONE --
   // the card sub-labels already say what each template does; the handedness
   // row keeps its scope caption (the ZING-36 addition).
@@ -240,6 +248,9 @@ test("both locales carry the subtitles, the hint and the density card titles", (
       "settings.interaction.preview_ui_mode.tablet.sub",
       "settings.interaction.preview_ui_mode.desktop",
       "settings.interaction.preview_ui_mode.desktop.sub",
+      "settings.interaction.preview_ui_mode.duo",
+      "settings.interaction.preview_ui_mode.duo.sub",
+      "settings.interaction.preview_ui_mode.auto_effective",
       "settings.interaction.preview_drawer_side",
       "settings.interaction.preview_drawer_side.left",
       "settings.interaction.preview_drawer_side.right",
@@ -260,8 +271,13 @@ test("both locales carry the subtitles, the hint and the density card titles", (
   assert.equal(zh["settings.interaction.preview_ui_mode.hint"], undefined, "zh drops the dead hint key");
   assert.equal(en["settings.interaction.preview_ui_mode.hint"], undefined, "en drops the dead hint key");
   // ...while the handedness scope caption survives in both.
-  assert.equal(zh["settings.interaction.preview_drawer_side.hint"], "仅影响手机及平板布局，桌面模式使用标准布局。");
+  // ZING-47: the caption covers the dual-pane layout too.
+  assert.equal(zh["settings.interaction.preview_drawer_side.hint"], "影响手机、平板及双面板布局的贴靠方向；桌面模式使用标准布局。");
   assert.ok(String(en["settings.interaction.preview_drawer_side.hint"] || "").trim(), "en carries the handedness caption");
+  assert.equal(zh["settings.interaction.preview_ui_mode.duo"], "双面板");
+  assert.equal(zh["settings.interaction.preview_ui_mode.duo.sub"], "分区预览");
+  assert.equal(en["settings.interaction.preview_ui_mode.duo"], "Dual-pane");
+  assert.equal(en["settings.interaction.preview_ui_mode.duo.sub"], "Split preview");
   // Review round 2 (user): the density hint is ONE short line per locale.
   assert.equal(zh["settings.feed_grid.hint"], "仅保存在当前浏览器，与本地库「显示设置」实时同步。");
   assert.equal(en["settings.feed_grid.card.compact"], "Compact");

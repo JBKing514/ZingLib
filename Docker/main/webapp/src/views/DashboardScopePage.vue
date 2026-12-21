@@ -1364,14 +1364,17 @@ export default {
       return this._feedScrollKeyFor(this.homeTab);
     },
     effectivePreviewUiMode() {
-      const raw = String(this.config?.REC_PREVIEW_UI_MODE || "auto").trim().toLowerCase();
-      const forced = ["auto", "phone", "tablet", "desktop"].includes(raw) ? raw : "auto";
+      // ZING-47: ONE resolution -- the shell's dual-pane probe publishes the
+      // effective template (phone / tablet / desktop / duo) from the stored
+      // preference, the layout viewport, touch and the device / posture
+      // detection, so the settings Auto hint and this page can never disagree.
+      // The width+touch ladder below is only the first-frame fallback (before
+      // the probe ran) -- the same ladder the resolver itself uses.
+      const resolved = String(dualScreen.state.effectiveUiMode || "").trim().toLowerCase();
+      if (["phone", "tablet", "desktop", "duo"].includes(resolved)) return resolved;
       const w = Number(this.viewportWidth || (typeof window !== "undefined" ? window.innerWidth : 0) || 0);
       if (w > 0 && w < 700) {
         return "phone";
-      }
-      if (forced !== "auto") {
-        return forced;
       }
       if (this.isTouchInteraction) {
         return w >= 768 ? "tablet" : "phone";
@@ -1383,6 +1386,14 @@ export default {
     },
     isTabletDrawerPreview() {
       return this.effectivePreviewUiMode === "tablet" && Number(this.viewportWidth || 0) >= 768;
+    },
+    // ZING-47: every side-docked preview pane -- the tablet drawer AND the
+    // dual-pane preview panel (auto Duo / foldable, or a manual dual-pane
+    // choice on any device). Pane classes, shell padding and the transition
+    // key off THIS, so a manual dual pane on a desktop docks like the tablet
+    // drawer instead of falling back to the phone sheet.
+    isSidePanePreview() {
+      return this.isTabletDrawerPreview || this.dualScreenActive;
     },
     previewDrawerSide() {
       const side = String(this.config?.REC_PREVIEW_DRAWER_SIDE || "right").trim().toLowerCase();
@@ -1413,13 +1424,13 @@ export default {
     },
     mobilePreviewPaneClass() {
       return {
-        "tablet-preview-drawer": this.isTabletDrawerPreview,
-        "drawer-left": this.isTabletDrawerPreview && this.effectiveHandedness === "left",
-        "drawer-right": this.isTabletDrawerPreview && this.effectiveHandedness !== "left",
+        "tablet-preview-drawer": this.isSidePanePreview,
+        "drawer-left": this.isSidePanePreview && this.effectiveHandedness === "left",
+        "drawer-right": this.isSidePanePreview && this.effectiveHandedness !== "left",
       };
     },
     mobilePreviewTransitionName() {
-      return this.isTabletDrawerPreview ? "preview-slide-side" : "preview-slide-up";
+      return this.isSidePanePreview ? "preview-slide-side" : "preview-slide-up";
     },
     // ZING-17: every real preview pane (phone sheet, tablet drawer, duo right
     // panel) defers the thumbnail strip past the transition's first frame --
@@ -1427,12 +1438,12 @@ export default {
     // frame later. The desktop hover ghost keeps the immediate path (it never
     // passes the prop, so the component default of 0 stands).
     previewThumbDeferMs() {
-      return this.isTabletDrawerPreview || this.dualScreenActive ? 240 : 200;
+      return this.isSidePanePreview ? 240 : 200;
     },
     dashboardPageShellClass() {
       return {
-        "tablet-preview-open-right": this.isTabletDrawerPreview && this.showMobilePreview && this.effectiveHandedness !== "left",
-        "tablet-preview-open-left": this.isTabletDrawerPreview && this.showMobilePreview && this.effectiveHandedness === "left",
+        "tablet-preview-open-right": this.isSidePanePreview && this.showMobilePreview && this.effectiveHandedness !== "left",
+        "tablet-preview-open-left": this.isSidePanePreview && this.showMobilePreview && this.effectiveHandedness === "left",
       };
     },
     longPressPickerStyle() {
@@ -1694,6 +1705,11 @@ export default {
   mounted() {
     this.config.REC_SHOW_PAGE_COUNT = true;
     this.refreshTouchInteraction();
+    // ZING-47: the dual pane may already be active on the FIRST frame (the
+    // shell's probe ran before this page mounted), so the watchers alone
+    // would leave the quick-action stack undocked -- publish the dock once
+    // here as well.
+    this._syncQuickFabDock();
     // Real-browser probe handle: the production build strips Vue's element
     // metadata (`__vueParentComponent` is dev-only), so a CDP probe has no
     // DOM route onto the feed bookkeeping. One assignment, no behaviour.
@@ -1990,6 +2006,12 @@ export default {
     effectiveHandedness() {
       this.ensureLeftTabletPreviewRailMode();
       this.restoreLeftTabletPreviewRailMode();
+      this._syncQuickFabDock();
+    },
+    // ZING-47: the dual-pane state moving (auto recognition, a manual choice,
+    // a fold / resize) re-docks or releases the quick-action stack.
+    dualScreenActive() {
+      this._syncQuickFabDock();
     },
     effectivePreviewUiMode() {
       this.closeDesktopHoverPreview();
@@ -2014,6 +2036,22 @@ export default {
     },
   },
   methods: {
+    // ZING-47: the floating quick-action stack docks to the CORNER of the
+    // gallery panel it belongs to, following the handedness mirror: right
+    // hands keep the left edge, left hands the mirrored right edge. The shell
+    // (MainLayout) renders the stack from dashboardStore, so this page --
+    // which owns the handedness and the dual-pane state -- publishes the dock
+    // there; the store's own rail/drawer offsets stay for non-duo layouts.
+    _syncQuickFabDock() {
+      if (!this.dualScreenActive) {
+        this.quickFabDock = null;
+        return;
+      }
+      this.quickFabDock = {
+        side: this.effectiveHandedness === "left" ? "right" : "left",
+        offsetPx: 24,
+      };
+    },
     // Detach distant cover sources so the browser can reclaim image resources.
     // Restoring the same URL allows cache reuse; actual residency is browser-managed.
     registerFeedCard(el, item, globalIndex = -1) {
@@ -5351,6 +5389,15 @@ export default {
    a strip of feed visible beside it. */
 .duo-detail-right {
   --tablet-preview-pane-width: var(--duo-right-width, 50%);
+}
+
+/* ZING-47: a dual pane below the tablet breakpoint (a manual dual-pane choice
+   in a 700-767px window) still docks the pane to its panel, so the shell gives
+   up that panel at EVERY width -- the >=768px media query above only covers the
+   tablet drawer. Inside :global(...) because the scoped compiler drops
+   selectors outside the parens. */
+:global(html.duo-active .dashboard-page-shell.tablet-preview-open-right) {
+  padding-right: var(--duo-right-width, 50%);
 }
 
 /* ZING-21 (AB arbitration round 1): the LEFT-handed duo split. Under

@@ -132,6 +132,9 @@ const METHOD_NAMES = [
   // ZING-19: the shared viewport row-range gate and the preview-history
   // teardown the close paths funnel through.
   "_feedViewportRowRange", "_teardownPreviewRoute",
+  // ZING-47: mounted publishes the quick-action dock; the harness ctx has no
+  // dual-pane state, so the extracted method must run against the stubs.
+  "_syncQuickFabDock",
   // ZING-17 review fixes: landing prediction / cache seeding / browse state
   "_primePreviewRowCache", "_feedVirtualPredictedOffsetTop",
   "_stampFeedVirtualOffsetTop", "_previewBrowseState", "_feedVirtualOverscanRows",

@@ -230,8 +230,12 @@ test("dualPanelWidths splits the layout viewport, measured segments win", () => 
 
 test("useDualScreen measures the layout viewport, not the window viewport", () => {
   const src = read("./src/composables/useDualScreen.js");
+  const layout = read("./src/utils/dualPaneLayout.js");
   assert.match(src, /documentElement\?\.clientWidth \|\| innerWidth/, "the split basis is clientWidth");
-  assert.match(src, /dualPanelWidths\(\{ viewport, gap, segments \}\)/, "apply() delegates to the pure function");
+  // ZING-47: the split arithmetic moved to the pure dual-pane module so the
+  // settings page, the dashboard and the tests share ONE source.
+  assert.match(layout, /dualPanelWidths\(\{ viewport, gap, segments \}\)/, "the resolver delegates to the pure function");
+  assert.match(src, /resolveDualPaneLayout\(\{/, "apply() delegates the decision to the pure resolver");
   // A classic scrollbar appearing or disappearing fires no window resize, so
   // the element the split is measured against must be observed directly --
   // polling or a fatter timeout would mask the stale-width bug instead.
@@ -333,4 +337,19 @@ test("the duo header, reader spread and filter dialogs keep explicit geometry", 
     /html\.duo-active \.home-filter-overlay > \.home-filter-content[^{]*\{[^}]*width:\s*calc\(var\(--duo-left-width\) - 32px\)/,
     "the filter dialog still belongs to the left panel",
   );
+});
+
+test("ZING-47: the quick-fab dock is store-driven, the fixed left override is gone", () => {
+  const css = read("./src/styles/app.css");
+  assert.doesNotMatch(css, /html\.duo-active \.quick-fab-wrap \{\s*\n\s*left: 24px !important;/, "no fixed left override");
+  assert.match(css, /html\.duo-active:has\(\.v-overlay--active\) \.quick-fab-wrap \{/, "the overlay hide stays");
+  const store = read("./src/stores/dashboardStore.js");
+  assert.match(store, /const quickFabDock = ref\(null\);/);
+  assert.match(store, /dock\.side === "right"[\s\S]{0,200}right: `\$\{Number\(dock\.offsetPx\) \|\| 24\}px`/, "the mirrored dock wins");
+  const dash = read("./src/views/DashboardScopePage.vue");
+  assert.match(dash, /_syncQuickFabDock\(\) \{[\s\S]{0,400}side: this\.effectiveHandedness === "left" \? "right" : "left"/);
+  assert.match(dash, /dualScreenActive\(\) \{\s*\n\s*this\._syncQuickFabDock\(\);\s*\n\s*\}/, "the dual-pane state re-docks the stack");
+  const layout = read("./src/layouts/MainLayout.vue");
+  assert.match(layout, /setPreviewUiModeProvider\(\(\) => settingsStore\.config\?\.REC_PREVIEW_UI_MODE\)/, "the shell feeds the live preference");
+  assert.match(layout, /watch\(\(\) => settingsStore\.config\?\.REC_PREVIEW_UI_MODE, \(\) => dualScreen\.refresh\(\), \{ immediate: true \}\);/, "config changes re-run the probe");
 });

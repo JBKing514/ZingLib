@@ -67,6 +67,28 @@
       <rect x="36" y="42" width="18" height="3" rx="1.5" fill="currentColor" opacity="0.95" />
     </template>
 
+    <!-- UI template: dual pane -- ZING-47: ONE landscape frame split by a
+         seam: the left half a gallery grid, the right half a preview panel
+         (cover block + two text lines). The generalized Surface Duo
+         arrangement; same canvas / stroke ladder / opacity steps as the rest. -->
+    <template v-else-if="name === 'ui-dual'">
+      <rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2" />
+      <line x1="56" y1="12" x2="56" y2="52" stroke="currentColor" stroke-width="1.5" opacity="0.8" />
+      <g fill="currentColor" opacity="0.45">
+        <rect x="15" y="15" width="10" height="9" rx="1.5" />
+        <rect x="28" y="15" width="10" height="9" rx="1.5" />
+        <rect x="41" y="15" width="10" height="9" rx="1.5" />
+        <rect x="15" y="28" width="10" height="9" rx="1.5" />
+        <rect x="28" y="28" width="10" height="9" rx="1.5" />
+        <rect x="41" y="28" width="10" height="9" rx="1.5" />
+        <rect x="15" y="41" width="10" height="7" rx="1.5" />
+        <rect x="28" y="41" width="10" height="7" rx="1.5" />
+      </g>
+      <rect x="60" y="15" width="22" height="24" rx="2" fill="currentColor" opacity="0.45" />
+      <rect x="60" y="43" width="16" height="3" rx="1.5" fill="currentColor" opacity="0.95" />
+      <rect x="60" y="48" width="10" height="3" rx="1.5" fill="currentColor" opacity="0.5" />
+    </template>
+
     <!-- Handedness: unified right palm + wrist + thumb gripping the phone
          bezel with four bezel-hugging fingertips and a clear dashed swipe arc;
          left-handed card mirrors the exact same group across x=48. -->
@@ -358,6 +380,7 @@ const VIEW_BOXES = Object.freeze({
   "ui-phone": "0 0 96 64",
   "ui-tablet": "0 0 96 64",
   "ui-desktop": "0 0 96 64",
+  "ui-dual": "0 0 96 64",
   "hand-left": "0 0 96 96",
   "hand-right": "0 0 96 96",
   "grid-auto": "0 0 96 64",

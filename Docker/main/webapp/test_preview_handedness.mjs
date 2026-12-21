@@ -222,21 +222,25 @@ test("effectiveHandedness resolves desktop fixed and phone/tablet by preference"
     /effectiveHandedness\(\) \{\s*\n\s*return resolveEffectiveHandedness\(this\.effectivePreviewUiMode, this\.previewDrawerSide\);\s*\n\s*\}/,
   );
   assert.equal((DASH.match(/previewDrawerSide/g) || []).length, 2, "only the computed + the resolver read the raw preference");
-  assert.match(DASH, /"drawer-left": this\.isTabletDrawerPreview && this\.effectiveHandedness === "left"/);
-  assert.match(DASH, /"tablet-preview-open-left": this\.isTabletDrawerPreview && this\.showMobilePreview && this\.effectiveHandedness === "left"/);
+  // ZING-47: the side-docked pane test spans the tablet drawer AND the
+  // dual-pane panel -- both key off `isSidePanePreview`.
+  assert.match(DASH, /"drawer-left": this\.isSidePanePreview && this\.effectiveHandedness === "left"/);
+  assert.match(DASH, /"tablet-preview-open-left": this\.isSidePanePreview && this\.showMobilePreview && this\.effectiveHandedness === "left"/);
   assert.match(DASH, /const side = drawerPreview \? \(this\.effectiveHandedness === "left" \? "L" : "R"\) : ""/);
   assert.match(DASH, /const closeBySwipe = \(this\.effectiveHandedness === "left" && dx <= -64\)/);
   // The rail-sync watcher follows the resolved handedness, not the raw one.
+  // ZING-47: the handedness change also re-docks the quick-action stack.
   assert.match(
     DASH,
-    /effectiveHandedness\(\) \{\s*\n\s*this\.ensureLeftTabletPreviewRailMode\(\);\s*\n\s*this\.restoreLeftTabletPreviewRailMode\(\);\s*\n\s*\}/,
+    /effectiveHandedness\(\) \{\s*\n\s*this\.ensureLeftTabletPreviewRailMode\(\);\s*\n\s*this\.restoreLeftTabletPreviewRailMode\(\);\s*\n\s*this\._syncQuickFabDock\(\);\s*\n\s*\}/,
   );
   // The settings caption explains the scope, both locales.
   const general = read("./src/views/settings/GeneralSettingsPage.vue");
   assert.match(general, /t\('settings\.interaction\.preview_drawer_side\.hint'\)/);
   const zh = JSON.parse(read("./src/i18n/zh.json"));
   const en = JSON.parse(read("./src/i18n/en.json"));
-  assert.equal(zh["settings.interaction.preview_drawer_side.hint"], "仅影响手机及平板布局，桌面模式使用标准布局。");
+  // ZING-47: the caption covers the dual-pane layout too.
+  assert.equal(zh["settings.interaction.preview_drawer_side.hint"], "影响手机、平板及双面板布局的贴靠方向；桌面模式使用标准布局。");
   assert.ok(String(en["settings.interaction.preview_drawer_side.hint"] || "").trim());
 });
 
@@ -299,4 +303,34 @@ test("embedders that pass neither prop keep the current appearance", () => {
   }
   // No new dependency, no new size listener: the mirror is pure CSS + props.
   assert.doesNotMatch(CARD, /ResizeObserver|addEventListener\("resize"/);
+});
+
+test("ZING-47: the compact action row keeps icons centred and a11y intact", () => {
+  // LESSON-27: the glyph and the label share ONE centring face inside the
+  // default slot -- a surviving `prepend-icon` margin would push the icon off
+  // the centre of the icon-only button. The card itself is the size
+  // container; the compact rule hides only the three secondary labels.
+  assert.match(CARD, /\.preview-card \{\s*\n\s*container-type: inline-size;\s*\n\}/, "the card is the query container");
+  assert.match(
+    CARD,
+    /\.preview-actions-face \{\s*\n\s*display: inline-flex;\s*\n\s*align-items: center;\s*\n\s*justify-content: center;\s*\n\s*gap: 6px;\s*\n\}/,
+    "one centring face for glyph + label",
+  );
+  const rowAt = CARD.indexOf('class="preview-actions-row');
+  const row = CARD.slice(rowAt, CARD.indexOf("</div>", CARD.indexOf("mdi-delete-outline", rowAt)));
+  // The two FULL-text buttons keep their prepend icon; the three that compact
+  // ride the face instead, so no asymmetric margin survives the icon-only
+  // state where it matters.
+  assert.equal((row.match(/prepend-icon/g) || []).length, 2, "start / resume keep prepend-icon, the compacting three do not");
+  assert.equal((row.match(/class="preview-actions-face"/g) || []).length, 3, "edit / favorite / delete carry the face");
+  assert.match(row, /:title="isFavorited \? t\('home\.favorite\.on'\) : t\('home\.favorite\.off'\)"/);
+  assert.match(row, /:aria-label="t\('home\.preview\.edit'\)"/);
+  assert.match(row, /:aria-label="t\('common\.delete'\)"/);
+  // The compact tier: labels drop, the icon buttons keep a sane touch width.
+  assert.match(
+    CARD,
+    /@container \(max-width: 460px\) \{\s*\n\s*\.preview-actions-secondary \.preview-actions-label \{\s*\n\s*display: none;\s*\n\s*\}\s*\n\s*\.preview-actions-secondary \{\s*\n\s*min-width: 40px;/,
+  );
+  // Start / resume keep their full text at every width: no face on them.
+  assert.equal((row.match(/preview-actions-face/g) || []).length, 3, "only the secondary buttons compact");
 });

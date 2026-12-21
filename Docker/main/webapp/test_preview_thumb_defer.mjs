@@ -201,7 +201,7 @@ test("armThumbLoad defers skeletons with the timer, not the first frame", () => 
 test("the dashboard passes a positive defer to every real preview pane", () => {
   assert.match(DASH, /:defer-thumb-load-ms="previewThumbDeferMs"/, "the mobile pane binds the computed");
   const computed = DASH.slice(DASH.indexOf("previewThumbDeferMs() {"));
-  assert.match(computed.slice(0, 220), /isTabletDrawerPreview \|\| this\.dualScreenActive \? 240 : 200/);
+  assert.match(computed.slice(0, 220), /isSidePanePreview \? 240 : 200/);
   // Only the mobile pane defers: the desktop hover ghost passes nothing, so
   // the component default (0 = immediate) stands.
   assert.equal((DASH.match(/:defer-thumb-load-ms="/g) || []).length, 1, "only the mobile pane defers");

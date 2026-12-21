@@ -19,6 +19,8 @@ export const UI_TEMPLATE_ART = Object.freeze({
   phone: "ui-phone",
   tablet: "ui-tablet",
   desktop: "ui-desktop",
+  /** ZING-47: the fifth template -- the generalized dual-pane arrangement. */
+  duo: "ui-dual",
 });
 
 /** Grid density presets (`feedGridPrefs.preset`) -> illustration names. */
@@ -74,6 +76,7 @@ export const VISUAL_OPTION_ART_NAMES = Object.freeze([
   "ui-phone",
   "ui-tablet",
   "ui-desktop",
+  "ui-dual",
   "hand-left",
   "hand-right",
   "grid-auto",

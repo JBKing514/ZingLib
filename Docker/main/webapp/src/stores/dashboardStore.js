@@ -294,7 +294,24 @@ export const useDashboardStore = defineStore("dashboard", () => {
     return homeLocal.value;
   });
 
+  // ZING-47: the dual-pane dock the dashboard page publishes -- `{ side,
+  // offsetPx }` or null outside the dual pane. Lives in the store because the
+  // stack is rendered by MainLayout, not by the page that owns the handedness.
+  const quickFabDock = ref(null);
+
   const quickFabStyle = computed(() => {
+    // ZING-47: inside the dual pane the dashboard page publishes the dock --
+    // the side the stack hugs (the gallery panel's thumb-side corner, mirrored
+    // by handedness) plus its offset -- and it wins over the rail/drawer
+    // offsets AND the mobile no-position case, because the dual pane owns the
+    // positioning boundary there.
+    const dock = quickFabDock.value;
+    if (dock && dock.side === "right") {
+      return { left: "auto", right: `${Number(dock.offsetPx) || 24}px` };
+    }
+    if (dock) {
+      return { left: `${Number(dock.offsetPx) || 24}px`, right: "auto" };
+    }
     if (isMobile.value) return {};
     return { left: `${_getRail() ? 92 : 292}px` };
   });
@@ -1658,6 +1675,7 @@ export const useDashboardStore = defineStore("dashboard", () => {
     isMobile,
     quickSearchOpen,
     showScrollQuickActions,
+    quickFabDock,
     longPressPickerActive,
     lastWindowScrollY,
     localCategoryDefs: categoryDefs,

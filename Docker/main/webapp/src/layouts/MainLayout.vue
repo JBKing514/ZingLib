@@ -68,14 +68,14 @@
 </template>
 
 <script setup>
-import { computed, ref, toRef } from "vue";
+import { computed, ref, toRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useLayoutStore } from "../stores/layoutStore";
 import { useDashboardStore } from "../stores/dashboardStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useAppStore } from "../stores/appStore";
 import { useSidebarSwipe } from "../composables/useSidebarSwipe";
-import { useDualScreen } from "../composables/useDualScreen";
+import { useDualScreen, setPreviewUiModeProvider } from "../composables/useDualScreen";
 import AppSidebar from "./AppSidebar.vue";
 import AppTopBar from "./AppTopBar.vue";
 import DuoHingeMarker from "../components/DuoHingeMarker.vue";
@@ -101,8 +101,14 @@ const dashboardTab = computed(() => String(dashboardStore.homeTab || "local_gall
 
 // Owned by the shell so every page sees the same geometry, including the ones
 // that never mount the marker. It also sets the `--duo-*` custom properties that
-// the layout reads.
-useDualScreen();
+// the layout reads. The shell also feeds the resolver the live UI-template
+// preference (ZING-47): the settings page writes `REC_PREVIEW_UI_MODE` through
+// the store, so a watch here re-runs the probe the moment the user picks a
+// template -- the Auto hint, the dashboard preview path and the probe all read
+// one resolution.
+const dualScreen = useDualScreen();
+setPreviewUiModeProvider(() => settingsStore.config?.REC_PREVIEW_UI_MODE);
+watch(() => settingsStore.config?.REC_PREVIEW_UI_MODE, () => dualScreen.refresh(), { immediate: true });
 
 // The shell, not the page, owns the sidebar gesture -- so the toolbox, the XP map
 // and the settings pages all behave like the feed does. The reader hides the whole

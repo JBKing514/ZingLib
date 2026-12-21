@@ -209,14 +209,16 @@
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('settings.section.interaction') }}</div>
     <!-- ZING-34: the two selects became schematic card rows. The UI template
-         row is four EQUAL-width cards (folding 2x2 on narrow screens, never
-         a horizontal scroll); the handedness row is two cards whose SVGs draw
+         row is EQUAL-width cards (folding on narrow screens, never a
+         horizontal scroll); the handedness row is two cards whose SVGs draw
          a COMPLETE hand (palm + wrist + thumb + four fingertips) gripping the
          phone grid, mirrored so the thumb rests on the side the value names.
          Both keep binding the same config keys through the existing
          auto-save chain. ZING-37: the UI template row's redundant explainer
          line is gone -- the cards' own sub-labels already say it; the
-         handedness row keeps its scope caption below. -->
+         handedness row keeps its scope caption below. ZING-47: a fifth card
+         (dual pane) joins the row, and under Auto a live caption states what
+         the resolution actually is -- the cards' sub-labels cannot say that. -->
     <div class="text-body-2 font-weight-medium mb-2">{{ t('settings.interaction.preview_ui_mode') }}</div>
     <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.interaction.preview_ui_mode')">
       <VisualOptionCard
@@ -229,6 +231,15 @@
         @select="onUiTemplateSelect(opt.value)"
       />
     </div>
+    <!-- ZING-47: under Auto the ONLY selected card is Auto itself, so the row
+         needs to say what Auto actually resolves to right now. The label is
+         the live resolution from the shared dual-pane probe (viewport, touch,
+         device / posture changes move it); a non-Auto pick hides it. -->
+    <div
+      v-if="uiTemplateValue === 'auto' && autoEffectiveLabel"
+      class="vo-auto-effective-hint text-caption text-medium-emphasis mt-2"
+      role="status"
+    >{{ t('settings.interaction.preview_ui_mode.auto_effective', { mode: autoEffectiveLabel }) }}</div>
     <div class="text-body-2 font-weight-medium mt-4 mb-2">{{ t('settings.interaction.preview_drawer_side') }}</div>
     <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.interaction.preview_drawer_side')">
       <VisualOptionCard
@@ -523,6 +534,8 @@ import {
 import { embeddedVersion, fetchVersionInfo } from "../../utils/appVersion";
 import VisualOptionCard from "../../components/VisualOptionCard.vue";
 import { DRAWER_SIDE_ART, FEED_GRID_DENSITY_ART, THEME_MODE_ART, UI_TEMPLATE_ART } from "../../utils/visualOptionArt";
+import { useDualScreen } from "../../composables/useDualScreen";
+import { EFFECTIVE_UI_MODES } from "../../utils/dualPaneLayout";
 
 /**
  * The database coordinates, in the order the panel binds them.
@@ -627,6 +640,17 @@ export default {
         title: tt(`settings.interaction.preview_ui_mode.${value}`),
         sub: tt(`settings.interaction.preview_ui_mode.${value}.sub`),
       })),
+    );
+    // ZING-47: the live Auto resolution -- the SAME reactive state the shell's
+    // probe publishes, so the hint can never disagree with the layout that
+    // actually paints. Empty before the probe ran: the hint stays hidden.
+    const dualScreen = useDualScreen();
+    const autoEffectiveMode = computed(() => {
+      const mode = String(dualScreen.state.effectiveUiMode || "").trim().toLowerCase();
+      return EFFECTIVE_UI_MODES.includes(mode) ? mode : "";
+    });
+    const autoEffectiveLabel = computed(() =>
+      autoEffectiveMode.value ? tt(`settings.interaction.preview_ui_mode.${autoEffectiveMode.value}`) : "",
     );
     const handednessCards = computed(() =>
       ["left", "right"].map((value) => ({
@@ -1148,6 +1172,8 @@ export default {
       drawerSideValue,
       onUiTemplateSelect,
       onDrawerSideSelect,
+      // ZING-47: the Auto row's live "adapts to" hint.
+      autoEffectiveLabel,
       feedGridPresetCards,
       feedGridCustomExpanded,
     };

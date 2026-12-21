@@ -764,12 +764,11 @@ html.duo-active:has(.v-overlay--active) .quick-fab-wrap {
   pointer-events: none;
 }
 
-/* The store parks the stack beside the rail (92px) or the drawer (292px), which
-   on a dual screen puts it in the middle of the left panel rather than its
-   corner. */
-html.duo-active .quick-fab-wrap {
-  left: 24px !important;
-}
+/* ZING-47: the stack's dual-pane position is no longer a fixed `left` override
+   here -- the store publishes the dock (the gallery panel's thumb-side corner,
+   handedness-mirrored) as an inline style, and the rail/drawer offsets below
+   it stay for the non-duo layouts. The old `left: 24px !important` parked the
+   stack in the middle of the left panel whenever the drawer offsets applied. */
 
 /* Keep the empty band between reader pages over the physical hinge. */
 html.duo-active .paged-spread.double {

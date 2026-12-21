@@ -90,11 +90,13 @@
       <v-btn
         v-if="String(item?.source || '') === 'works'"
         size="small"
+        class="preview-actions-secondary"
         :color="isFavorited ? 'warning' : 'secondary'"
         variant="tonal"
-        :prepend-icon="isFavorited ? 'mdi-star' : 'mdi-star-outline'"
+        :title="isFavorited ? t('home.favorite.on') : t('home.favorite.off')"
+        :aria-label="isFavorited ? t('home.favorite.on') : t('home.favorite.off')"
         @click.stop="emit('favorite-toggle', item)"
-      >{{ isFavorited ? t('home.favorite.on') : t('home.favorite.off') }}</v-btn>
+      ><span class="preview-actions-face"><v-icon aria-hidden="true">{{ isFavorited ? 'mdi-star' : 'mdi-star-outline' }}</v-icon><span class="preview-actions-label">{{ isFavorited ? t('home.favorite.on') : t('home.favorite.off') }}</span></span></v-btn>
       <!-- ZING-22: the edit button -- only local works, and only between
            favorite and delete, so the ZING-21 mirror rules place it in every
            layout without any ordering work. It swaps the card into its
@@ -103,19 +105,23 @@
       <v-btn
         v-if="canEditItem"
         size="small"
+        class="preview-actions-secondary"
         color="secondary"
         variant="tonal"
-        prepend-icon="mdi-pencil-outline"
+        :title="t('home.preview.edit')"
+        :aria-label="t('home.preview.edit')"
         @click.stop="onEditClick"
-      >{{ t('home.preview.edit') }}</v-btn>
+      ><span class="preview-actions-face"><v-icon aria-hidden="true">mdi-pencil-outline</v-icon><span class="preview-actions-label">{{ t('home.preview.edit') }}</span></span></v-btn>
       <v-btn
         v-if="allowDeleteLocal && String(item?.source || '') === 'works'"
         size="small"
+        class="preview-actions-secondary"
         color="error"
         variant="tonal"
-        prepend-icon="mdi-delete-outline"
+        :title="t('common.delete')"
+        :aria-label="t('common.delete')"
         @click.stop="emit('delete-local', item)"
-      >{{ t('common.delete') }}</v-btn>
+      ><span class="preview-actions-face"><v-icon aria-hidden="true">mdi-delete-outline</v-icon><span class="preview-actions-label">{{ t('common.delete') }}</span></span></v-btn>
     </div>
 
     <!-- ZING-22: the edit variant replaces the browse sections in place -- the
@@ -917,6 +923,43 @@ onBeforeUnmount(() => {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y pinch-zoom;
+}
+
+/* ZING-47 (LESSON-27 pattern): the glyph and the label live in ONE centring
+   face inside the default slot -- a `prepend-icon` keeps Vuetify's asymmetric
+   margins, so hiding the label alone would push the icon off-centre of the
+   icon-only button. With the face, the compact state leaves a single flex
+   child and the icon stays centred. */
+.preview-actions-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* ZING-47: the card is a size container so the action row below can adapt to
+   the pane it lives in (phone sheet, tablet drawer, dual-pane panel, hover
+   ghost) instead of trusting a viewport width. Inline-axis containment only --
+   the card's width always comes from its embedder, never from its content. */
+.preview-card {
+  container-type: inline-size;
+}
+
+/* ZING-47: compact action row -- in a narrow pane the three SECONDARY
+   actions (edit, favorite, delete) become pure icon buttons: the tooltip and
+   the accessible name stay on the button and the 40px minimum keeps a sane
+   touch target. Start / resume keep their full text, the DOM order, the
+   alignment and the mirror are untouched, and the row's `flex-wrap` stays the
+   last-resort fallback on extreme widths. A wide surface (the 480px hover
+   ghost, a dual-pane panel in a wide window) restores icon+text. */
+@container (max-width: 460px) {
+  .preview-actions-secondary .preview-actions-label {
+    display: none;
+  }
+
+  .preview-actions-secondary {
+    min-width: 40px;
+  }
 }
 
 /* ZING-27: the two declared surfaces. The embedder picks the mode via the

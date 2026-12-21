@@ -78,6 +78,14 @@ export const CHANGELOG_RELEASES = [
           zh: "图示选择器视觉收尾：紧凑靠左卡片、五态交互规范与统一画布/描边/圆角",
           en: "Visual finish for the option cards: compact left-aligned rows, five interaction states, one canvas / stroke / radius ladder",
         },
+        {
+          zh: "移除「交互 → UI 模板」卡片下方的多余说明文字",
+          en: "The redundant hint line under the UI-template picker is removed",
+        },
+        {
+          zh: "OPDS 接入文案精简：保留服务说明、地址与开关，移除第三方客户端教程细节",
+          en: "Simplified OPDS access copy: the service description, address and switch stay; client tutorials are removed",
+        },
       ],
       fixes: [
         {
@@ -99,6 +107,10 @@ export const CHANGELOG_RELEASES = [
         {
           zh: "OPDS 分页、IRI 编码与阅读器缓存修复",
           en: "OPDS pagination / IRI encoding and reader cache fixes",
+        },
+        {
+          zh: "手机预览卡操作行惯用手方向对齐平板：右手停靠右侧，左手左侧对齐",
+          en: "Phone preview-card action row follows the tablet handedness rule: right-handed docks right, left-handed stays left-aligned",
         },
       ],
     },

@@ -1087,7 +1087,7 @@
   "settings.reader.card_mode_paged": "Paged",
   "settings.reader.card_mode_continuous": "Continuous scroll",
   "home.progress.title": "Reading progress {percent}%",
-  "settings.other.duo_debug": "Dual-screen debug overlay",
+  "settings.other.duo_debug": "Dual-pane debug overlay",
   "settings.other.duo_debug_hint": "Adds duo=1 to the address and shows the measured panel/hinge geometry; turn it off for normal use",
   "tools.upload.title": "Upload galleries",
   "tools.upload.pick_files": "Upload files (archives / images)",

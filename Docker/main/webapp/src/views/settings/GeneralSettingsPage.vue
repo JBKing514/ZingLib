@@ -661,6 +661,10 @@ export default {
     );
     function onUiTemplateSelect(value) {
       settingsStore.config.REC_PREVIEW_UI_MODE = value;
+      // ZING-47 review #4: an explicit pick also releases the legacy
+      // `zinglib.duoMode` key -- the old switch is gone from the UI, so
+      // without this a stored `off` veto (or `on` force) would outlive it.
+      dualScreen.clearLegacyMode();
     }
     function onDrawerSideSelect(value) {
       settingsStore.config.REC_PREVIEW_DRAWER_SIDE = value;

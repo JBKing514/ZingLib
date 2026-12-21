@@ -59,6 +59,9 @@ function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: 
     deferLoadingActive: ref(false),
     // ZING-22: the unmount entry also clears the edit-mode flag.
     editMode: ref(false),
+    // ZING-47 review #3: the unmount entry also disconnects the row's fit
+    // observer; the harness mirrors the module-level handle.
+    actionsFitRo: null,
   };
   const env = {
     props,

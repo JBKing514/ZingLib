@@ -632,6 +632,9 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
     _feedSidebarRailOn: () => false,
     dualScreenActive: false,
     isTabletDrawerPreview: false,
+    // ZING-47 review #2: the signature's side dimension reads the side-pane
+    // predicate (tablet drawer AND dual pane), not the tablet-only one.
+    isSidePanePreview: false,
     showMobilePreview: false,
     previewDrawerSide: "right",
     // ZING-36: the layout signature consumes the RESOLVED handedness.
@@ -656,11 +659,11 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
   // The tablet drawer: -pv + the side marker + the pane-width bucket, and
   // left != right -- the two sides must not share a height cache.
   const drawerR = key({
-    isTabletDrawerPreview: true, showMobilePreview: true,
+    isSidePanePreview: true, showMobilePreview: true,
     _feedVirtualContentWidth: () => 661,
   });
   const drawerL = key({
-    isTabletDrawerPreview: true, showMobilePreview: true, previewDrawerSide: "left",
+    isSidePanePreview: true, showMobilePreview: true, previewDrawerSide: "left",
     effectiveHandedness: "left",
     _feedVirtualContentWidth: () => 661,
   });

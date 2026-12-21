@@ -65,7 +65,7 @@ test("the edit form mounts lazily and the browse state stays node-cheap", () => 
   // browse frame adds no form nodes (ZING-17/18/19 first-frame budgets hold).
   assert.match(CARD, /<PreviewCardMetaEditor\s*\n\s*v-if="editMode"/);
   // The browse sections the editor replaces are gated on the same flag.
-  assert.match(CARD, /<div v-if="!editMode" class="preview-actions-row/);
+  assert.match(CARD, /v-if="!editMode"[\s\S]{0,160}?class="preview-actions-row/);
   assert.match(CARD, /v-if="item\?\.category && !editMode"/);
   assert.match(CARD, /<div v-if="!editMode" class="mb-2">/);
   assert.match(CARD, /v-if="!editMode && \(renderedThumbSlots\.length/);

@@ -261,7 +261,9 @@ const open = computed({
 const presentationMode = computed(() => {
   const raw = String(props.previewUiMode || "phone").trim().toLowerCase();
   if (raw === "desktop") return "desktop";
-  if (raw === "tablet") return "tablet";
+  // ZING-47 review #2: the dual pane docks like the tablet drawer -- without
+  // this mapping the overlay fell back to the phone sheet on every duo device.
+  if (raw === "tablet" || raw === "duo") return "tablet";
   return "phone";
 });
 

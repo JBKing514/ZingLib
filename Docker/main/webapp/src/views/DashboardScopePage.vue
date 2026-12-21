@@ -1640,7 +1640,10 @@ export default {
       // up the pane width, cards narrow), so its rows must not share the base
       // key's height cache. The phone's fixed overlay does NOT reflow: it
       // keeps the base key and the open/close landings nothing.
-      const drawerPreview = this.isTabletDrawerPreview && this.showMobilePreview;
+      // ZING-47 review #2: the side dimension of the row-height key follows
+      // EVERY side-docked pane (tablet drawer AND the dual-pane panel) -- the
+      // old Duo resolved as `tablet` and got the L/R bucket for free.
+      const drawerPreview = this.isSidePanePreview && this.showMobilePreview;
       const preview = (this.dualScreenActive || drawerPreview) && this.showMobilePreview ? "-pv" : "";
       const side = drawerPreview ? (this.effectiveHandedness === "left" ? "L" : "R") : "";
       const widthBucket = Math.round(Math.max(0, this._feedVirtualContentWidth()) / 64);
@@ -2499,7 +2502,9 @@ export default {
     // control belongs to that control, and a tap on the space between them means
     // "put the pane away" -- until now only the card's own back arrow could.
     onPageShellClick(event) {
-      if (!this.isTabletDrawerPreview) return;
+      // ZING-47 review #2: a tap on the space beside the pane puts the pane
+      // away in EVERY side-docked presentation, the dual pane included.
+      if (!this.isSidePanePreview) return;
       if (!this.showMobilePreview) return;
       const el = event?.target;
       if (!el || typeof el.closest !== "function") return;
@@ -2740,7 +2745,9 @@ export default {
       }
     },
     ensureLeftTabletPreviewRailMode() {
-      if (!this.isTabletDrawerPreview || !this.showMobilePreview || this.effectiveHandedness !== "left") return;
+      // ZING-47 review #2: the left-handed rail sync covers the dual pane too
+      // (the old Duo resolved as `tablet` and ran it).
+      if (!this.isSidePanePreview || !this.showMobilePreview || this.effectiveHandedness !== "left") return;
       const layout = useLayoutStore();
       if (this._leftPreviewPrevRail === null) {
         this._leftPreviewPrevRail = !!layout.rail;
@@ -2751,7 +2758,7 @@ export default {
     },
     restoreLeftTabletPreviewRailMode(force = false) {
       if (this._leftPreviewPrevRail === null) return;
-      if (!force && this.isTabletDrawerPreview && this.showMobilePreview && this.effectiveHandedness === "left") return;
+      if (!force && this.isSidePanePreview && this.showMobilePreview && this.effectiveHandedness === "left") return;
       const layout = useLayoutStore();
       layout.rail = !!this._leftPreviewPrevRail;
       this._leftPreviewPrevRail = null;
@@ -2782,7 +2789,9 @@ export default {
       this._mobilePreviewSwipeTracking = false;
       const absDx = Math.abs(dx);
       const absDy = Math.abs(dy);
-      if (!this.isTabletDrawerPreview || absDx < 64 || absDx < absDy * 1.2) return;
+      // ZING-47 review #2: the swipe-close gesture belongs to every
+      // side-docked pane, the dual pane included.
+      if (!this.isSidePanePreview || absDx < 64 || absDx < absDy * 1.2) return;
       const closeBySwipe = (this.effectiveHandedness === "left" && dx <= -64)
         || (this.effectiveHandedness !== "left" && dx >= 64);
       if (closeBySwipe) {

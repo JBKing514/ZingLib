@@ -126,7 +126,7 @@ test("the component wires the resolver into the action-row class", () => {
   // utilities (d-flex / ga-2 / mb-2 / flex-wrap) stay untouched.
   assert.match(
     CARD,
-    /class="preview-actions-row d-flex ga-2 mb-2 flex-wrap" :class="\{ 'preview-actions-mirror': actionsRowMirror \}"/,
+    /ref="actionsRowEl"\s*\n\s*class="preview-actions-row d-flex ga-2 mb-2 flex-wrap"\s*\n\s*:class="\{ 'preview-actions-mirror': actionsRowMirror, 'preview-actions-compact': actionsCompact \}"/,
   );
 });
 
@@ -302,15 +302,31 @@ test("embedders that pass neither prop keep the current appearance", () => {
     assert.doesNotMatch(src, /action-handedness|action-layout-context/, `${name} must not pass the new props`);
   }
   // No new dependency, no new size listener: the mirror is pure CSS + props.
-  assert.doesNotMatch(CARD, /ResizeObserver|addEventListener\("resize"/);
+  // The mirror stays pure CSS + props; the only size listener is the ZING-47
+  // review #3 fit measurement on the row (pinned in the compact-row test).
+  assert.doesNotMatch(CARD, /addEventListener\("resize"/);
 });
 
 test("ZING-47: the compact action row keeps icons centred and a11y intact", () => {
   // LESSON-27: the glyph and the label share ONE centring face inside the
   // default slot -- a surviving `prepend-icon` margin would push the icon off
-  // the centre of the icon-only button. The card itself is the size
-  // container; the compact rule hides only the three secondary labels.
-  assert.match(CARD, /\.preview-card \{\s*\n\s*container-type: inline-size;\s*\n\}/, "the card is the query container");
+  // the centre of the icon-only button.
+  // ZING-47 review #3: the compact state is MEASURED against the row's real
+  // available width (two label languages do not share one fixed threshold);
+  // the compacted label leaves the flow but stays measurable, so the
+  // single-line requirement is identical in both states.
+  assert.match(
+    CARD,
+    /ref="actionsRowEl"[\s\S]{0,240}preview-actions-compact': actionsCompact/,
+    "the row carries the measured compact class",
+  );
+  assert.match(
+    CARD,
+    /function measureActionsFit\(\) \{[\s\S]{0,1200}?actionsCompact\.value = required > available;/,
+    "the fit is measured, not keyed off a fixed width",
+  );
+  assert.match(CARD, /actionsFitRo\.observe\(actionsRowEl\.value\);/, "the row's own width re-measures");
+  assert.match(CARD, /onUpdated\(\(\) => measureActionsFit\(\)\);/, "item / favourite / language changes re-measure");
   assert.match(
     CARD,
     /\.preview-actions-face \{\s*\n\s*display: inline-flex;\s*\n\s*align-items: center;\s*\n\s*justify-content: center;\s*\n\s*gap: 6px;\s*\n\}/,
@@ -326,11 +342,48 @@ test("ZING-47: the compact action row keeps icons centred and a11y intact", () =
   assert.match(row, /:title="isFavorited \? t\('home\.favorite\.on'\) : t\('home\.favorite\.off'\)"/);
   assert.match(row, /:aria-label="t\('home\.preview\.edit'\)"/);
   assert.match(row, /:aria-label="t\('common\.delete'\)"/);
-  // The compact tier: labels drop, the icon buttons keep a sane touch width.
+  // The compact tier: labels leave the flow (still measurable, still
+  // hidden), the icon buttons keep a sane touch width.
   assert.match(
     CARD,
-    /@container \(max-width: 460px\) \{\s*\n\s*\.preview-actions-secondary \.preview-actions-label \{\s*\n\s*display: none;\s*\n\s*\}\s*\n\s*\.preview-actions-secondary \{\s*\n\s*min-width: 40px;/,
+    /\.preview-actions-compact \.preview-actions-secondary \.preview-actions-label \{\s*\n\s*position: absolute;\s*\n\s*visibility: hidden;/,
   );
+  assert.match(CARD, /\.preview-actions-compact \.preview-actions-secondary \{\s*\n\s*min-width: 40px;/);
+  assert.doesNotMatch(CARD, /@container \(max-width: 460px\)/, "the fixed threshold is gone");
   // Start / resume keep their full text at every width: no face on them.
   assert.equal((row.match(/preview-actions-face/g) || []).length, 3, "only the secondary buttons compact");
+});
+
+test("ZING-47 review #2: the side-pane interactions cover the dual pane", () => {
+  // Every side-docked interaction (outside-tap close, swipe close, the
+  // left-handed rail sync, the row-height key's side dimension) keys off
+  // `isSidePanePreview`, so a manual / foldable / Duo dual pane keeps the
+  // protections the old `tablet` resolution gave it for free.
+  assert.match(
+    DASH,
+    /onPageShellClick\(event\) \{[\s\S]{0,220}?if \(!this\.isSidePanePreview\) return;/,
+    "outside-tap close covers the dual pane",
+  );
+  assert.match(
+    DASH,
+    /if \(!this\.isSidePanePreview \|\| absDx < 64 \|\| absDx < absDy \* 1\.2\) return;/,
+    "swipe close covers the dual pane",
+  );
+  assert.match(
+    DASH,
+    /ensureLeftTabletPreviewRailMode\(\) \{[\s\S]{0,260}?if \(!this\.isSidePanePreview \|\| !this\.showMobilePreview \|\| this\.effectiveHandedness !== "left"\) return;/,
+    "the left-handed rail sync covers the dual pane",
+  );
+  assert.match(
+    DASH,
+    /if \(!force && this\.isSidePanePreview && this\.showMobilePreview && this\.effectiveHandedness === "left"\) return;/,
+    "the rail restore guard matches the ensure guard",
+  );
+  assert.match(
+    DASH,
+    /const drawerPreview = this\.isSidePanePreview && this\.showMobilePreview;/,
+    "the row-height key's side dimension covers the dual pane",
+  );
+  // The tag-explore overlay docks like the tablet drawer under a dual pane.
+  assert.match(TAG_OVERLAY, /if \(raw === "tablet" \|\| raw === "duo"\) return "tablet";/);
 });

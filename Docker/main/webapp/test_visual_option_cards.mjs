@@ -206,6 +206,13 @@ test("the settings Interaction card binds the five UI templates and the two hand
   assert.match(page, /v-if="uiTemplateValue === 'auto' && autoEffectiveLabel"/);
   assert.match(page, /preview_ui_mode\.auto_effective/, "the live Auto caption is interpolated");
   assert.match(page, /import \{ useDualScreen \} from "\.\.\/\.\.\/composables\/useDualScreen";/);
+  // ZING-47 review #4: an explicit pick also releases the legacy
+  // `zinglib.duoMode` key -- the old switch is gone, so without this a
+  // stored `off` veto (or `on` force) would outlive it.
+  assert.match(
+    page,
+    /function onUiTemplateSelect\(value\) \{\s*\n\s*settingsStore\.config\.REC_PREVIEW_UI_MODE = value;\s*\n[\s\S]{0,320}?dualScreen\.clearLegacyMode\(\);/,
+  );
   // ZING-37: the redundant explainer under the UI template cards is GONE --
   // the card sub-labels already say what each template does; the handedness
   // row keeps its scope caption (the ZING-36 addition).

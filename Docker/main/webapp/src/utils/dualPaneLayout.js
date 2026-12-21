@@ -175,17 +175,26 @@ export function resolveDualPaneLayout(input = {}) {
   // `null` = no candidate: the single-panel arrangement owns this device.
   // The folded posture does NOT drop the candidate here -- it suppresses
   // inside the block below, so the reason keeps saying what was detected.
+  //
+  // ZING-47 review #1: the geometry follows the DEVICE, not the choice path.
+  // A recognised Surface Duo (or the dev force) always keeps the historic
+  // 900px minimum and the calibrated 27px hinge -- under Auto, the manual
+  // fifth template or the legacy `on` alike; only a non-Duo foldable and the
+  // manual choice on other devices get the 700px / gap-0 foldable geometry.
+  const duoGeometry = isDuo || forced;
+  const duoSpec = { min: MIN_DUAL_WIDTH_DUO, gap: DEFAULT_HINGE_CSS };
+  const foldSpec = { min: MIN_DUAL_WIDTH_FOLDABLE, gap: 0 };
   let candidate = null;
   if (forced) {
-    candidate = { min: MIN_DUAL_WIDTH_DUO, gap: DEFAULT_HINGE_CSS, on: "dev-query" };
+    candidate = { ...duoSpec, on: "dev-query" };
   } else if (uiMode === "duo") {
-    candidate = { min: MIN_DUAL_WIDTH_FOLDABLE, gap: 0, on: "user-duo" };
+    candidate = { ...(duoGeometry ? duoSpec : foldSpec), on: "user-duo" };
   } else if (uiMode === "auto") {
     if (legacy === "on") {
-      candidate = { min: MIN_DUAL_WIDTH_FOLDABLE, gap: 0, on: "legacy-on" };
+      candidate = { ...(duoGeometry ? duoSpec : foldSpec), on: "legacy-on" };
     } else if (legacy !== "off") {
-      if (isDuo) candidate = { min: MIN_DUAL_WIDTH_DUO, gap: DEFAULT_HINGE_CSS, on: "duo-model" };
-      else if (foldable) candidate = { min: MIN_DUAL_WIDTH_FOLDABLE, gap: 0, on: "foldable-geometry" };
+      if (isDuo) candidate = { ...duoSpec, on: "duo-model" };
+      else if (foldable) candidate = { ...foldSpec, on: "foldable-geometry" };
     }
     // legacy === "off": the historic explicit exit -- Auto must not overturn it.
   }

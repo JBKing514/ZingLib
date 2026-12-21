@@ -242,3 +242,45 @@ test("available says the dual pane is reachable on this device / chosen", () => 
   assert.equal(resolveDualPaneLayout(base({ touch: true, coarsePointer: false, screenWidth: 1920, screenHeight: 1080 })).available, true);
   assert.equal(resolveDualPaneLayout(base({ touch: false, coarsePointer: false, screenWidth: 1920, screenHeight: 1080, viewport: 600 })).available, false);
 });
+
+// ---------------------------------------------------------------------------
+// 8. ZING-47 review #1: the geometry follows the DEVICE, not the choice path
+// ---------------------------------------------------------------------------
+
+test("a Surface Duo keeps 900px / 27px under the manual pick and legacy on", () => {
+  const manual = resolveDualPaneLayout(base({ uiMode: "duo", isDuoModel: true, viewport: 1101 }));
+  assert.equal(manual.active, true);
+  assert.equal(manual.reason, "user-duo");
+  assert.equal(manual.gap, 27, "the calibrated hinge survives the manual choice");
+  assert.deepEqual([manual.leftWidth, manual.rightWidth], [537, 537]);
+  const legacy = resolveDualPaneLayout(base({ legacyDuoMode: "on", isDuoModel: true, viewport: 1101 }));
+  assert.equal(legacy.active, true);
+  assert.equal(legacy.reason, "legacy-on");
+  assert.equal(legacy.gap, 27);
+  assert.deepEqual([legacy.leftWidth, legacy.rightWidth], [537, 537]);
+  // The Duo minimum is 900, not 700: 699/700/899 refuse, 900 activates.
+  for (const viewport of [699, 700, 899]) {
+    const r = resolveDualPaneLayout(base({ uiMode: "duo", isDuoModel: true, viewport }));
+    assert.equal(r.active, false, `${viewport} must stay below the duo minimum`);
+    assert.equal(r.tooNarrow, true);
+    assert.equal(r.gap, 27, "the hinge constant survives the refusal");
+  }
+  const at = resolveDualPaneLayout(base({ uiMode: "duo", isDuoModel: true, viewport: 900 }));
+  assert.equal(at.active, true);
+  assert.equal(at.gap, 27);
+  // A non-Duo manual pick keeps the foldable geometry (700 / gap 0).
+  const fold = resolveDualPaneLayout(base({ uiMode: "duo", viewport: 900 }));
+  assert.equal(fold.active, true);
+  assert.equal(fold.gap, 0);
+  assert.deepEqual([fold.leftWidth, fold.rightWidth], [450, 450]);
+});
+
+test("legacy off vetoes Auto only -- an explicit pick is never blocked", () => {
+  // The veto lives in the AUTO branch: with an explicit mode the candidate is
+  // built regardless of the legacy key (the settings pick also clears it).
+  const offManual = resolveDualPaneLayout(base({ legacyDuoMode: "off", uiMode: "duo", viewport: 900 }));
+  assert.equal(offManual.active, true);
+  const offAuto = resolveDualPaneLayout(base({ legacyDuoMode: "off", viewport: 900 }));
+  assert.equal(offAuto.active, false);
+  assert.equal(offAuto.reason, "legacy-off");
+});

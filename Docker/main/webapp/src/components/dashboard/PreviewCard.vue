@@ -70,7 +70,12 @@
          `preview-actions-mirror` flips only the VISUAL order (row-reverse), so
          the edit button between favorite and delete adapts every layout
          automatically -- no per-layout ordering work. -->
-    <div v-if="!editMode" class="preview-actions-row d-flex ga-2 mb-2 flex-wrap" :class="{ 'preview-actions-mirror': actionsRowMirror }">
+    <div
+      v-if="!editMode"
+      ref="actionsRowEl"
+      class="preview-actions-row d-flex ga-2 mb-2 flex-wrap"
+      :class="{ 'preview-actions-mirror': actionsRowMirror, 'preview-actions-compact': actionsCompact }"
+    >
       <v-btn
         v-if="canStartReader"
         size="small"
@@ -191,7 +196,7 @@
 </template>
 
 <script setup>
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUpdated, ref, watch } from "vue";
 import { getReaderManifest } from "../../api";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { usePreviewProgressStore } from "../../stores/previewProgressStore";
@@ -435,6 +440,57 @@ function resolveActionsRowMirror(handedness, layoutContext) {
   return left !== edgeAligned;
 }
 const actionsRowMirror = computed(() => resolveActionsRowMirror(props.actionHandedness, props.actionLayoutContext));
+
+/**
+ * ZING-47 review #3: the compact switch MEASURES the row's real available
+ * space against the single-line width its buttons need. A fixed container
+ * threshold cannot serve two label languages (the English buttons need ~500px
+ *+, the Chinese ones ~460px), so the measurement compares the painted row:
+ * a compacted label leaves the flow but stays measurable (absolute + hidden),
+ * which makes the required width identical in both states -- the predicate
+ * cannot oscillate. The row's own width moves with the pane (resize, drawer
+ * open/close, duo fold); the buttons' width moves with the item, the
+ * favourite state, the resume button and the UI language, so every one of
+ * those re-measures.
+ */
+const actionsRowEl = ref(null);
+const actionsCompact = ref(false);
+let actionsFitRo = null;
+function measureActionsFit() {
+  const row = actionsRowEl.value;
+  if (!row || typeof row.querySelectorAll !== "function") return;
+  const available = row.clientWidth;
+  if (!(available > 0)) return;
+  const buttons = [...row.querySelectorAll("button")];
+  if (!buttons.length) return;
+  const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+  let required = gap * Math.max(0, buttons.length - 1);
+  for (const button of buttons) {
+    let width = button.offsetWidth;
+    const label = button.querySelector(".preview-actions-label");
+    if (label && getComputedStyle(label).position === "absolute") {
+      // Out of flow: add the face gap and the label back to recover the
+      // icon+text width the button needs on a single line.
+      const face = label.parentElement;
+      const faceGap = face ? parseFloat(getComputedStyle(face).gap) || 0 : 0;
+      width += faceGap + label.offsetWidth;
+    }
+    required += width;
+  }
+  actionsCompact.value = required > available;
+}
+onMounted(() => {
+  measureActionsFit();
+  if (typeof ResizeObserver === "function" && actionsRowEl.value) {
+    actionsFitRo = new ResizeObserver(() => measureActionsFit());
+    actionsFitRo.observe(actionsRowEl.value);
+  }
+});
+onActivated(() => measureActionsFit());
+// Every re-render re-checks: the buttons' own widths are the signal (item
+// switch, favourite label, resume button, language). Setting the ref to the
+// same value does not re-trigger, so a settled row costs nothing.
+onUpdated(() => measureActionsFit());
 
 /**
  * ZING-27: the surface contract. The mode comes from the embedder's prop
@@ -908,6 +964,10 @@ onBeforeUnmount(() => {
     clearTimeout(ratingPaintTimer);
     ratingPaintTimer = 0;
   }
+  if (actionsFitRo) {
+    actionsFitRo.disconnect();
+    actionsFitRo = null;
+  }
 });
 </script>
 
@@ -937,29 +997,21 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-/* ZING-47: the card is a size container so the action row below can adapt to
-   the pane it lives in (phone sheet, tablet drawer, dual-pane panel, hover
-   ghost) instead of trusting a viewport width. Inline-axis containment only --
-   the card's width always comes from its embedder, never from its content. */
-.preview-card {
-  container-type: inline-size;
+/* ZING-47 review #3: the compact state is MEASURED (measureActionsFit), not
+   keyed off a fixed container width -- two label languages do not share one
+   threshold. The compacted label leaves the flow but stays measurable, so
+   the single-line requirement is identical in both states. The icon-only
+   button keeps a 40px touch width; the row's `flex-wrap` stays the
+   last-resort fallback on extreme widths. Start / resume keep their full
+   text, the DOM order, the alignment and the mirror are untouched. */
+.preview-actions-compact .preview-actions-secondary .preview-actions-label {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
 }
 
-/* ZING-47: compact action row -- in a narrow pane the three SECONDARY
-   actions (edit, favorite, delete) become pure icon buttons: the tooltip and
-   the accessible name stay on the button and the 40px minimum keeps a sane
-   touch target. Start / resume keep their full text, the DOM order, the
-   alignment and the mirror are untouched, and the row's `flex-wrap` stays the
-   last-resort fallback on extreme widths. A wide surface (the 480px hover
-   ghost, a dual-pane panel in a wide window) restores icon+text. */
-@container (max-width: 460px) {
-  .preview-actions-secondary .preview-actions-label {
-    display: none;
-  }
-
-  .preview-actions-secondary {
-    min-width: 40px;
-  }
+.preview-actions-compact .preview-actions-secondary {
+  min-width: 40px;
 }
 
 /* ZING-27: the two declared surfaces. The embedder picks the mode via the

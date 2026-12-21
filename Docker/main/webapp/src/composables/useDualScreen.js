@@ -151,6 +151,23 @@ export function setDualScreenMode(mode) {
   apply();
 }
 
+/**
+ * ZING-47 review #4: the release path for the legacy `zinglib.duoMode` key.
+ * The old LocalLib switch is gone, so without this an explicit pick could
+ * never override a stored `off` veto (or a stored `on` force): the settings
+ * page calls it on EVERY UI-template selection, and the shell's one-time
+ * migration calls it after promoting a legacy `on` into the manual choice.
+ */
+export function clearLegacyDuoMode() {
+  state.mode = "auto";
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (_e) {
+    /* storage refused: the in-memory preference still clears */
+  }
+  apply();
+}
+
 function readSegments() {
   if (typeof window === "undefined" || typeof window.getWindowSegments !== "function") return [];
   try {
@@ -328,6 +345,7 @@ export function useDualScreen() {
     effectiveUiMode: computed(() => state.effectiveUiMode),
     setMode: setDualScreenMode,
     setDebug: setDualScreenDebug,
+    clearLegacyMode: clearLegacyDuoMode,
     refresh: apply,
   };
 }

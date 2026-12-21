@@ -110,6 +110,27 @@ const dualScreen = useDualScreen();
 setPreviewUiModeProvider(() => settingsStore.config?.REC_PREVIEW_UI_MODE);
 watch(() => settingsStore.config?.REC_PREVIEW_UI_MODE, () => dualScreen.refresh(), { immediate: true });
 
+// ZING-47 review #4: the one-time migration of the legacy LocalLib switch.
+// A stored `on` becomes the MANUAL dual-pane choice -- the new template card
+// says it out loud instead of the Auto hint pretending a detection happened.
+// A stored `off` keeps its veto until an explicit template pick clears it (the
+// settings page calls clearLegacyMode on every selection), so the historic
+// exit survives the upgrade but never becomes permanent.
+const LEGACY_DUO_MIGRATED_KEY = "zinglib.duoModeMigrated";
+watch(
+  () => [settingsStore.config?.REC_PREVIEW_UI_MODE, dualScreen.state.mode],
+  ([mode, legacy]) => {
+    if (!mode || legacy !== "on") return;
+    let migrated = false;
+    try { migrated = localStorage.getItem(LEGACY_DUO_MIGRATED_KEY) === "1"; } catch (_e) { /* no storage */ }
+    if (migrated) return;
+    try { localStorage.setItem(LEGACY_DUO_MIGRATED_KEY, "1"); } catch (_e) { /* no storage */ }
+    settingsStore.config.REC_PREVIEW_UI_MODE = "duo";
+    dualScreen.clearLegacyMode();
+  },
+  { immediate: true },
+);
+
 // The shell, not the page, owns the sidebar gesture -- so the toolbox, the XP map
 // and the settings pages all behave like the feed does. The reader hides the whole
 // chrome, and the recovery screen has no sidebar, so both opt out: there the swipe

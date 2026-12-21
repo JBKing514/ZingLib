@@ -794,67 +794,44 @@ html.duo-active .home-sort-overlay > .home-sort-content {
 
 /* ---------------------------------------------------------------------------
    ZING-34: the shared visual option card primitive (VisualOptionCard.vue).
-
-   One geometry for every schematic picker -- the settings Interaction card
-   (UI template / handedness), the Gallery grid density card and the
-   Dashboard popover's pocket row -- so a later appearance / reader visual
-   rework inherits the same rules. 8px rounded RECTANGLES (the ZING-31 button
-   contract, never a pill); every colour is a theme variable (on-surface
-   tints at rest, primary border + tinted surface + highlighted title when
-   selected), so light / dark / OLED / private modes and every palette adapt
-   without a single hardcoded hue. The full variant keeps the ~96px card
-   height / ~48px illustration band the issue asks for; the pocket variant is
-   the same language shrunk for the ~300-340px popover.
+   ZING-36 visual finish: rows are COMPACT LEFT-ALIGNED FLEX WRAPS, not
+   full-width stretched grids -- every settings-page row (General interaction /
+   density / theme modes, Reader mode / direction / fit / spread) packs its
+   uniformly sized cards at the row's left edge and wraps on narrow screens
+   without a single pixel of horizontal overflow. The Dashboard popover keeps
+   its five-across pocket grid (the panel is narrow by design). 8px rounded
+   RECTANGLES (the ZING-31 contract, never a pill); every colour is a theme
+   variable so light / dark / OLED / private modes adapt without a hardcoded
+   hue. Five explicit states: default (soft visible border + whisper tint),
+   hover (slightly brighter, selected hover keeps its primary tint), selected
+   (primary border + tint + primary icon + bold title), disabled (dimmed, no
+   hover feedback), keyboard focus (2px primary ring).
    --------------------------------------------------------------------------- */
 .vo-card-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 10px;
 }
 
-.vo-card-row--hand {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.vo-card-row--density {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+/* Duo: the settings content spans BOTH panels, so a long card row must wrap
+   before the hinge band instead of crossing it (the flex wrap keeps the
+   compact left-aligned language; groups of 4 or fewer stay on one line). */
+html.duo-active .vo-card-row {
+  max-width: calc(50% - 48px);
 }
 
 /* The popover row stays five-across even on a phone: the pocket cards are
    narrow by design and the 390x844 viewport must show zero horizontal
    overflow. */
 .vo-card-row--pocket {
+  display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
 
-/* Narrow screens fold the wide rows: the four UI-template cards become a
-   2x2 grid and the five density cards three-across, both without a single
-   pixel of horizontal scroll. */
+/* The popover row keeps its five-across geometry on a phone as well. */
 @media (max-width: 599px) {
-  .vo-card-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  /* The density row folds 3+2 (user review round 2: the plain 3-across fold
-     left the second line hugging the left edge). Six EQUAL tracks keep every
-     card the same width on both lines, and starting the fourth card at track
-     2 centers the two leftover cards mathematically with zero overflow. */
-  .vo-card-row--density {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .vo-card-row--density > .vo-card {
-    grid-column: span 2;
-  }
-
-  .vo-card-row--density > .vo-card:nth-child(4) {
-    grid-column: 2 / span 2;
-  }
-
-  /* The popover row keeps its five-across geometry on a phone as well: its
-     cards are pocket-sized by design, and the media query above would
-     otherwise fold them 2-up and wrap the row into three lines. */
   .vo-card-row--pocket {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
@@ -867,28 +844,42 @@ html.duo-active .home-sort-overlay > .home-sort-content {
   justify-content: center;
   gap: 6px;
   min-width: 0;
-  padding: 10px 8px;
+  padding: 12px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
   border-radius: 8px;
-  background: rgba(var(--v-theme-on-surface), 0.05);
+  background: rgba(var(--v-theme-on-surface), 0.04);
   color: rgba(var(--v-theme-on-surface), 0.78);
   cursor: pointer;
   font: inherit;
   text-align: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.vo-card:hover {
-  background: rgba(var(--v-theme-on-surface), 0.1);
+/* Hover: border and tint brighten slightly -- never on a disabled card. */
+.vo-card:hover:not(:disabled) {
+  border-color: rgba(var(--v-theme-on-surface), 0.26);
+  background: rgba(var(--v-theme-on-surface), 0.08);
 }
 
+/* Keyboard focus: a clear primary ring on every surface. */
 .vo-card:focus-visible {
   outline: 2px solid rgb(var(--v-theme-primary));
   outline-offset: 2px;
 }
 
 .vo-card.is-selected {
-  background: rgba(var(--v-theme-primary), 0.16);
-  border-color: rgba(var(--v-theme-primary), 0.55);
+  background: rgba(var(--v-theme-primary), 0.14);
+  border-color: rgba(var(--v-theme-primary), 0.8);
+  color: rgb(var(--v-theme-primary));
+}
+
+/* A selected card keeps its primary identity under hover (no grey fallback). */
+.vo-card.is-selected:hover:not(:disabled) {
+  background: rgba(var(--v-theme-primary), 0.2);
+  border-color: rgba(var(--v-theme-primary), 0.9);
+}
+
+.vo-card.is-selected .vo-card-art {
   color: rgb(var(--v-theme-primary));
 }
 
@@ -897,13 +888,15 @@ html.duo-active .home-sort-overlay > .home-sort-content {
   font-weight: 600;
 }
 
-/* The full variant carries the issue's compact envelope: ~88-104px per card
-   WITH the 48px illustration band and the two label lines inside it, so the
-   padding / gaps stay tighter than the base card's fallback values. */
+/* The full variant: one uniform compact card per group -- 124px wide (inside
+   the 116-132px finish band), 12px padding around the illustration AND the
+   label lines, >=44x44 touch area everywhere. */
 .vo-card--full {
-  min-height: 88px;
-  padding: 8px 6px;
-  gap: 4px;
+  flex: 0 0 auto;
+  width: 132px;
+  min-height: 104px;
+  padding: 12px;
+  gap: 8px;
 }
 
 .vo-card-art {
@@ -923,7 +916,7 @@ html.duo-active .home-sort-overlay > .home-sort-content {
 
 .vo-card-title {
   max-width: 100%;
-  font-size: 12.5px;
+  font-size: 11.5px;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
@@ -965,14 +958,16 @@ html.duo-active .home-sort-overlay > .home-sort-content {
    inline :style bindings from `getPresetPreviewColors`, so this block itself
    carries no hardcoded hue.
    --------------------------------------------------------------------------- */
-.vo-card-row--theme {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 /* The mini-window schematic needs a taller art band so the window reads as a
    window; the whole card still lands inside the issue's 100-116px envelope. */
 .vo-card-row--theme .vo-card {
   min-height: 104px;
+}
+
+/* The theme-mode previews paint a whole mini UI, so their group runs a wider
+   card than the plain schematic groups (same group, same width). */
+.vo-card-row--theme .vo-card--full {
+  width: 148px;
 }
 
 .vo-card-row--theme .vo-card-art > svg {
@@ -1136,32 +1131,19 @@ html.duo-active .home-sort-overlay > .home-sort-content {
 
 /* ---------------------------------------------------------------------------
    ZING-36: the reader settings visual cards -- the four core layout pickers
-   (mode / direction / fit / spread) ride the SAME .vo-card primitive, and
-   the five wheel controls collapse into ONE full-row entry button that opens
-   the empty-reader wheel-tuning mode. Deliberately placed AFTER the narrow-
-   screen fold block above: `.vo-card-row` folds to 2 columns at <=599px, and
-   these modifiers (same specificity, later source order) must win so the
-   2-card rows stay 2-across and the 3-card fit row stays 3-across at
-   390x844 -- every track is minmax(0, 1fr), so zero horizontal overflow.
+   (mode / direction / fit / spread) ride the SAME compact flex `.vo-card-row`
+   primitive as every other settings row, and the five wheel controls collapse
+   into ONE full-row entry button that opens the empty-reader wheel-tuning
+   mode. The locked-card state lives in the five-state block below.
    --------------------------------------------------------------------------- */
-.vo-card-row--reader-duo {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.vo-card-row--reader-trio {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
 
 /* A locked card (the direction row while the reader mode is continuous):
    dimmed, unclickable and unfocusable -- the native disabled attribute on
    the button carries the behaviour, this class carries the read. */
-.vo-card.is-disabled {
-  opacity: 0.5;
+.vo-card.is-disabled,
+.vo-card:disabled {
+  opacity: 0.45;
   cursor: not-allowed;
-}
-
-.vo-card.is-disabled:hover {
-  background: rgba(var(--v-theme-on-surface), 0.05);
 }
 
 /* The full-row entry button: identical border / radius / tint language as

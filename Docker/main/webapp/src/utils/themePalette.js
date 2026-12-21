@@ -529,8 +529,14 @@ export function resolveThemeAppearance(config = {}, options = {}) {
  * `system` carries both halves plus the shared frame.
  */
 export const THEME_MODE_PREVIEWS = Object.freeze({
-  light: Object.freeze({ frame: "#cbd5e1", bg: "#ffffff", sidebar: "#ffffff", topbar: "#e2e8f0", cell: "#dfe7f1", cellAlt: "#eef2f7" }),
-  dark: Object.freeze({ frame: "#64748b", bg: "#0f172a", sidebar: "#1e293b", topbar: "#334155", cell: "#3f4b5e", cellAlt: "#2c3a4d" }),
+  // ZING-36 visual finish: the three mode previews must read as LIGHT / DARK /
+  // SPLIT at a glance even on a foreign background. Light keeps a true white
+  // canvas but a clearly grey sidebar and visible blue-grey cells (the old
+  // white-on-white sidebar vanished), framed by a mid-slate border so the
+  // white window pops on dark / OLED surfaces; dark goes deeper than the app's
+  // own dark with low-luminance chrome and a frame that still shows on light.
+  light: Object.freeze({ frame: "#8fa3b8", bg: "#ffffff", sidebar: "#d7dee8", topbar: "#eef2f7", cell: "#b9c6d8", cellAlt: "#cdd7e4" }),
+  dark: Object.freeze({ frame: "#5b6b82", bg: "#0b1220", sidebar: "#16202e", topbar: "#1f2c3d", cell: "#26344a", cellAlt: "#1d2939" }),
   system: Object.freeze({ frame: "#94a3b8" }),
 });
 

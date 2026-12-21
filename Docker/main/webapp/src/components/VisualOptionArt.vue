@@ -14,8 +14,8 @@
   >
     <!-- UI template: auto -- dashed frame + corner brackets + AUTO -->
     <template v-if="name === 'ui-auto'">
-      <rect x="18" y="10" width="60" height="44" rx="6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5" opacity="0.85" />
-      <g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" opacity="0.95">
+      <rect x="8" y="6" width="80" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5" opacity="0.85" />
+      <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.95">
         <path d="M32 22 v-6 h7" />
         <path d="M64 22 v-6 h-7" />
         <path d="M32 42 v6 h7" />
@@ -24,18 +24,19 @@
       <text x="48" y="36.5" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor" letter-spacing="1.5">AUTO</text>
     </template>
 
-    <!-- UI template: phone -- portrait phone frame + full-screen preview -->
+    <!-- UI template: phone -- ZING-36 visual finish: a ~9:16 portrait handset
+         (27x48, rx 4.5), full and legible instead of a narrow remote. -->
     <template v-else-if="name === 'ui-phone'">
-      <rect x="37" y="6" width="22" height="46" rx="5" fill="none" stroke="currentColor" stroke-width="2.5" />
-      <rect x="40.5" y="10" width="15" height="30" rx="2" fill="currentColor" opacity="0.5" />
-      <rect x="40.5" y="43" width="15" height="2.6" rx="1.3" fill="currentColor" opacity="0.85" />
-      <rect x="40.5" y="47" width="9" height="2.6" rx="1.3" fill="currentColor" opacity="0.5" />
+      <rect x="34.5" y="8" width="27" height="48" rx="4.5" fill="none" stroke="currentColor" stroke-width="2" />
+      <rect x="37.5" y="12" width="21" height="32" rx="2" fill="currentColor" opacity="0.45" />
+      <rect x="37.5" y="47" width="21" height="2.6" rx="1.3" fill="currentColor" opacity="0.85" />
+      <rect x="37.5" y="51" width="12" height="2.6" rx="1.3" fill="currentColor" opacity="0.5" />
     </template>
 
     <!-- UI template: tablet -- landscape list grid + right parallel drawer -->
     <template v-else-if="name === 'ui-tablet'">
-      <rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2.5" />
-      <g fill="currentColor" opacity="0.4">
+      <rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2" />
+      <g fill="currentColor" opacity="0.45">
         <rect x="16" y="16" width="10" height="9" rx="1.5" />
         <rect x="30" y="16" width="10" height="9" rx="1.5" />
         <rect x="44" y="16" width="10" height="9" rx="1.5" />
@@ -46,14 +47,14 @@
         <rect x="30" y="44" width="10" height="6" rx="1.5" />
         <rect x="44" y="44" width="10" height="6" rx="1.5" />
       </g>
-      <rect x="58" y="14" width="24" height="36" rx="3" fill="currentColor" opacity="0.55" />
+      <rect x="58" y="14" width="24" height="36" rx="3" fill="currentColor" opacity="0.45" />
       <rect x="62" y="42" width="16" height="3" rx="1.5" fill="currentColor" opacity="0.95" />
     </template>
 
     <!-- UI template: desktop -- landscape frame + outer grid + centred hover window -->
     <template v-else-if="name === 'ui-desktop'">
-      <rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2.5" />
-      <g fill="currentColor" opacity="0.35">
+      <rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2" />
+      <g fill="currentColor" opacity="0.45">
         <rect x="15" y="16" width="12" height="9" rx="1.5" />
         <rect x="69" y="16" width="12" height="9" rx="1.5" />
         <rect x="15" y="29" width="12" height="9" rx="1.5" />
@@ -61,7 +62,7 @@
         <rect x="15" y="42" width="12" height="6" rx="1.5" />
         <rect x="69" y="42" width="12" height="6" rx="1.5" />
       </g>
-      <rect x="31" y="14" width="34" height="36" rx="3.5" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="2.2" />
+      <rect x="31" y="14" width="34" height="36" rx="3" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="2" />
       <rect x="36" y="19" width="24" height="19" rx="2" fill="currentColor" opacity="0.45" />
       <rect x="36" y="42" width="18" height="3" rx="1.5" fill="currentColor" opacity="0.95" />
     </template>
@@ -71,8 +72,8 @@
          left-handed card mirrors the exact same group across x=48. -->
     <template v-else-if="name === 'hand-right' || name === 'hand-left'">
       <g :transform="name === 'hand-left' ? 'scale(-1, 1) translate(-96, 0)' : undefined">
-        <rect x="25" y="5" width="40" height="66" rx="6.5" fill="none" stroke="currentColor" stroke-width="2.8" />
-        <g fill="currentColor" opacity="0.22">
+        <rect x="25" y="5" width="40" height="66" rx="6.5" fill="none" stroke="currentColor" stroke-width="2" />
+        <g fill="currentColor" opacity="0.3">
           <rect x="30.5" y="11.5" width="12.5" height="12.5" rx="2" />
           <rect x="47" y="11.5" width="12.5" height="12.5" rx="2" />
           <rect x="30.5" y="28" width="12.5" height="12.5" rx="2" />
@@ -83,13 +84,13 @@
         <path
           d="M65 23 C74 28 79 39 79 54 C79 68 74 78 67 84 L67 90 A2 2 0 0 1 65 92 H47 A2 2 0 0 1 45 90 L45 82 C39 79.5 35.5 75.5 34 71 H58.5 A6.5 6.5 0 0 0 65 64.5 V59 C63 54 59.5 51 54.5 48.5 C49.5 46 46.5 43.5 46.2 39.8 C46 35.8 49.5 33.2 53.8 34.4 C61 36.4 67.5 42 71.5 48.5"
           fill="currentColor"
-          fill-opacity="0.24"
+          fill-opacity="0.3"
           stroke="currentColor"
-          stroke-width="2.8"
+          stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
         />
-        <g fill="currentColor" fill-opacity="0.40" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round">
+        <g fill="currentColor" fill-opacity="0.45" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
           <path d="M25 17 H20.5 A3.6 3.6 0 0 0 20.5 24.2 H25 Z" />
           <path d="M25 27 H19 A3.7 3.7 0 0 0 19 34.4 H25 Z" />
           <path d="M25 37 H20 A3.6 3.6 0 0 0 20 44.2 H25 Z" />
@@ -99,7 +100,7 @@
           d="M34 42 C35.5 30 44 24.5 54 26"
           fill="none"
           stroke="currentColor"
-          stroke-width="2.6"
+          stroke-width="2"
           stroke-linecap="round"
           stroke-dasharray="4.5 4"
           opacity="0.92"
@@ -107,59 +108,78 @@
       </g>
     </template>
 
+    <!-- ZING-36 visual finish: the five density schematics share ONE canvas
+         (80x52, rx 5) so density reads as quantity / size / spacing, never as
+         a different canvas. roomy 2x2 wide gaps, standard 3x3 medium,
+         compact 4x4 tight, custom three slider rows, auto the dashed frame. -->
     <!-- Grid density: auto -- dashed frame + AUTO -->
     <template v-else-if="name === 'grid-auto'">
-      <rect x="18" y="10" width="60" height="44" rx="6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5" opacity="0.85" />
+      <rect x="8" y="6" width="80" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5" opacity="0.85" />
       <text x="48" y="36.5" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor" letter-spacing="1.5">AUTO</text>
     </template>
 
-    <!-- Grid density: roomy -- 2x2 large cells -->
+    <!-- Grid density: roomy -- 2x2 large cells + wide spacing -->
     <template v-else-if="name === 'grid-roomy'">
-      <g fill="currentColor" opacity="0.5">
-        <rect x="20" y="14" width="24" height="18" rx="3" />
-        <rect x="52" y="14" width="24" height="18" rx="3" />
-        <rect x="20" y="36" width="24" height="18" rx="3" />
-        <rect x="52" y="36" width="24" height="18" rx="3" />
+      <rect x="8" y="6" width="80" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <g fill="currentColor" opacity="0.45">
+        <rect x="16" y="12" width="26" height="16" rx="2" />
+        <rect x="54" y="12" width="26" height="16" rx="2" />
+        <rect x="16" y="36" width="26" height="16" rx="2" />
+        <rect x="54" y="36" width="26" height="16" rx="2" />
       </g>
     </template>
 
-    <!-- Grid density: standard -- 3x2 medium cells -->
+    <!-- Grid density: standard -- 3x3 medium cells + medium spacing -->
     <template v-else-if="name === 'grid-standard'">
-      <g fill="currentColor" opacity="0.5">
-        <rect x="15" y="16" width="18" height="16" rx="2.5" />
-        <rect x="39" y="16" width="18" height="16" rx="2.5" />
-        <rect x="63" y="16" width="18" height="16" rx="2.5" />
-        <rect x="15" y="36" width="18" height="16" rx="2.5" />
-        <rect x="39" y="36" width="18" height="16" rx="2.5" />
-        <rect x="63" y="36" width="18" height="16" rx="2.5" />
+      <rect x="8" y="6" width="80" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <g fill="currentColor" opacity="0.45">
+        <rect x="15" y="10" width="18" height="12" rx="2" />
+        <rect x="39" y="10" width="18" height="12" rx="2" />
+        <rect x="63" y="10" width="18" height="12" rx="2" />
+        <rect x="15" y="26" width="18" height="12" rx="2" />
+        <rect x="39" y="26" width="18" height="12" rx="2" />
+        <rect x="63" y="26" width="18" height="12" rx="2" />
+        <rect x="15" y="42" width="18" height="12" rx="2" />
+        <rect x="39" y="42" width="18" height="12" rx="2" />
+        <rect x="63" y="42" width="18" height="12" rx="2" />
       </g>
     </template>
 
-    <!-- Grid density: compact -- 4x2 small cells -->
+    <!-- Grid density: compact -- 4x4 small cells + tight spacing -->
     <template v-else-if="name === 'grid-compact'">
-      <g fill="currentColor" opacity="0.5">
-        <rect x="12" y="16" width="14" height="14" rx="2" />
-        <rect x="31" y="16" width="14" height="14" rx="2" />
-        <rect x="50" y="16" width="14" height="14" rx="2" />
-        <rect x="69" y="16" width="14" height="14" rx="2" />
-        <rect x="12" y="36" width="14" height="14" rx="2" />
-        <rect x="31" y="36" width="14" height="14" rx="2" />
-        <rect x="50" y="36" width="14" height="14" rx="2" />
-        <rect x="69" y="36" width="14" height="14" rx="2" />
+      <rect x="8" y="6" width="80" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <g fill="currentColor" opacity="0.45">
+        <rect x="14.5" y="9.5" width="13" height="9" rx="2" />
+        <rect x="32.5" y="9.5" width="13" height="9" rx="2" />
+        <rect x="50.5" y="9.5" width="13" height="9" rx="2" />
+        <rect x="68.5" y="9.5" width="13" height="9" rx="2" />
+        <rect x="14.5" y="21.5" width="13" height="9" rx="2" />
+        <rect x="32.5" y="21.5" width="13" height="9" rx="2" />
+        <rect x="50.5" y="21.5" width="13" height="9" rx="2" />
+        <rect x="68.5" y="21.5" width="13" height="9" rx="2" />
+        <rect x="14.5" y="33.5" width="13" height="9" rx="2" />
+        <rect x="32.5" y="33.5" width="13" height="9" rx="2" />
+        <rect x="50.5" y="33.5" width="13" height="9" rx="2" />
+        <rect x="68.5" y="33.5" width="13" height="9" rx="2" />
+        <rect x="14.5" y="45.5" width="13" height="9" rx="2" />
+        <rect x="32.5" y="45.5" width="13" height="9" rx="2" />
+        <rect x="50.5" y="45.5" width="13" height="9" rx="2" />
+        <rect x="68.5" y="45.5" width="13" height="9" rx="2" />
       </g>
     </template>
 
     <!-- Grid density: custom -- three horizontal slider rows -->
     <template v-else-if="name === 'grid-custom'">
-      <g stroke="currentColor" stroke-width="2.5" stroke-linecap="round" opacity="0.45">
-        <path d="M16 20 H80" />
-        <path d="M16 32 H80" />
-        <path d="M16 44 H80" />
+      <rect x="8" y="6" width="80" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <g stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.45">
+        <path d="M18 20 H78" />
+        <path d="M18 32 H78" />
+        <path d="M18 44 H78" />
       </g>
       <g fill="currentColor" opacity="0.95">
-        <circle cx="38" cy="20" r="5" />
-        <circle cx="62" cy="32" r="5" />
-        <circle cx="46" cy="44" r="5" />
+        <circle cx="38" cy="20" r="4.5" />
+        <circle cx="62" cy="32" r="4.5" />
+        <circle cx="46" cy="44" r="4.5" />
       </g>
     </template>
 
@@ -170,16 +190,16 @@
          built-in default for the branch. Window = frame + top bar + sidebar +
          gallery grid cells; `theme-system` splits one window light/dark. -->
     <template v-else-if="name === 'theme-light' || name === 'theme-dark'">
-      <rect x="4" y="6" width="88" height="52" rx="6" :fill="pv(name).bg" :stroke="pv(name).frame" stroke-width="2" />
+      <rect x="4" y="6" width="88" height="52" rx="5" :fill="pv(name).bg" :stroke="pv(name).frame" stroke-width="2" />
       <rect x="7" y="9" width="82" height="9" rx="3" :fill="pv(name).topbar" />
-      <rect x="7" y="21" width="20" height="34" rx="3" :fill="pv(name).sidebar" :stroke="pv(name).frame" stroke-width="0.75" opacity="0.9" />
+      <rect x="7" y="21" width="20" height="34" rx="3" :fill="pv(name).sidebar" :stroke="pv(name).frame" stroke-width="1.5" opacity="0.9" />
       <g :fill="pv(name).cell">
-        <rect x="31" y="21" width="17" height="15" rx="3" />
-        <rect x="52" y="21" width="17" height="15" rx="3" />
-        <rect x="73" y="21" width="13" height="15" rx="3" />
-        <rect x="31" y="40" width="17" height="15" rx="3" />
-        <rect x="52" y="40" width="17" height="15" rx="3" />
-        <rect x="73" y="40" width="13" height="15" rx="3" />
+        <rect x="31" y="21" width="17" height="15" rx="2" />
+        <rect x="52" y="21" width="17" height="15" rx="2" />
+        <rect x="73" y="21" width="13" height="15" rx="2" />
+        <rect x="31" y="40" width="17" height="15" rx="2" />
+        <rect x="52" y="40" width="17" height="15" rx="2" />
+        <rect x="73" y="40" width="13" height="15" rx="2" />
       </g>
     </template>
 
@@ -194,27 +214,27 @@
       <path d="M48 6 H86 A6 6 0 0 1 92 12 V52 A6 6 0 0 1 86 58 H48 Z" :fill="modeDark.bg" />
       <path d="M48 9 H10 A3 3 0 0 0 7 12 V15 A3 3 0 0 0 10 18 H48 Z" :fill="modeLight.topbar" />
       <path d="M48 9 H86 A3 3 0 0 1 89 12 V15 A3 3 0 0 1 86 18 H48 Z" :fill="modeDark.topbar" />
-      <rect x="7" y="21" width="18" height="34" rx="3" :fill="modeLight.sidebar" :stroke="modeLight.frame" stroke-width="0.75" opacity="0.9" />
+      <rect x="7" y="21" width="18" height="34" rx="3" :fill="modeLight.sidebar" :stroke="modeLight.frame" stroke-width="1.5" opacity="0.9" />
       <g :fill="modeLight.cell">
-        <rect x="29" y="21" width="16" height="15" rx="3" />
-        <rect x="29" y="40" width="16" height="15" rx="3" />
+        <rect x="29" y="21" width="16" height="15" rx="2" />
+        <rect x="29" y="40" width="16" height="15" rx="2" />
       </g>
       <g :fill="modeDark.cell">
-        <rect x="51" y="21" width="16" height="15" rx="3" />
-        <rect x="71" y="21" width="17" height="15" rx="3" />
-        <rect x="51" y="40" width="16" height="15" rx="3" />
-        <rect x="71" y="40" width="17" height="15" rx="3" />
+        <rect x="51" y="21" width="16" height="15" rx="2" />
+        <rect x="71" y="21" width="17" height="15" rx="2" />
+        <rect x="51" y="40" width="16" height="15" rx="2" />
+        <rect x="71" y="40" width="17" height="15" rx="2" />
       </g>
       <line x1="48" y1="6" x2="48" y2="58" :stroke="pv(name).frame" stroke-width="1.5" />
-      <rect x="4" y="6" width="88" height="52" rx="6" fill="none" :stroke="pv(name).frame" stroke-width="2" />
+      <rect x="4" y="6" width="88" height="52" rx="5" fill="none" :stroke="pv(name).frame" stroke-width="2" />
     </template>
 
     <!-- ZING-36 reader mode: paged -- ONE page frame with a turn arrow on
          either side: the page flips, it does not flow. -->
     <template v-else-if="name === 'reader-mode-paged'">
-      <rect x="38" y="8" width="20" height="48" rx="3" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="2.2" />
-      <line x1="48" y1="13" x2="48" y2="51" stroke="currentColor" stroke-width="1" opacity="0.4" />
-      <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+      <rect x="31" y="9" width="34" height="46" rx="3" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="2" />
+      <line x1="48" y1="13" x2="48" y2="51" stroke="currentColor" stroke-width="1.5" opacity="0.4" />
+      <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
         <path d="M27 25 L17 32 L27 39" />
         <path d="M69 25 L79 32 L69 39" />
       </g>
@@ -228,7 +248,7 @@
         <rect x="26" y="24" width="34" height="14" rx="3" opacity="0.3" />
         <rect x="26" y="42" width="34" height="14" rx="3" opacity="0.18" />
       </g>
-      <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+      <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
         <path d="M74 46 V20" />
         <path d="M68 27 L74 19 L80 27" />
       </g>
@@ -237,7 +257,7 @@
     <!-- ZING-36 reader direction: LTR -- pages numbered 1 | 2 in reading
          order with a right-pointing arrow below them. -->
     <template v-else-if="name === 'reader-dir-ltr'">
-      <g fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="2">
+      <g fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="2">
         <rect x="16" y="8" width="28" height="38" rx="3" />
         <rect x="52" y="8" width="28" height="38" rx="3" />
       </g>
@@ -245,7 +265,7 @@
         <text x="30" y="32">1</text>
         <text x="66" y="32">2</text>
       </g>
-      <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+      <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
         <path d="M22 56 H70" />
         <path d="M63 50 L71 56 L63 62" />
       </g>
@@ -254,7 +274,7 @@
     <!-- ZING-36 reader direction: RTL -- the SAME two pages numbered 2 | 1
          (the later page leads on the left) with a left-pointing arrow. -->
     <template v-else-if="name === 'reader-dir-rtl'">
-      <g fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="2">
+      <g fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="2">
         <rect x="16" y="8" width="28" height="38" rx="3" />
         <rect x="52" y="8" width="28" height="38" rx="3" />
       </g>
@@ -262,7 +282,7 @@
         <text x="30" y="32">2</text>
         <text x="66" y="32">1</text>
       </g>
-      <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+      <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
         <path d="M74 56 H26" />
         <path d="M33 50 L25 56 L33 62" />
       </g>
@@ -271,53 +291,53 @@
     <!-- ZING-36 image fit: contain -- a SMALL complete page centred inside
          the frame: every pixel visible, letterboxed on every side. -->
     <template v-else-if="name === 'reader-fit-contain'">
-      <rect x="10" y="8" width="76" height="48" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
-      <rect x="37" y="16" width="22" height="32" rx="2.5" fill="currentColor" fill-opacity="0.4" stroke="currentColor" stroke-width="1.6" />
+      <rect x="24" y="6" width="48" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <rect x="36" y="16" width="24" height="32" rx="3" fill="currentColor" fill-opacity="0.45" stroke="currentColor" stroke-width="1.5" />
     </template>
 
     <!-- ZING-36 image fit: width -- the page spreads edge to edge sideways
          (double-headed horizontal arrow): width fills, height may crop. -->
     <template v-else-if="name === 'reader-fit-width'">
-      <rect x="10" y="8" width="76" height="48" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
-      <rect x="14" y="14" width="68" height="30" rx="2.5" fill="currentColor" fill-opacity="0.4" stroke="currentColor" stroke-width="1.6" />
-      <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
-        <path d="M20 54 H76" />
-        <path d="M27 48 L19 54 L27 60" />
-        <path d="M69 48 L77 54 L69 60" />
+      <rect x="24" y="6" width="48" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <rect x="25" y="16" width="46" height="28" rx="3" fill="currentColor" fill-opacity="0.45" stroke="currentColor" stroke-width="1.5" />
+      <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.95">
+        <path d="M34 30 H62" />
+        <path d="M40 25 L33 30 L40 35" />
+        <path d="M56 25 L63 30 L56 35" />
       </g>
     </template>
 
     <!-- ZING-36 image fit: height -- the page spreads edge to edge vertically
          (double-headed vertical arrow): height fills, width may crop. -->
     <template v-else-if="name === 'reader-fit-height'">
-      <rect x="10" y="8" width="76" height="48" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
-      <rect x="30" y="10" width="30" height="44" rx="2.5" fill="currentColor" fill-opacity="0.4" stroke="currentColor" stroke-width="1.6" />
-      <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
-        <path d="M72 14 V50" />
-        <path d="M66 21 L72 13 L78 21" />
-        <path d="M66 43 L72 51 L78 43" />
+      <rect x="24" y="6" width="48" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <rect x="34" y="7" width="28" height="50" rx="3" fill="currentColor" fill-opacity="0.45" stroke="currentColor" stroke-width="1.5" />
+      <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.95">
+        <path d="M48 15 V49" />
+        <path d="M43 22 L48 15 L53 22" />
+        <path d="M43 42 L48 49 L53 42" />
       </g>
     </template>
 
     <!-- ZING-36 spread mode: single -- a landscape screen holding ONE centred
          page. -->
     <template v-else-if="name === 'reader-spread-single'">
-      <rect x="10" y="12" width="76" height="40" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
-      <rect x="38" y="16" width="20" height="32" rx="2.5" fill="currentColor" fill-opacity="0.4" stroke="currentColor" stroke-width="1.6" />
+      <rect x="10" y="12" width="76" height="40" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <rect x="33" y="14" width="30" height="36" rx="3" fill="currentColor" fill-opacity="0.45" stroke="currentColor" stroke-width="1.5" />
       <text x="48" y="37" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">1</text>
     </template>
 
     <!-- ZING-36 spread mode: double -- the SAME landscape screen holding TWO
          pages side by side (1 | 2). -->
     <template v-else-if="name === 'reader-spread-double'">
-      <rect x="10" y="12" width="76" height="40" rx="4" fill="none" stroke="currentColor" stroke-width="2" opacity="0.55" />
-      <g fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.6">
-        <rect x="18" y="16" width="28" height="32" rx="2.5" />
-        <rect x="50" y="16" width="28" height="32" rx="2.5" />
+      <rect x="10" y="12" width="76" height="40" rx="5" fill="none" stroke="currentColor" stroke-width="2" opacity="0.85" />
+      <g fill="currentColor" fill-opacity="0.45" stroke="currentColor" stroke-width="1.5">
+        <rect x="19" y="14" width="26" height="34" rx="3" />
+        <rect x="51" y="14" width="26" height="34" rx="3" />
       </g>
       <g fill="currentColor" font-size="14" font-weight="700" text-anchor="middle">
-        <text x="32" y="37">1</text>
-        <text x="64" y="37">2</text>
+        <text x="32" y="36">1</text>
+        <text x="64" y="36">2</text>
       </g>
     </template>
   </svg>

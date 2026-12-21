@@ -11,7 +11,7 @@
          the reader mode is continuous (the reader forces ltr there anyway):
          dimmed, unclickable cards plus the retained lock hint. -->
     <div class="text-body-2 font-weight-medium mb-2">{{ t("settings.reader.mode") }}</div>
-    <div class="vo-card-row vo-card-row--reader-duo" role="radiogroup" :aria-label="t('settings.reader.mode')">
+    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.reader.mode')">
       <VisualOptionCard
         v-for="opt in modeCards"
         :key="opt.value"
@@ -23,7 +23,7 @@
     </div>
 
     <div class="text-body-2 font-weight-medium mt-4 mb-2">{{ t("settings.reader.direction") }}</div>
-    <div class="vo-card-row vo-card-row--reader-duo" role="radiogroup" :aria-label="t('settings.reader.direction')">
+    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.reader.direction')">
       <VisualOptionCard
         v-for="opt in directionCards"
         :key="opt.value"
@@ -41,7 +41,7 @@
     <div class="text-body-2 font-weight-medium mt-4 mb-2">{{ t("settings.reader.fit_mode") }}</div>
     <!-- Strictly the THREE real enum values (contain / width / height): no
          crop-to-fill fourth mode. -->
-    <div class="vo-card-row vo-card-row--reader-trio" role="radiogroup" :aria-label="t('settings.reader.fit_mode')">
+    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.reader.fit_mode')">
       <VisualOptionCard
         v-for="opt in fitCards"
         :key="opt.value"
@@ -53,7 +53,7 @@
     </div>
 
     <div class="text-body-2 font-weight-medium mt-4 mb-2">{{ t("settings.reader.spread_mode") }}</div>
-    <div class="vo-card-row vo-card-row--reader-duo" role="radiogroup" :aria-label="t('settings.reader.spread_mode')">
+    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.reader.spread_mode')">
       <VisualOptionCard
         v-for="opt in spreadCards"
         :key="opt.value"

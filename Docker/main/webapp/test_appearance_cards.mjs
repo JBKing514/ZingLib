@@ -212,7 +212,10 @@ test("the shared primitives carry the mode schematics and the palette passthroug
 
 test("the shared CSS gives the new rows 8px geometry without hardcoded hues", () => {
   const css = read("./src/styles/app.css");
-  assert.match(css, /\.vo-card-row--theme \{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+  // ZING-36: the theme row rides the compact flex primitive like every other
+  // row; only its cards run wider (the mini-window preview needs the room).
+  assert.match(css, /\.vo-card-row--theme \.vo-card--full \{\s*width: 148px;/);
+  assert.doesNotMatch(css, /\.vo-card-row--theme \{\s*grid-template-columns/);
   assert.match(css, /\.vo-card-row--theme \.vo-card \{\s*min-height: 104px;/, "the 100-116px envelope");
   const block = css.slice(css.indexOf(".palette-card-row {"));
   assert.match(block, /\.palette-card \{[\s\S]*?border-radius: 8px/, "8px rectangle, never a pill");
@@ -274,7 +277,7 @@ test("the AB round fixes land: pv fallback, nested swatches, unified system fram
   const sysAt = art.indexOf("name === 'theme-system'");
   const sys = art.slice(sysAt, art.indexOf("</template>", sysAt));
   assert.ok(sysAt > 0, "the theme-system branch exists");
-  assert.match(sys, /<rect x="4" y="6" width="88" height="52" rx="6" fill="none"/, "unified outer frame");
+  assert.match(sys, /<rect x="4" y="6" width="88" height="52" rx="5" fill="none"/, "unified outer frame");
   assert.match(sys, /<line x1="48" y1="6" x2="48" y2="58"/, "straight centre seam");
   assert.equal((sys.match(/modeLight\.sidebar/g) || []).length, 1, "one sidebar, not two");
   assert.doesNotMatch(sys, /rx="6" :fill="modeLight\.bg"/, "no second rounded half-window");

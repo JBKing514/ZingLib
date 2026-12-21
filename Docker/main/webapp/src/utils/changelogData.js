@@ -74,6 +74,10 @@ export const CHANGELOG_RELEASES = [
           zh: "阅读器设置核心选项可视化卡片，5 项轮盘控件收纳为「缩略图轮盘设置」空阅读器实时调校入口",
           en: "Visual cards for the core reader settings; the five wheel controls fold into an empty-reader wheel tuning entry",
         },
+        {
+          zh: "图示选择器视觉收尾：紧凑靠左卡片、五态交互规范与统一画布/描边/圆角",
+          en: "Visual finish for the option cards: compact left-aligned rows, five interaction states, one canvas / stroke / radius ladder",
+        },
       ],
       fixes: [
         {

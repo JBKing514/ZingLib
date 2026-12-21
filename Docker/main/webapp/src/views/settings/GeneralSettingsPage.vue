@@ -229,7 +229,7 @@
     </div>
     <div class="text-caption text-medium-emphasis mt-2">{{ t('settings.interaction.preview_ui_mode.hint') }}</div>
     <div class="text-body-2 font-weight-medium mt-4 mb-2">{{ t('settings.interaction.preview_drawer_side') }}</div>
-    <div class="vo-card-row vo-card-row--hand" role="radiogroup" :aria-label="t('settings.interaction.preview_drawer_side')">
+    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.interaction.preview_drawer_side')">
       <VisualOptionCard
         v-for="opt in handednessCards"
         :key="opt.value"
@@ -258,7 +258,7 @@
          scheme -- and the open state is DERIVED from the linked preference
          record, never from the popover's session flag (which a panel close
          resets), so a restored custom config never shows a collapsed zone. -->
-    <div class="vo-card-row vo-card-row--density" role="radiogroup" :aria-label="t('settings.feed_grid.preset')">
+    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.feed_grid.preset')">
       <VisualOptionCard
         v-for="opt in feedGridPresetCards"
         :key="opt.value"

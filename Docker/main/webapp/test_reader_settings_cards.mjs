@@ -39,10 +39,11 @@ test("the four core pickers render as bound visual card rows", () => {
   assert.match(page, /import VisualOptionCard from "\.\.\/\.\.\/components\/VisualOptionCard\.vue"/);
   assert.match(page, /import \{\s*\n\s*READER_DIRECTION_ART,\s*\n\s*READER_FIT_ART,\s*\n\s*READER_MODE_ART,\s*\n\s*READER_SPREAD_ART,\s*\n\} from "\.\.\/\.\.\/utils\/visualOptionArt"/);
 
-  // One radiogroup per picker: three two-card rows (mode / direction / spread)
-  // and ONE three-card row (fit -- strictly the three real enum values).
-  assert.equal((page.match(/vo-card-row--reader-duo/g) || []).length, 3, "three two-card rows");
-  assert.equal((page.match(/vo-card-row--reader-trio/g) || []).length, 1, "one three-card row");
+  // One radiogroup per picker on the SHARED compact flex row: four rows
+  // (mode / direction / fit / spread -- fit strictly the three real enum
+  // values). ZING-36: the per-group grid modifiers are gone.
+  assert.equal((page.match(/class="vo-card-row" role="radiogroup"/g) || []).length, 4, "four compact radiogroup rows");
+  assert.doesNotMatch(page, /vo-card-row--reader-/);
 
   for (const [cards, value, handler] of [
     ["modeCards", "modeValue", "onModeSelect"],
@@ -73,7 +74,7 @@ test("the direction row locks while the reader mode is continuous", () => {
   assert.match(page, /v-if="modeValue === 'continuous'"[\s\S]*?direction_locked_hint/, "the lock hint stays");
   // The lock is a VISUAL state too: dimmed + not-allowed on the shared card.
   const css = read("./src/styles/app.css");
-  assert.match(css, /\.vo-card\.is-disabled \{\s*\n\s*opacity: 0\.5;\s*\n\s*cursor: not-allowed;\s*\n\}/);
+  assert.match(css, /\.vo-card\.is-disabled,\s*\n\.vo-card:disabled \{\s*\n\s*opacity: 0\.45;\s*\n\s*cursor: not-allowed;\s*\n\}/);
 });
 
 test("the five duplicated wheel controls are gone and the preload count stays", () => {
@@ -133,15 +134,11 @@ test("the wheel entry button carries the arc schematic, title, subtitle and chev
   assert.match(block, /\.vo-entry-card \{[\s\S]*?border-radius: 8px/);
   assert.match(block, /\.vo-entry-card:focus-visible \{[\s\S]*?outline: 2px solid rgb\(var\(--v-theme-primary\)\)/);
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b/, "no hardcoded hue");
-  // The two-card / three-card row modifiers stay equal-width at every size --
-  // and they sit AFTER the narrow-screen fold block so the <=599px
-  // `.vo-card-row` fold cannot collapse them (same specificity, later source).
-  assert.match(css, /\.vo-card-row--reader-duo \{\s*\n\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*\n\}/);
-  assert.match(css, /\.vo-card-row--reader-trio \{\s*\n\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);\s*\n\}/);
-  assert.ok(
-    css.indexOf(".vo-card-row--reader-trio") > css.indexOf("@media (max-width: 599px)"),
-    "the reader row modifiers outrank the phone fold",
-  );
+  // ZING-36: the reader rows ride the SAME compact left-aligned flex wrap as
+  // every other settings row -- uniform 124px cards, wrapping instead of
+  // stretching, zero horizontal overflow at 390x844.
+  assert.match(css, /\.vo-card-row \{\s*\n\s*display: flex;\s*\n\s*flex-wrap: wrap;\s*\n\s*justify-content: flex-start;\s*\n\s*gap: 10px;\s*\n\}/);
+  assert.doesNotMatch(css, /\.vo-card-row--reader-/);
 });
 
 // ---------------------------------------------------------------------------

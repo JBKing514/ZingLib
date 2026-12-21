@@ -18,6 +18,7 @@ import {
   VISUAL_OPTION_ART_NAMES,
 } from "./src/utils/visualOptionArt.js";
 import { FEED_GRID_PRESETS } from "./src/utils/feedGridDensity.js";
+import { THEME_MODE_PREVIEWS } from "./src/utils/themePalette.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -102,9 +103,9 @@ test("the handedness schematic is a COMPLETE hand, mirrored for the left card", 
   // Review round 2 (AB spec, verbatim paths): ONE unified palm + wrist +
   // thumb silhouette (filled AND stroked) grips the bezel -- no detached
   // ellipse or stick wrist -- plus four bezel-hugging fingertips.
-  assert.equal((hand.match(/fill-opacity="0\.24"/g) || []).length, 1, "one unified palm path");
+  assert.equal((hand.match(/fill-opacity="0\.3"/g) || []).length, 1, "one unified palm path");
   assert.match(hand, /<path\s+d="M65 23 C74 28 79 39 79 54/, "palm path starts at the bezel");
-  const tipsAt = hand.indexOf('fill-opacity="0.40"');
+  const tipsAt = hand.indexOf('fill-opacity="0.45"');
   const fingertipGroup = hand.slice(tipsAt, hand.indexOf("</g>", tipsAt));
   assert.equal((fingertipGroup.match(/<path /g) || []).length, 4, "four fingertips");
   // Review round 1 (requirement #3): the dashed thumb-swipe arc lives inside
@@ -116,10 +117,10 @@ test("the handedness schematic is a COMPLETE hand, mirrored for the left card", 
   const desk = art.slice(art.indexOf("name === 'ui-desktop'"), art.indexOf("name === 'hand-right'"));
   assert.match(
     desk,
-    /<rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2\.5" \/>/,
+    /<rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2" \/>/,
     "desktop outer frame",
   );
-  assert.match(desk, /<rect x="31" y="14" width="34" height="36" rx="3\.5"/, "centred hover window");
+  assert.match(desk, /<rect x="31" y="14" width="34" height="36" rx="3"/, "centred hover window");
   // Mirror symmetry: the left card wraps the SAME group in a horizontal flip,
   // so the thumb always rests on the side the bound value names.
   assert.match(hand, /scale\(-1, 1\) translate\(-96, 0\)/, "left hand is the mirrored group");
@@ -136,21 +137,36 @@ test("the shared card geometry is an 8px rectangle with theme-tinted selection",
   // No hardcoded hue inside the primitive: every colour is a theme variable.
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b/);
   assert.doesNotMatch(block, /rgba?\(\s*\d+\s*,/);
-  // Compact sizes: ~96px full card with a ~48px illustration band; the pocket
-  // variant shrinks the SAME language for the popover.
-  assert.match(block, /\.vo-card--full \{\s*min-height: 88px;/);
-  assert.match(block, /\.vo-card-art > svg \{[\s\S]*?height: 48px/);
-  assert.match(block, /\.vo-card--pocket \.vo-card-art > svg \{[\s\S]*?height: 26px/);
-  // Narrow screens fold the wide rows: 2x2 for the four UI-template cards,
-  // three-across for the five density cards, both without horizontal scroll.
+  // ZING-36 visual finish: rows are COMPACT LEFT-ALIGNED FLEX WRAPS -- the
+  // old full-width `repeat(N, minmax(0, 1fr))` stretch (and the phone fold /
+  // nth-child centering hack) is gone.
   assert.match(
     css,
-    /@media \(max-width: 599px\) \{[\s\S]*?\.vo-card-row \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);[\s\S]*?\.vo-card-row--density \{\s*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);[\s\S]*?\.vo-card-row--density > \.vo-card \{\s*grid-column: span 2;[\s\S]*?\.vo-card-row--density > \.vo-card:nth-child\(4\) \{\s*grid-column: 2 \/ span 2;/,
-    "phone density row folds 3+2 centered on six equal tracks",
+    /\.vo-card-row \{\s*\n\s*display: flex;\s*\n\s*flex-wrap: wrap;\s*\n\s*justify-content: flex-start;\s*\n\s*gap: 10px;\s*\n\}/,
   );
-  // The popover row stays five-across at every width (its cards are pocket),
-  // including inside the phone media query that folds the other rows.
-  assert.match(css, /\.vo-card-row--pocket \{\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+  const rowBlock = css.slice(css.indexOf(".vo-card-row {"), css.indexOf(".vo-card-row--pocket"));
+  assert.doesNotMatch(rowBlock, /grid-template-columns/, "no full-row stretch");
+  assert.match(css, /html\.duo-active \.vo-card-row \{\s*\n\s*max-width: calc\(50% - 48px\);\s*\n\}/, "duo rows wrap before the hinge");
+  // One uniform compact card per group: 124px wide (116-132px band), 12px
+  // padding around illustration AND labels, >=44x44 touch area.
+  assert.match(
+    block,
+    /\.vo-card--full \{\s*\n\s*flex: 0 0 auto;\s*\n\s*width: 132px;\s*\n\s*min-height: 104px;\s*\n\s*padding: 12px;\s*\n\s*gap: 8px;\s*\n\}/,
+  );
+  assert.match(block, /\.vo-card \{[\s\S]*?padding: 12px/, "10-15px padding band");
+  assert.match(block, /\.vo-card-art > svg \{[\s\S]*?height: 48px/);
+  assert.match(block, /\.vo-card--pocket \.vo-card-art > svg \{[\s\S]*?height: 26px/);
+  // Five explicit interaction states, all theme tokens:
+  // default soft border+tint / hover brighten (never disabled) / selected
+  // primary identity incl. under hover + primary icon / disabled dimmed /
+  // focus ring.
+  assert.match(block, /\.vo-card \{[\s\S]*?border: 1px solid rgba\(var\(--v-theme-on-surface\), 0\.16\);[\s\S]*?background: rgba\(var\(--v-theme-on-surface\), 0\.04\);/);
+  assert.match(block, /\.vo-card:hover:not\(:disabled\) \{\s*\n\s*border-color: rgba\(var\(--v-theme-on-surface\), 0\.26\);/);
+  assert.match(block, /\.vo-card\.is-selected:hover:not\(:disabled\) \{[\s\S]*?--v-theme-primary/, "selected hover keeps primary");
+  assert.match(block, /\.vo-card\.is-selected \.vo-card-art \{\s*\n\s*color: rgb\(var\(--v-theme-primary\)\);/);
+  assert.match(css, /\.vo-card\.is-disabled,\s*\n\.vo-card:disabled \{\s*\n\s*opacity: 0\.45;\s*\n\s*cursor: not-allowed;\s*\n\}/);
+  // The popover row stays five-across at every width (its cards are pocket).
+  assert.match(css, /\.vo-card-row--pocket \{\s*\n\s*display: grid;\s*\n\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);/);
   assert.match(
     css,
     /@media \(max-width: 599px\) \{[\s\S]*?\.vo-card-row--pocket \{\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);[\s\S]*?\n\}/,
@@ -176,7 +192,9 @@ test("the settings Interaction card binds the four UI templates and the two hand
   assert.match(page, /@select="onUiTemplateSelect\(opt\.value\)"/);
   assert.match(page, /t\('settings\.interaction\.preview_ui_mode\.hint'\)/);
   // Handedness row: two mirrored-hand cards, value mapping left -> 'left'.
-  assert.match(page, /class="vo-card-row vo-card-row--hand" role="radiogroup"/);
+  // ZING-36: plain compact flex row -- the per-group grid modifiers are gone.
+  assert.match(page, /class="vo-card-row" role="radiogroup" :aria-label="t\('settings\.interaction\.preview_drawer_side'\)"/);
+  assert.doesNotMatch(page, /vo-card-row--hand/);
   assert.match(page, /:selected="drawerSideValue === opt\.value"/);
   assert.match(page, /@select="onDrawerSideSelect\(opt\.value\)"/);
   assert.match(page, /\["left", "right"\]\.map\(\(value\) => \(\{\s*\n\s*value,\s*\n\s*art: DRAWER_SIDE_ART\[value\]/);
@@ -188,7 +206,8 @@ test("the settings Interaction card binds the four UI templates and the two hand
 test("the settings density card renders five cards off the shared art table", () => {
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
   assert.match(page, /import \{ DRAWER_SIDE_ART, FEED_GRID_DENSITY_ART, THEME_MODE_ART, UI_TEMPLATE_ART \} from "\.\.\/\.\.\/utils\/visualOptionArt"/);
-  assert.match(page, /class="vo-card-row vo-card-row--density" role="radiogroup"/);
+  assert.match(page, /class="vo-card-row" role="radiogroup" :aria-label="t\('settings\.feed_grid\.preset'\)"/);
+  assert.doesNotMatch(page, /vo-card-row--density/);
   assert.match(page, /Object\.entries\(FEED_GRID_DENSITY_ART\)\.map/, "one card per preset, in preset order");
   // The card titles are the short labels; the descriptive preset keys survive
   // as the card tooltips so the column counts stay discoverable.
@@ -240,4 +259,58 @@ test("the popover row renders the pocket cards of the same art table", () => {
   assert.match(dash, /art: FEED_GRID_DENSITY_ART\[value\]/, "every preset item carries its schematic");
   assert.match(dash, /class="vo-card-row vo-card-row--pocket" role="radiogroup"/);
   assert.match(dash, /variant="pocket"/);
+});
+
+test("the ZING-36 visual finish unifies the schematic canvas, strokes and radii", () => {
+  const art = read("./src/components/VisualOptionArt.vue");
+  const slice = (from, to) => art.slice(art.indexOf(from), to ? art.indexOf(to) : art.length);
+  // One stroke ladder everywhere: main outline 2, detail 1.5 -- the old
+  // 2.2 / 2.4 / 2.5 / 2.6 / 2.8 / 0.75 mix is gone.
+  assert.doesNotMatch(art, /stroke-width="(?:2\.2|2\.4|2\.5|2\.6|2\.8|0\.75)"/);
+  // ui-phone: a ~9:16 portrait handset, not a narrow remote.
+  assert.match(slice("name === 'ui-phone'", "name === 'ui-tablet'"), /<rect x="34\.5" y="8" width="27" height="48" rx="4\.5"/, "9:16 phone body");
+  // Paged + spread-single pages read as COMIC pages (~3:4), not phones.
+  assert.match(slice("name === 'reader-mode-paged'", "name === 'reader-mode-continuous'"), /<rect x="31" y="9" width="34" height="46" rx="3"/);
+  const spreadSingle = slice("name === 'reader-spread-single'", "name === 'reader-spread-double'");
+  const spreadDouble = slice("name === 'reader-spread-double'", "</svg>");
+  assert.match(spreadSingle, /<rect x="33" y="14" width="30" height="36" rx="3"/);
+  // Both spread cards share ONE outer frame size.
+  const frame = /<rect x="10" y="12" width="76" height="40" rx="5"/;
+  assert.ok(frame.test(spreadSingle) && frame.test(spreadDouble), "shared spread outer frame");
+  // The three fit schematics share ONE viewport frame (48x52, rx 5) and only
+  // differ in image-vs-frame relation.
+  for (const [name, next] of [
+    ["reader-fit-contain", "reader-fit-width"],
+    ["reader-fit-width", "reader-fit-height"],
+    ["reader-fit-height", "reader-spread-single"],
+  ]) {
+    assert.match(slice(`name === '${name}'`, `name === '${next}'`), /<rect x="24" y="6" width="48" height="52" rx="5"/, `${name} viewport frame`);
+  }
+  // Grid density: ONE shared canvas (80x52, rx 5) across all five presets;
+  // density reads as quantity / size / spacing: 2x2 / 3x3 / 4x4.
+  const canvas = /<rect x="8" y="6" width="80" height="52" rx="5"/;
+  const countCells = (part) => (part.match(/<rect /g) || []).length - 1; // minus the canvas frame
+  for (const [name, next] of [
+    ["grid-roomy", "grid-standard"],
+    ["grid-standard", "grid-compact"],
+    ["grid-compact", "grid-custom"],
+    ["grid-custom", "name === 'theme-light'"],
+  ]) {
+    assert.ok(canvas.test(slice(`name === '${name}'`, next)), `${name} shares the canvas`);
+  }
+  assert.ok(canvas.test(slice("name === 'grid-auto'", "grid-roomy")), "grid-auto shares the canvas");
+  const roomy = slice("name === 'grid-roomy'", "grid-standard");
+  assert.equal(countCells(roomy), 4, "roomy = 2x2");
+  assert.match(roomy, /<rect x="16" y="12" width="26" height="16" rx="2"/);
+  assert.equal(countCells(slice("name === 'grid-standard'", "grid-compact")), 9, "standard = 3x3");
+  assert.equal(countCells(slice("name === 'grid-compact'", "grid-custom")), 16, "compact = 4x4");
+  // Theme previews: light reads light and dark reads dark at a glance.
+  assert.notEqual(THEME_MODE_PREVIEWS.light.sidebar, THEME_MODE_PREVIEWS.light.bg, "light sidebar is visibly grey");
+  assert.notEqual(THEME_MODE_PREVIEWS.light.cell, THEME_MODE_PREVIEWS.light.bg, "light cells are visible");
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  assert.ok(lum(THEME_MODE_PREVIEWS.light.bg) - lum(THEME_MODE_PREVIEWS.dark.bg) > 150, "light/dark previews separate strongly");
+  assert.ok(lum(THEME_MODE_PREVIEWS.dark.sidebar) < lum(THEME_MODE_PREVIEWS.dark.bg) + 40, "dark sidebar stays low-luminance");
 });

@@ -408,20 +408,24 @@ const canStartReader = computed(() => {
 const resumePage = computed(() => previewProgressStore.resumePage(props.item));
 
 /**
- * ZING-21: the ONE mirror rule for the action row. The row's primary button
- * (开始阅读 / start reading) always sits on the thumb side:
- * - full-width contexts (phone sheet, desktop hover ghost): right hands keep
- *   the historic left-aligned row; left hands mirror it to the right edge;
- * - edge-aligned contexts (tablet drawer, duo right panel): the row docks at
- *   the screen edge, so the rule inverts -- right hands get the mirrored
+ * ZING-21 / ZING-37: the ONE mirror rule for the action row. The row's
+ * primary button (开始阅读 / start reading) always sits on the thumb side:
+ * - edge-docked contexts (phone sheet, tablet drawer, duo right panel): the
+ *   row docks at the screen edge's thumb side -- right hands get the mirrored
  *   right-aligned row (primary button closest to the right thumb, delete kept
  *   inboard against mis-taps), left hands the plain left-aligned one.
+ *   ZING-37 moved the phone sheet onto this rule: its action row now matches
+ *   the tablet drawer's handedness alignment (the DOM / tab order never moves,
+ *   only the visual direction).
+ * - full-width contexts (desktop hover ghost): the standard left-aligned row;
+ *   the layout layer pins desktop handedness to RIGHT upstream, so the ghost
+ *   never mirrors.
  * An empty, missing or invalid handedness reads as RIGHT (the historic
  * default), so embedders that pass nothing keep the current appearance.
  */
 function resolveActionsRowMirror(handedness, layoutContext) {
   const left = String(handedness || "").trim().toLowerCase() === "left";
-  const edgeAligned = ["tablet-drawer", "duo"].includes(String(layoutContext || "").trim().toLowerCase());
+  const edgeAligned = ["phone", "tablet-drawer", "duo"].includes(String(layoutContext || "").trim().toLowerCase());
   return left !== edgeAligned;
 }
 const actionsRowMirror = computed(() => resolveActionsRowMirror(props.actionHandedness, props.actionLayoutContext));

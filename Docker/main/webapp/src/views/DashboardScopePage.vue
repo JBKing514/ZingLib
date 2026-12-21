@@ -724,9 +724,10 @@
               @touchcancel.stop="onMobilePreviewTouchCancel"
             >
               <!-- ZING-21: left-handed users get the [←][⌂] control group
-                   mirrored to the right edge -- the same side the phone
-                   sheet's mirrored action row docks at. Right-handed keeps
-                   the historic arrangement. -->
+                   mirrored to the right edge; right-handed keeps the historic
+                   arrangement. ZING-37 moved the phone sheet's ACTION row onto
+                   the tablet edge-docking rule -- this toolbar mirror is
+                   deliberately unchanged. -->
               <div class="mobile-preview-toolbar" :class="{ 'mobile-preview-toolbar-mirror': effectiveHandedness === 'left' }">
                 <div class="d-flex ga-2 align-center">
                   <v-btn size="small" icon="mdi-arrow-left" color="primary" variant="tonal" @click="closeMobilePreview" />
@@ -1399,10 +1400,11 @@ export default {
       return resolveEffectiveHandedness(this.effectivePreviewUiMode, this.previewDrawerSide);
     },
     // ZING-21: the layout context PreviewCard's action row mirrors against.
-    // The tablet drawer and the duo right panel are edge-aligned panes (their
-    // button rows dock at the screen edge); the phone sheet and the desktop
-    // hover ghost keep the full-width row. Same order as the pane classes:
-    // duo wins over the drawer, the drawer over the phone sheet.
+    // The phone sheet, the tablet drawer and the duo right panel are
+    // edge-docked panes (ZING-37: the phone sheet's action row follows the
+    // tablet's handedness rule); only the desktop hover ghost keeps the
+    // full-width standard row. Same order as the pane classes: duo wins over
+    // the drawer, the drawer over the phone sheet.
     previewActionLayoutContext() {
       if (this.dualScreenActive) return "duo";
       if (this.isTabletDrawerPreview) return "tablet-drawer";

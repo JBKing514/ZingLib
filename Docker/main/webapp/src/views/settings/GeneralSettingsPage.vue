@@ -210,11 +210,13 @@
     <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('settings.section.interaction') }}</div>
     <!-- ZING-34: the two selects became schematic card rows. The UI template
          row is four EQUAL-width cards (folding 2x2 on narrow screens, never
-         a horizontal scroll) with a one-line explainer below; the handedness
-         row is two cards whose SVGs draw a COMPLETE hand (palm + wrist +
-         thumb + four fingertips) gripping the phone grid, mirrored so the
-         thumb rests on the side the value names. Both keep binding the same
-         config keys through the existing auto-save chain. -->
+         a horizontal scroll); the handedness row is two cards whose SVGs draw
+         a COMPLETE hand (palm + wrist + thumb + four fingertips) gripping the
+         phone grid, mirrored so the thumb rests on the side the value names.
+         Both keep binding the same config keys through the existing
+         auto-save chain. ZING-37: the UI template row's redundant explainer
+         line is gone -- the cards' own sub-labels already say it; the
+         handedness row keeps its scope caption below. -->
     <div class="text-body-2 font-weight-medium mb-2">{{ t('settings.interaction.preview_ui_mode') }}</div>
     <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.interaction.preview_ui_mode')">
       <VisualOptionCard
@@ -227,7 +229,6 @@
         @select="onUiTemplateSelect(opt.value)"
       />
     </div>
-    <div class="text-caption text-medium-emphasis mt-2">{{ t('settings.interaction.preview_ui_mode.hint') }}</div>
     <div class="text-body-2 font-weight-medium mt-4 mb-2">{{ t('settings.interaction.preview_drawer_side') }}</div>
     <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.interaction.preview_drawer_side')">
       <VisualOptionCard

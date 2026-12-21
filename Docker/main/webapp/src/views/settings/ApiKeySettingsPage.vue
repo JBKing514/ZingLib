@@ -81,11 +81,14 @@
     />
   </v-card>
 
-  <!-- ZING-10: the OPDS access card. The root URL, the credential guide and
-       the client instructions are useful to EVERY user, so the card renders
-       for all roles; only the enable switch rides the config auto-saver,
-       whose `PUT /api/config` write is administrator-gated (review round 1
-       pattern from the docs card above). -->
+  <!-- ZING-10: the OPDS access card. The root URL and the service copy are
+       useful to EVERY user, so the card renders for all roles; only the
+       enable switch rides the config auto-saver, whose `PUT /api/config`
+       write is administrator-gated (review round 1 pattern from the docs
+       card above). ZING-37: the copy is trimmed to the service description,
+       the address + copy button, the switch and ONE auxiliary line -- the
+       third-party client names, the tutorial list and the HTTP status-code
+       details are gone. -->
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-1">{{ t('settings.api_keys.opds.title') }}</div>
     <div class="text-caption text-medium-emphasis mb-2">{{ t('settings.api_keys.opds.hint') }}</div>
@@ -102,20 +105,12 @@
       v-if="isAdmin"
       :model-value="opdsEnabled"
       :label="t('settings.api_keys.opds.switch')"
-      :messages="t('settings.api_keys.opds.switch_hint')"
       color="primary"
       inset
       hide-details="auto"
-      persistent-hint
       @update:model-value="setOpdsEnabled"
     />
-    <div class="text-body-2 mt-2">{{ t('settings.api_keys.opds.guide_key') }}</div>
-    <ul class="opds-guide-list text-body-2 text-medium-emphasis">
-      <li>{{ t('settings.api_keys.opds.guide_tachiyomi') }}</li>
-      <li>{{ t('settings.api_keys.opds.guide_mihon') }}</li>
-      <li>{{ t('settings.api_keys.opds.guide_panels') }}</li>
-    </ul>
-    <div class="text-caption text-medium-emphasis mt-2">{{ t('settings.api_keys.opds.note_progress') }}</div>
+    <div class="text-caption text-medium-emphasis mt-2">{{ t('settings.api_keys.opds.note') }}</div>
   </v-card>
 
   <!-- Create dialog -->
@@ -512,10 +507,6 @@ export default {
   border-radius: 6px;
   border: 1px dashed rgba(var(--v-border-color), calc(var(--v-border-opacity) + 0.1));
   word-break: break-all;
-}
-.opds-guide-list {
-  margin: 4px 0 0 18px;
-  padding: 0;
 }
 .api-key-row {
   display: flex;

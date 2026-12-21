@@ -198,7 +198,11 @@ test("the settings Interaction card binds the four UI templates and the two hand
   );
   assert.match(page, /:selected="uiTemplateValue === opt\.value"/);
   assert.match(page, /@select="onUiTemplateSelect\(opt\.value\)"/);
-  assert.match(page, /t\('settings\.interaction\.preview_ui_mode\.hint'\)/);
+  // ZING-37: the redundant explainer under the UI template cards is GONE --
+  // the card sub-labels already say what each template does; the handedness
+  // row keeps its scope caption (the ZING-36 addition).
+  assert.doesNotMatch(page, /t\('settings\.interaction\.preview_ui_mode\.hint'\)/, "the UI-template hint line is removed");
+  assert.match(page, /t\('settings\.interaction\.preview_drawer_side\.hint'\)/, "the handedness scope caption stays");
   // Handedness row: two mirrored-hand cards, value mapping left -> 'left'.
   // ZING-36: plain compact flex row -- the per-group grid modifiers are gone.
   assert.match(page, /class="vo-card-row" role="radiogroup" :aria-label="t\('settings\.interaction\.preview_drawer_side'\)"/);
@@ -236,7 +240,6 @@ test("both locales carry the subtitles, the hint and the density card titles", (
       "settings.interaction.preview_ui_mode.tablet.sub",
       "settings.interaction.preview_ui_mode.desktop",
       "settings.interaction.preview_ui_mode.desktop.sub",
-      "settings.interaction.preview_ui_mode.hint",
       "settings.interaction.preview_drawer_side",
       "settings.interaction.preview_drawer_side.left",
       "settings.interaction.preview_drawer_side.right",
@@ -251,11 +254,16 @@ test("both locales carry the subtitles, the hint and the density card titles", (
     }
   }
   const zh = JSON.parse(read("./src/i18n/zh.json"));
+  const en = JSON.parse(read("./src/i18n/en.json"));
   assert.equal(zh["settings.interaction.preview_ui_mode.phone.sub"], "全屏预览");
-  assert.equal(zh["settings.interaction.preview_ui_mode.hint"], "根据设备及窗口尺寸自动选择布局。");
+  // ZING-37: the dead UI-template hint key is cleaned from BOTH locales...
+  assert.equal(zh["settings.interaction.preview_ui_mode.hint"], undefined, "zh drops the dead hint key");
+  assert.equal(en["settings.interaction.preview_ui_mode.hint"], undefined, "en drops the dead hint key");
+  // ...while the handedness scope caption survives in both.
+  assert.equal(zh["settings.interaction.preview_drawer_side.hint"], "仅影响手机及平板布局，桌面模式使用标准布局。");
+  assert.ok(String(en["settings.interaction.preview_drawer_side.hint"] || "").trim(), "en carries the handedness caption");
   // Review round 2 (user): the density hint is ONE short line per locale.
   assert.equal(zh["settings.feed_grid.hint"], "仅保存在当前浏览器，与本地库「显示设置」实时同步。");
-  const en = JSON.parse(read("./src/i18n/en.json"));
   assert.equal(en["settings.feed_grid.card.compact"], "Compact");
   assert.equal(en["settings.interaction.preview_ui_mode.desktop.sub"], "Hover preview");
   assert.equal(en["settings.feed_grid.hint"], "Saved locally in this browser and synced with Library Display Settings.");

@@ -1,10 +1,13 @@
-// ZING-21: the PreviewCard action row mirrors with the handedness setting
-// (REC_PREVIEW_DRAWER_SIDE) and docks by layout context:
-// - full-width contexts (phone sheet, desktop hover ghost): right hands keep
-//   the historic left-aligned row, left hands mirror it to the right edge;
-// - edge-aligned contexts (tablet drawer, duo right panel): right hands get
-//   the mirrored right-aligned row (开始阅读 closest to the right thumb,
-//   删除 kept inboard), left hands the plain left-aligned one.
+// ZING-21 / ZING-37: the PreviewCard action row mirrors with the handedness
+// setting (REC_PREVIEW_DRAWER_SIDE) and docks by layout context:
+// - edge-docked contexts (phone sheet, tablet drawer, duo right panel):
+//   right hands get the mirrored right-aligned row (开始阅读 closest to the
+//   right thumb, 删除 kept inboard), left hands the plain left-aligned one.
+//   ZING-37 moved the phone sheet onto this rule so its action row matches
+//   the tablet drawer's handedness alignment;
+// - full-width contexts (desktop hover ghost): the standard left-aligned row
+//   -- the layout layer pins desktop handedness to RIGHT upstream, so the
+//   ghost never mirrors.
 // The mirror is ONE pure rule shared by every layout, so feat 5/7's edit
 // button (inserted between favorite and delete in the DOM order) adapts
 // automatically. Embedders that pass neither prop keep the current look.
@@ -43,8 +46,8 @@ const resolveActionsRowMirror = new Function(
   `${sliceFn(CARD, "resolveActionsRowMirror")}; return resolveActionsRowMirror;`,
 )();
 
-const FULL_WIDTH_CONTEXTS = ["phone", "desktop", "", null, undefined, "bogus-context"];
-const EDGE_ALIGNED_CONTEXTS = ["tablet-drawer", "duo"];
+const FULL_WIDTH_CONTEXTS = ["desktop", "", null, undefined, "bogus-context"];
+const EDGE_ALIGNED_CONTEXTS = ["phone", "tablet-drawer", "duo"];
 
 test("the resolver mirrors the full-width row for left hands only", () => {
   for (const ctx of FULL_WIDTH_CONTEXTS) {
@@ -58,6 +61,44 @@ test("the edge-aligned layouts dock the mirrored row for right hands", () => {
     assert.equal(resolveActionsRowMirror("right", ctx), true, `right hand mirrors (docks right) in ${ctx}`);
     assert.equal(resolveActionsRowMirror("left", ctx), false, `left hand stays plain (docks left) in ${ctx}`);
   }
+});
+
+test("ZING-37: the phone / tablet / duo / desktop matrix resolves through the layout layer", async () => {
+  // The FULL chain the layout layer runs: the user's saved preference enters
+  // `resolveEffectiveHandedness` together with the ALREADY resolved UI mode,
+  // and the resolved handedness + the layout context feed the mirror rule.
+  // [mode, layoutContext, expectedMirror with a RIGHT preference, expectedMirror with a LEFT preference]
+  const MATRIX = [
+    // ZING-37: the phone sheet now follows the tablet edge-docking rule.
+    ["phone", "phone", true, false],
+    ["tablet", "tablet-drawer", true, false],
+    ["duo", "duo", true, false],
+    // Desktop: the layout layer pins the handedness to RIGHT, so BOTH
+    // preferences render the standard (non-mirrored) row -- the ZING-36 fix.
+    ["desktop", "desktop", false, false],
+  ];
+  const { resolveEffectiveHandedness } = await import("./src/utils/previewHandedness.js");
+  for (const [mode, ctx, rightMirror, leftMirror] of MATRIX) {
+    assert.equal(
+      resolveActionsRowMirror(resolveEffectiveHandedness(mode, "right"), ctx),
+      rightMirror,
+      `${mode} layout + right preference`,
+    );
+    assert.equal(
+      resolveActionsRowMirror(resolveEffectiveHandedness(mode, "left"), ctx),
+      leftMirror,
+      `${mode} layout + left preference`,
+    );
+  }
+  // `auto` never reaches the resolver (effectivePreviewUiMode resolves it
+  // upstream); a width-driven phone resolution keeps the edge-docking rule.
+  assert.equal(resolveEffectiveHandedness("phone", "left"), "left");
+  assert.equal(resolveActionsRowMirror(resolveEffectiveHandedness("phone", "left"), "phone"), false);
+  // The mirror flips ONLY the visual order: the DOM / tab order lives in the
+  // template, and the phone embedder passes the SAME two props as the tablet
+  // one (one PreviewCard embed for every non-desktop pane).
+  const phoneBinds = DASH.match(/:action-handedness="effectiveHandedness"/g) || [];
+  assert.ok(phoneBinds.length >= 1, "the phone pane consumes the resolved handedness");
 });
 
 test("missing / invalid handedness reads as right everywhere", () => {

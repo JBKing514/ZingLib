@@ -21,96 +21,68 @@ export const CHANGELOG_GROUP_KEYS = ["features", "improvements", "fixes"];
 export const CHANGELOG_RELEASES = [
   {
     version: "1.3.0-beta",
-    releasedAt: "2026-12-20",
+    releasedAt: "2026-12-21",
     groups: {
       features: [
         {
-          zh: "API Key 无状态访问，OpenAPI 文档按稳定面 / 管理面分组",
-          en: "API-key stateless access, with the OpenAPI docs split into stable and management surfaces",
+          zh: "API Key 无状态访问体系：支持作用域权限、过期与吊销管理，OpenAPI 文档按稳定外部面与管理面分组并支持匿名访问开关",
+          en: "Stateless API Key auth with scope gating, expiry and revocation; OpenAPI docs split into stable-external and management surfaces with an anonymous-access switch",
         },
         {
-          zh: "OPDS 目录（/opds），支持 Tachiyomi / Mihon 等阅读端",
-          en: "OPDS catalog under /opds for Tachiyomi / Mihon and other readers",
+          zh: "OPDS 1.2 + PSE 流式阅读目录（/opds）：支持浏览、搜索、逐页阅读与压缩包下载，支持账号密码或 opds / read 权限 API Key 认证",
+          en: "OPDS 1.2 + PSE streaming catalog under /opds with browsing, search, page-by-page reading and archive downloads, authenticated via account credentials or opds / read API Keys",
         },
         {
-          zh: "本地上传对话框：拖拽压缩包、整个目录或散图一键导入",
-          en: "One local upload dialog: drag archives, whole folders or loose images",
+          zh: "统一本地上传对话框：支持拖拽压缩包、整个目录树或散图一键分组导入，并适配移动端文件/文件夹上传与画廊工具栏直达入口",
+          en: "Unified local upload dialog supporting drag-and-drop archives, directory trees and grouped loose images, with touch-friendly pickers and a direct gallery-toolbar button",
         },
         {
-          zh: "预览卡就地编辑：标题、分类与命名空间标签",
-          en: "In-place preview-card editing: title, category and namespaced tags",
+          zh: "预览卡就地编辑：操作行新增「编辑」按钮，支持在预览卡内直接修改标题、分类与命名空间标签并实时写回",
+          en: "In-place preview-card editing: edit title, category and namespaced tags directly inside the preview card with live write-back",
         },
         {
-          zh: "画廊网格密度 / 列数 / 间距可自定义并持久化",
-          en: "Persisted gallery grid density, column count and gap",
+          zh: "画廊显示与网格密度自定义：合并「显示设置」入口（完整/简约/列表视图 + 网格密度预设与 1–5 列/间距调节），按当前浏览器独立持久保存",
+          en: "Merged gallery Display Settings (Full / Simple / List views + grid density presets, 1–5 columns and gap tiers), persisted locally per browser",
         },
         {
-          zh: "版本升级更新日志弹窗，设置页「更新日志」按钮可随时重看",
-          en: "An upgrade changelog dialog, plus a Changelog button in settings to reopen it any time",
+          zh: "设置页全面可视化卡片升级：交互模板与惯用手、网格密度、主题模式迷你窗口与配色方案卡（新增紫气薰衣 / 玫瑰流金 / 丹霞绯红与草稿态自定义调色弹窗）及阅读器排版选项",
+          en: "Visual option cards across Settings: interaction templates and handedness, grid density, theme-mode mini-windows, palette cards (adding Lavender, Rose and Crimson plus a draft-based custom colour dialog) and core reader layout pickers",
+        },
+        {
+          zh: "缩略图轮盘独立空阅读器调校入口：将 5 项轮盘控件收纳为「缩略图轮盘设置」，进入无后端请求的示例画廊实时调校并自动保存",
+          en: "Dedicated empty-reader Thumbnail Wheel Settings tuning route: collapses five wheel controls into a live, request-free sample gallery that auto-saves changes",
+        },
+        {
+          zh: "版本升级更新日志弹窗：版本或构建升级后登录后自动展示一次新版亮点，设置页运行时版本号旁新增「更新日志」按钮可随时重看",
+          en: "Automatic upgrade changelog dialog shown once after login on version/build updates, plus a Changelog button beside the runtime version in Settings",
         },
       ],
       improvements: [
         {
-          zh: "顶栏语言入口改为单色地球图标，主界面按钮统一 8px 圆角矩形规范",
-          en: "The top-bar language entry becomes a monochrome globe; main-UI buttons share the 8px rectangle spec",
+          zh: "手机与平板惯用手体验统一：手机与平板/双屏预览卡操作行按惯用手停靠（右手停靠右侧、左手左侧对齐），桌面悬浮预览固定标准布局",
+          en: "Unified handedness for phone and tablet/duo preview-card action rows (right-handed docks right, left-handed stays left-aligned), while desktop hover previews keep the standard layout",
         },
         {
-          zh: "画廊工具栏合并为单行并新增显式上传入口",
-          en: "The gallery toolbar folds into one line with an explicit upload action",
+          zh: "列表与网格视觉精简：列表模式补齐彩色分类徽章，精简完整/列表冗余副标题，固定进度与分类徽章尺寸并在窄卡片下自动错层防重叠",
+          en: "Cleaner list and grid cards: coloured category badges in list view, trimmed redundant subtitles, fixed-size progress/category capsules with narrow-card staggering",
         },
         {
-          zh: "预览卡操作行随左右手习惯自动镜像",
-          en: "The preview action row mirrors automatically for left-handed use",
-        },
-        {
-          zh: "通用设置交互区与画廊网格密度改为紧凑可视化图示卡片，本地库视图弹层同步袖珍化",
-          en: "General settings interaction and gallery grid density become compact visual option cards, with a pocket popover row",
-        },
-        {
-          zh: "外观设置可视化：主题模式迷你窗口卡 + Tachiyomi 风格配色方案卡与自定义调色弹窗，新增紫气薰衣 / 玫瑰流金 / 丹霞绯红三套预设",
-          en: "Visual appearance settings: theme-mode mini-window cards, Tachiyomi-style palette cards with a custom-color dialog, plus three new named palettes",
-        },
-        {
-          zh: "阅读器设置核心选项可视化卡片，5 项轮盘控件收纳为「缩略图轮盘设置」空阅读器实时调校入口",
-          en: "Visual cards for the core reader settings; the five wheel controls fold into an empty-reader wheel tuning entry",
-        },
-        {
-          zh: "图示选择器视觉收尾：紧凑靠左卡片、五态交互规范与统一画布/描边/圆角",
-          en: "Visual finish for the option cards: compact left-aligned rows, five interaction states, one canvas / stroke / radius ladder",
-        },
-        {
-          zh: "移除「交互 → UI 模板」卡片下方的多余说明文字",
-          en: "The redundant hint line under the UI-template picker is removed",
-        },
-        {
-          zh: "OPDS 接入文案精简：保留服务说明、地址与开关，移除第三方客户端教程细节",
-          en: "Simplified OPDS access copy: the service description, address and switch stay; client tutorials are removed",
+          zh: "主界面按钮与顶栏/工具栏整合：统一主界面按钮为 8px 小圆角矩形，顶栏语言入口改为单色地球图标，画廊工具栏压缩为单行并精简交互与 OPDS 说明文案",
+          en: "Unified 8px rounded-rectangle button language, monochrome globe language trigger in the top bar, single-row gallery toolbar, and trimmed interaction/OPDS settings copy",
         },
       ],
       fixes: [
         {
-          zh: "桌面模式惯用手修正：悬浮预览固定标准布局，手机 / 平板仍随惯用手偏好",
-          en: "Desktop-mode handedness fix: the hover preview keeps the standard layout while phone / tablet still follow the preference",
+          zh: "API Key 与配置安全加固：API Key 哈希引入安装级随机盐，修复普通用户参数化自助路径误报 403、混合凭据身份隔离与密文解密失败清空回退配置",
+          en: "Hardened API Key and config handling: per-installation key-hash salt, parameterised self-service routes no longer 403, mixed-credential isolation and intact fallback secrets",
         },
         {
-          zh: "自定义调色弹窗改草稿态：选三色 → 点「应用」才生效，取消 / Esc / 遮罩丢弃草稿",
-          en: "Custom palette dialog edits a draft: pick three colours, Apply commits, Cancel discards",
+          zh: "OPDS 目录规范化修复：统一目录与作品流分类、修复含斜杠/特殊字符标签的 IRI 编码与分页链接、规范 PSE 0-based 页码与缓存失效机制",
+          en: "OPDS catalog fixes: unified folder/works classification, IRI encoding and pagination links for special-character tags, 0-based PSE pages and invalidation-aware cache keys",
         },
         {
-          zh: "API Key 哈希加盐，参数化自助路径不再 403",
-          en: "Key hashes carry an installation salt; parameterised self-service paths no longer 403",
-        },
-        {
-          zh: "预览卡 / 阅读器返回落点精确，列表滚动与锚点不再重置",
-          en: "Preview and reader returns land exactly; feed scroll and anchors no longer reset",
-        },
-        {
-          zh: "OPDS 分页、IRI 编码与阅读器缓存修复",
-          en: "OPDS pagination / IRI encoding and reader cache fixes",
-        },
-        {
-          zh: "手机预览卡操作行惯用手方向对齐平板：右手停靠右侧，左手左侧对齐",
-          en: "Phone preview-card action row follows the tablet handedness rule: right-handed docks right, left-handed stays left-aligned",
+          zh: "预览与设置导航修复：修复桌面悬浮预览窄屏无法滚动及底部越界，修复从非通用设置页单击「API Keys」标签跳回通用页的问题",
+          en: "Preview and settings navigation fixes: desktop hover preview scrolls within viewport bounds at all widths, and clicking the API Keys tab lands in one click from any settings tab",
         },
       ],
     },

@@ -277,7 +277,6 @@ export const useDashboardStore = defineStore("dashboard", () => {
   let _configRef = null;
   let _getLang = () => "zh";
   let _getTab = () => "dashboard";
-  let _getRail = () => false;
   let _t = (k) => k;
   let _notify = () => {};
   let _formatDateMinute = (v) => String(v || "-");
@@ -312,8 +311,11 @@ export const useDashboardStore = defineStore("dashboard", () => {
     if (dock) {
       return { left: `${Number(dock.offsetPx) || 24}px`, right: "auto" };
     }
-    if (isMobile.value) return {};
-    return { left: `${_getRail() ? 92 : 292}px` };
+    // ZING-47 user round 3: the 960px-breakpoint / rail-preference GUESS is
+    // gone -- the dashboard page publishes the MEASURED gallery-boundary dock
+    // on mount and on every sidebar geometry change. Before that paints, the
+    // CSS home (22px) stands, which matches the overlay-state gallery edge.
+    return {};
   });
 
   const filteredHomeItems = computed(() => {
@@ -484,7 +486,6 @@ export const useDashboardStore = defineStore("dashboard", () => {
     if (typeof deps.getConfig === "function") _getConfig = deps.getConfig;
     if (typeof deps.getLang === "function") _getLang = deps.getLang;
     if (typeof deps.getTab === "function") _getTab = deps.getTab;
-    if (typeof deps.getRail === "function") _getRail = deps.getRail;
     if (typeof deps.t === "function") _t = deps.t;
     if (typeof deps.notify === "function") _notify = deps.notify;
     if (typeof deps.formatDateMinute === "function") _formatDateMinute = deps.formatDateMinute;

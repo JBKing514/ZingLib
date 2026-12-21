@@ -1708,11 +1708,11 @@ export default {
   mounted() {
     this.config.REC_SHOW_PAGE_COUNT = true;
     this.refreshTouchInteraction();
-    // ZING-47: the dual pane may already be active on the FIRST frame (the
-    // shell's probe ran before this page mounted), so the watchers alone
-    // would leave the quick-action stack undocked -- publish the dock once
-    // here as well.
-    this._syncQuickFabDock();
+    // ZING-47: the quick-action dock is MEASURED from the gallery zone and
+    // follows its ResizeObserver -- bind the observer here (it also publishes
+    // the first dock, because the dual pane may already be active on the
+    // first frame, before any watcher runs).
+    this._observeFeedZone();
     // Real-browser probe handle: the production build strips Vue's element
     // metadata (`__vueParentComponent` is dev-only), so a CDP probe has no
     // DOM route onto the feed bookkeeping. One assignment, no behaviour.
@@ -1753,24 +1753,12 @@ export default {
     window.addEventListener("resize", this.onViewportResize, { passive: true });
     window.addEventListener("touchstart", this.markTouchInteraction, { passive: true });
     window.addEventListener("pointerdown", this.onPointerDownCapture, { passive: true });
-    // ZING-24 review #1/#2: observe the feed zone's own width -- the sidebar
-    // rail, the tablet drawer and the duo split move it without a window
-    // resize, and the dense threshold + adaptive cover height read it. The
-    // callback writes only when the rounded width actually moved (the
-    // element-observer rule from the lessons learned: observe the element,
-    // never poll, and guard for Node/SSR).
-    const zoneEl = this.$refs?.homeItemsZone;
-    if (typeof ResizeObserver === "function" && zoneEl) {
-      this._feedZoneRo = new ResizeObserver((entries) => {
-        const entry = entries && entries[0];
-        const w = Math.round(Number(entry?.contentRect?.width || 0));
-        if (w > 0 && w !== this.feedContentWidthPx) this.feedContentWidthPx = w;
-      });
-      this._feedZoneRo.observe(zoneEl);
-    }
   },
   activated() {
     this._pageActive = true;
+    // ZING-47 user round 3: the stack re-docks on KeepAlive re-entry -- the
+    // sidebar geometry may have moved while the page was off screen.
+    this._syncQuickFabDock();
     // ZING-16: re-measure and re-sync the virtual window from the live
     // offset BEFORE the anchor/pixel restore runs, so the padding already
     // describes the full list when the scrollTo lands -- a deep return is
@@ -1984,6 +1972,9 @@ export default {
       },
     },
     showMobilePreview(next) {
+      // ZING-47 user round 3: opening / closing a side pane can uncover or
+      // cover the stack -- re-dock it either way.
+      this._syncQuickFabDock();
       if (next) {
         this.ensureLeftTabletPreviewRailMode();
         // ZING-17: land the clicked card at its viewport place inside the NEW
@@ -2016,6 +2007,11 @@ export default {
     dualScreenActive() {
       this._syncQuickFabDock();
     },
+    // ZING-47 user round 3: the zone node appearing or re-appearing (v-if
+    // branches, KeepAlive re-entry) re-binds the boundary observer.
+    "$refs.homeItemsZone"() {
+      this._observeFeedZone();
+    },
     effectivePreviewUiMode() {
       this.closeDesktopHoverPreview();
       this.syncMobilePreviewFromRoute();
@@ -2045,9 +2041,55 @@ export default {
     // (MainLayout) renders the stack from dashboardStore, so this page --
     // which owns the handedness and the dual-pane state -- publishes the dock
     // there; the store's own rail/drawer offsets stay for non-duo layouts.
+    //
+    // ZING-24 review #1/#2: observe the feed zone's own width -- the sidebar
+    // rail, the tablet drawer and the duo split move it without a window
+    // resize, and the dense threshold + adaptive cover height read it. The
+    // callback writes only when the rounded width actually moved (the
+    // element-observer rule from the lessons learned: observe the element,
+    // never poll, and guard for Node/SSR).
+    //
+    // ZING-47 user round 3: the SAME observer re-docks the stack -- the
+    // gallery boundary moves with the sidebar (temporary overlay, rail,
+    // permanent drawer) and only the painted geometry knows which, so the
+    // dock is measured from the zone rect instead of the 960px-breakpoint /
+    // rail-preference guess that parked the stack 292px off the gallery.
+    _observeFeedZone() {
+      const zoneEl = this.$refs?.homeItemsZone;
+      if (typeof ResizeObserver === "function" && zoneEl) {
+        if (!this._feedZoneRo) {
+          this._feedZoneRo = new ResizeObserver((entries) => {
+            const entry = entries && entries[0];
+            const w = Math.round(Number(entry?.contentRect?.width || 0));
+            if (w > 0 && w !== this.feedContentWidthPx) this.feedContentWidthPx = w;
+            this._syncQuickFabDock();
+          });
+        }
+        this._feedZoneRo.disconnect();
+        this._feedZoneRo.observe(zoneEl);
+      }
+      this._syncQuickFabDock();
+    },
     _syncQuickFabDock() {
       if (!this.dualScreenActive) {
-        this.quickFabDock = null;
+        // Single-panel layouts hug the gallery's REAL edge (container inset
+        // included). The handedness mirror applies only where a side pane can
+        // cover the stack -- the tablet drawer docked left; desktop and the
+        // phone sheet keep the standard left dock.
+        const zone = this.$refs?.homeItemsZone;
+        const rect = zone && typeof zone.getBoundingClientRect === "function"
+          ? zone.getBoundingClientRect()
+          : null;
+        if (!rect || !(rect.width > 0)) {
+          this.quickFabDock = null;
+          return;
+        }
+        const mirrored = this.isTabletDrawerPreview && this.effectiveHandedness === "left" && this.showMobilePreview;
+        const viewportW = (typeof document !== "undefined" && document.documentElement?.clientWidth) || 0;
+        const inset = Math.max(8, Math.round(mirrored ? viewportW - rect.right - 2 : rect.left - 2));
+        this.quickFabDock = mirrored
+          ? { side: "right", offsetPx: inset }
+          : { side: "left", offsetPx: inset };
         return;
       }
       this.quickFabDock = {

@@ -824,6 +824,46 @@ html.duo-active .vo-card-row:not(.vo-card-row--pocket) {
   max-width: calc(50% - 48px);
 }
 
+/* ZING-47 user round 3: the template row is the ONE row exempt from the
+   half-width wrap under a dual pane -- five cards on a single line, the hinge
+   band becoming the grid track BETWEEN card three and four so the seam falls
+   into a gap instead of a card face. The card tracks are min(132px, the
+   segment fit): wide panes keep the full 132px card, narrow panes scale the
+   cards down instead of wrapping or pressing them onto the hinge. A `1fr`
+   spacer track absorbs the free space so the two segments hug their own
+   panels at every width -- a `space-between` would dilute the gap equally and
+   push card three across the seam on narrow panes. The other rows, the pocket
+   popover and the non-duo layouts keep every rule above untouched. */
+html.duo-active .vo-card-row--template:not(.vo-card-row--pocket) {
+  max-width: none;
+  display: grid;
+  grid-template-columns:
+    repeat(3, min(132px, calc((var(--duo-left-width, 50%) - 68px) / 3)))
+    var(--duo-hinge, 27px)
+    minmax(0, 1fr)
+    repeat(2, min(132px, calc((100% - var(--duo-left-width, 50%) - var(--duo-hinge, 27px) - 96px) / 2)));
+  gap: 10px;
+  align-items: stretch;
+}
+
+html.duo-active .vo-card-row--template:not(.vo-card-row--pocket) .vo-card--full {
+  width: 100%;
+ max-width: 132px;
+ justify-self: stretch;
+}
+
+/* Auto-placement would drop card four INTO the hinge track (a 0px column):
+   five items across seven tracks need explicit placement -- 1..3 auto-place
+   into the left segment, the hinge track and the spacer track stay empty and
+   cards four/five occupy the right segment's columns. */
+html.duo-active .vo-card-row--template:not(.vo-card-row--pocket) > :nth-child(4) {
+  grid-column: 6;
+}
+
+html.duo-active .vo-card-row--template:not(.vo-card-row--pocket) > :nth-child(5) {
+  grid-column: 7;
+}
+
 /* The popover row stays five-across even on a phone: the pocket cards are
    narrow by design and the 390x844 viewport must show zero horizontal
    overflow. */

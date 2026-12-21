@@ -67,26 +67,26 @@
       <rect x="36" y="42" width="18" height="3" rx="1.5" fill="currentColor" opacity="0.95" />
     </template>
 
-    <!-- UI template: dual pane -- ZING-47: ONE landscape frame split by a
-         seam: the left half a gallery grid, the right half a preview panel
-         (cover block + two text lines). The generalized Surface Duo
-         arrangement; same canvas / stroke ladder / opacity steps as the rest. -->
+    <!-- Fold each 30 × 48 page by six units at the spine. The frame and
+         everything on its page share the same shear, including all six covers. -->
     <template v-else-if="name === 'ui-dual'">
-      <rect x="10" y="10" width="76" height="44" rx="5" fill="none" stroke="currentColor" stroke-width="2" />
-      <line x1="56" y1="12" x2="56" y2="52" stroke="currentColor" stroke-width="1.5" opacity="0.8" />
-      <g fill="currentColor" opacity="0.45">
-        <rect x="15" y="15" width="10" height="9" rx="1.5" />
-        <rect x="28" y="15" width="10" height="9" rx="1.5" />
-        <rect x="41" y="15" width="10" height="9" rx="1.5" />
-        <rect x="15" y="28" width="10" height="9" rx="1.5" />
-        <rect x="28" y="28" width="10" height="9" rx="1.5" />
-        <rect x="41" y="28" width="10" height="9" rx="1.5" />
-        <rect x="15" y="41" width="10" height="7" rx="1.5" />
-        <rect x="28" y="41" width="10" height="7" rx="1.5" />
+      <g transform="matrix(1 .2 0 1 18 5)">
+        <path d="M30 0H4Q0 0 0 4V44Q0 48 4 48H30" fill="none" stroke="currentColor" stroke-width="2" />
+        <g fill="currentColor" opacity="0.45">
+          <rect x="5" y="5.5" width="9" height="10.5" rx="1.5" />
+          <rect x="17" y="5.5" width="9" height="10.5" rx="1.5" />
+          <rect x="5" y="18.75" width="9" height="10.5" rx="1.5" />
+          <rect x="17" y="18.75" width="9" height="10.5" rx="1.5" />
+          <rect x="5" y="32" width="9" height="10.5" rx="1.5" />
+          <rect x="17" y="32" width="9" height="10.5" rx="1.5" />
+        </g>
       </g>
-      <rect x="60" y="15" width="22" height="24" rx="2" fill="currentColor" opacity="0.45" />
-      <rect x="60" y="43" width="16" height="3" rx="1.5" fill="currentColor" opacity="0.95" />
-      <rect x="60" y="48" width="10" height="3" rx="1.5" fill="currentColor" opacity="0.5" />
+      <g transform="matrix(1 -.2 0 1 48 11)">
+        <path d="M0 0H26Q30 0 30 4V44Q30 48 26 48H0" fill="none" stroke="currentColor" stroke-width="2" />
+        <rect x="5" y="6" width="20" height="24" rx="1" fill="currentColor" opacity="0.45" />
+        <path d="M5 35H25M5 39H20M14 43H25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </g>
+      <path d="M48 11V59" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3.2 3.2" />
     </template>
 
     <!-- Handedness: unified right palm + wrist + thumb gripping the phone

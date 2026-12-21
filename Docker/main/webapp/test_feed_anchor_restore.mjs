@@ -135,6 +135,7 @@ const METHOD_NAMES = [
   // ZING-47: mounted publishes the quick-action dock; the harness ctx has no
   // dual-pane state, so the extracted method must run against the stubs.
   "_syncQuickFabDock",
+  "_observeFeedZone",
   // ZING-17 review fixes: landing prediction / cache seeding / browse state
   "_primePreviewRowCache", "_feedVirtualPredictedOffsetTop",
   "_stampFeedVirtualOffsetTop", "_previewBrowseState", "_feedVirtualOverscanRows",

@@ -220,7 +220,11 @@
          (dual pane) joins the row, and under Auto a live caption states what
          the resolution actually is -- the cards' sub-labels cannot say that. -->
     <div class="text-body-2 font-weight-medium mb-2">{{ t('settings.interaction.preview_ui_mode') }}</div>
-    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.interaction.preview_ui_mode')">
+    <!-- ZING-47 user round 3: this row carries its own modifier -- under a
+         dual pane the five cards stay on ONE line (the hinge band becomes the
+         grid track between card three and four) instead of wrapping 3+2
+         inside the half-width rule. Every other setting row keeps it. -->
+    <div class="vo-card-row vo-card-row--template" role="radiogroup" :aria-label="t('settings.interaction.preview_ui_mode')">
       <VisualOptionCard
         v-for="opt in uiTemplateCards"
         :key="opt.value"

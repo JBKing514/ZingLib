@@ -347,7 +347,7 @@ test("ZING-47: the quick-fab dock is store-driven, the fixed left override is go
   assert.match(store, /const quickFabDock = ref\(null\);/);
   assert.match(store, /dock\.side === "right"[\s\S]{0,200}right: `\$\{Number\(dock\.offsetPx\) \|\| 24\}px`/, "the mirrored dock wins");
   const dash = read("./src/views/DashboardScopePage.vue");
-  assert.match(dash, /_syncQuickFabDock\(\) \{[\s\S]{0,400}side: this\.effectiveHandedness === "left" \? "right" : "left"/);
+  assert.match(dash, /_syncQuickFabDock\(\) \{[\s\S]{0,1400}side: this\.effectiveHandedness === "left" \? "right" : "left"/);
   assert.match(dash, /dualScreenActive\(\) \{\s*\n\s*this\._syncQuickFabDock\(\);\s*\n\s*\}/, "the dual-pane state re-docks the stack");
   const layout = read("./src/layouts/MainLayout.vue");
   assert.match(layout, /setPreviewUiModeProvider\(\(\) => settingsStore\.config\?\.REC_PREVIEW_UI_MODE\)/, "the shell feeds the live preference");
@@ -361,4 +361,24 @@ test("ZING-47: the quick-fab dock is store-driven, the fixed left override is go
   const composable = read("./src/composables/useDualScreen.js");
   assert.match(composable, /export function clearLegacyDuoMode\(\) \{/, "the release path exists");
   assert.match(composable, /localStorage\.removeItem\(STORAGE_KEY\);/, "the legacy key is removed");
+});
+
+test("ZING-47 user round 3: the quick-action dock is measured from the gallery zone", () => {
+  const dash = read("./src/views/DashboardScopePage.vue");
+  // The observer re-binds on the node swap and re-docks on every zone
+  // geometry move (sidebar overlay / rail / permanent drawer).
+  assert.match(
+    dash,
+    /_observeFeedZone\(\) \{[\s\S]{0,700}?_feedZoneRo\.observe\(zoneEl\);\s*\n\s*\}\s*\n\s*this\._syncQuickFabDock\(\);/,
+  );
+  assert.match(dash, /"\$refs\.homeItemsZone"\(\) \{\s*\n\s*this\._observeFeedZone\(\);\s*\n\s*\},/);
+  // The single-panel branch measures the REAL edge; the mirror applies only
+  // where a left-docked side pane can cover the stack.
+  assert.match(dash, /const mirrored = this\.isTabletDrawerPreview && this\.effectiveHandedness === "left" && this\.showMobilePreview;/);
+  assert.match(dash, /viewportW - rect\.right - 2 : rect\.left - 2/);
+  assert.match(dash, /showMobilePreview\(next\) \{[\s\S]{0,220}?this\._syncQuickFabDock\(\);/);
+  // The store's 960px-breakpoint / rail-preference guess is gone.
+  const store = read("./src/stores/dashboardStore.js");
+  assert.doesNotMatch(store, /_getRail\(\) \? 92 : 292/, "no breakpoint guess left");
+  assert.match(store, /return \{\};/, "the pre-measure fallback is the CSS home");
 });

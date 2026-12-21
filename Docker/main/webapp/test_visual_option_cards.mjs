@@ -98,6 +98,54 @@ test("VisualOptionArt renders every named schematic in currentColor only", () =>
   assert.doesNotMatch(art, /:view-box=/, "no kebab-case viewBox binding");
 });
 
+test("the dual-pane book projects the entire gallery and preview onto opposite pages", () => {
+  const art = read("./src/components/VisualOptionArt.vue");
+  const book = art.split("name === 'ui-dual'")[1].split("</template>")[0];
+  const pages = [...book.matchAll(/<g transform="matrix\(1 ([-.\d]+) 0 1 (\d+) (\d+)\)">([\s\S]*?)<\/g>/g)];
+  assert.equal(pages.length, 2);
+  const [, leftSlope, x, y, gallery] = pages[0];
+  const [, rightSlope, spineX, spineY, preview] = pages[1];
+  assert.ok(Number(leftSlope) > 0);
+  assert.equal(Number(leftSlope), -Number(rightSlope));
+  assert.equal(Number(y) + (spineX - x) * leftSlope, Number(spineY), "page tops meet at the fold");
+  assert.equal((gallery.match(/<rect /g) || []).length, 6, "all six tiles share the left page shear");
+  assert.match(preview, /<rect [^>]+>[\s\S]*<path /, "cover and caption follow the right page");
+  assert.match(book, /stroke-dasharray=/, "dashed fold");
+});
+
+test("ZING-47 user round 3: the template row stays on ONE line under a dual pane", () => {
+  const page = read("./src/views/settings/GeneralSettingsPage.vue");
+  const css = read("./src/styles/app.css");
+  assert.match(page, /class="vo-card-row vo-card-row--template" role="radiogroup"/);
+  // The hinge band becomes the grid track BETWEEN card three and four; the
+  // card tracks scale down on narrow panes instead of wrapping or pressing
+  // onto the seam; a 1fr spacer track hugs the two segments to their panels
+  // at every width.
+  assert.match(
+    css,
+    /html\.duo-active \.vo-card-row--template:not\(\.vo-card-row--pocket\) \{[\s\S]{0,600}?grid-template-columns:[\s\S]*?repeat\(3, min\(132px, calc\(\(var\(--duo-left-width, 50%\) - 68px\) \/ 3\)\)[\s\S]*?var\(--duo-hinge, 27px\)[\s\S]*?minmax\(0, 1fr\)[\s\S]*?repeat\(2, min\(132px,[\s\S]*?align-items: stretch;/,
+  );
+  assert.match(
+    css,
+    /html\.duo-active \.vo-card-row--template:not\(\.vo-card-row--pocket\) \.vo-card--full \{[\s\S]{0,200}?max-width: 132px;[\s\S]{0,120}?justify-self: stretch;/,
+  );
+  // Auto-placement would drop card four into the hinge track: the right
+  // segment's columns are placed explicitly.
+  assert.match(
+    css,
+    /html\.duo-active \.vo-card-row--template:not\(\.vo-card-row--pocket\) > :nth-child\(4\) \{\s*\n\s*grid-column: 6;\s*\n\}/,
+  );
+  assert.match(
+    css,
+    /html\.duo-active \.vo-card-row--template:not\(\.vo-card-row--pocket\) > :nth-child\(5\) \{\s*\n\s*grid-column: 7;\s*\n\}/,
+  );
+  // Every other row keeps the half-width wrap rule untouched.
+  assert.match(
+    css,
+    /html\.duo-active \.vo-card-row:not\(\.vo-card-row--pocket\) \{\s*\n\s*max-width: calc\(50% - 48px\);\s*\n\}/,
+  );
+});
+
 test("the handedness schematic is a COMPLETE hand, mirrored for the left card", () => {
   const art = read("./src/components/VisualOptionArt.vue");
   const hand = art.slice(art.indexOf("name === 'hand-right'"), art.indexOf("name === 'grid-auto'"));
@@ -188,7 +236,9 @@ test("the settings Interaction card binds the five UI templates and the two hand
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
   assert.match(page, /import VisualOptionCard from "\.\.\/\.\.\/components\/VisualOptionCard\.vue"/);
   // UI template row: radiogroup + one card per config value + the explainer.
-  assert.match(page, /class="vo-card-row" role="radiogroup" :aria-label="t\('settings\.interaction\.preview_ui_mode'\)"/);
+  // ZING-47 user round 3: the row carries its own modifier (one line under a
+  // dual pane) -- the other rows keep the bare class.
+  assert.match(page, /class="vo-card-row vo-card-row--template" role="radiogroup" :aria-label="t\('settings\.interaction\.preview_ui_mode'\)"/);
   // Review round 1: the comparison values are normalized (trim + lowercase),
   // so a legacy config carrying case or whitespace still highlights a card.
   assert.match(

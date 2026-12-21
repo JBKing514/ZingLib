@@ -845,6 +845,7 @@
   "settings.interaction.preview_ui_mode.desktop.sub": "悬浮预览",
   "settings.interaction.preview_ui_mode.hint": "根据设备及窗口尺寸自动选择布局。",
   "settings.interaction.preview_drawer_side": "惯用手设置",
+  "settings.interaction.preview_drawer_side.hint": "仅影响手机及平板布局，桌面模式使用标准布局。",
   "settings.interaction.preview_drawer_side.right": "右手",
   "settings.interaction.preview_drawer_side.left": "左手",
   "settings.section.grid_density": "画廊网格密度",

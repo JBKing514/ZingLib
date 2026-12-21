@@ -81,6 +81,10 @@ export const CHANGELOG_RELEASES = [
       ],
       fixes: [
         {
+          zh: "桌面模式惯用手修正：悬浮预览固定标准布局，手机 / 平板仍随惯用手偏好",
+          en: "Desktop-mode handedness fix: the hover preview keeps the standard layout while phone / tablet still follow the preference",
+        },
+        {
           zh: "自定义调色弹窗改草稿态：选三色 → 点「应用」才生效，取消 / Esc / 遮罩丢弃草稿",
           en: "Custom palette dialog edits a draft: pick three colours, Apply commits, Cancel discards",
         },

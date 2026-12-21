@@ -634,6 +634,8 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
     isTabletDrawerPreview: false,
     showMobilePreview: false,
     previewDrawerSide: "right",
+    // ZING-36: the layout signature consumes the RESOLVED handedness.
+    effectiveHandedness: "right",
     viewportWidth: 1101,
     // The content-width basis: 1101 base, 489 duo-preview (left panel minus
     // the grid insets), 661 tablet drawer (viewport minus the 440px pane).
@@ -659,6 +661,7 @@ test("ZING-17: the layout signature separates every reflowing preview", () => {
   });
   const drawerL = key({
     isTabletDrawerPreview: true, showMobilePreview: true, previewDrawerSide: "left",
+    effectiveHandedness: "left",
     _feedVirtualContentWidth: () => 661,
   });
   assert.match(drawerR, /-pvR\|w10\|/, `drawer right key: ${drawerR}`);

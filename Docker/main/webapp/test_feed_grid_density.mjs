@@ -412,6 +412,7 @@ test("the row-gap estimate and the layout key follow the resolved gap", () => {
       isTabletDrawerPreview: false,
       showMobilePreview: false,
       previewDrawerSide: "right",
+      effectiveHandedness: "right",
       _feedVirtualContentWidth: () => 1101,
       ...over,
     };

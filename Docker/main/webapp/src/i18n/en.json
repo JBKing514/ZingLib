@@ -845,6 +845,7 @@
   "settings.interaction.preview_ui_mode.desktop.sub": "Hover preview",
   "settings.interaction.preview_ui_mode.hint": "The layout is chosen automatically from the device and window size.",
   "settings.interaction.preview_drawer_side": "Handedness",
+  "settings.interaction.preview_drawer_side.hint": "Affects the phone and tablet layouts only; desktop mode uses the standard layout.",
   "settings.interaction.preview_drawer_side.right": "Right-handed",
   "settings.interaction.preview_drawer_side.left": "Left-handed",
   "settings.section.grid_density": "Gallery grid density",

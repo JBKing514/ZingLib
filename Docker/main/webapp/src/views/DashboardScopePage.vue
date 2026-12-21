@@ -696,7 +696,7 @@
                 :is-favorited="isFavorited(desktopHoverPreviewItem)"
                 :item-rating-value="itemRatingValue"
                 :allow-delete-local="isLocalScope()"
-                :action-handedness="previewDrawerSide"
+                :action-handedness="effectiveHandedness"
                 :action-layout-context="previewActionLayoutContext"
                 @start-reader="startReader"
                 @start-reader-at-page="startReaderAtPage"
@@ -727,7 +727,7 @@
                    mirrored to the right edge -- the same side the phone
                    sheet's mirrored action row docks at. Right-handed keeps
                    the historic arrangement. -->
-              <div class="mobile-preview-toolbar" :class="{ 'mobile-preview-toolbar-mirror': previewDrawerSide === 'left' }">
+              <div class="mobile-preview-toolbar" :class="{ 'mobile-preview-toolbar-mirror': effectiveHandedness === 'left' }">
                 <div class="d-flex ga-2 align-center">
                   <v-btn size="small" icon="mdi-arrow-left" color="primary" variant="tonal" @click="closeMobilePreview" />
                   <v-btn size="small" icon="mdi-home-variant-outline" color="secondary" variant="tonal" @click="closeAllOverlayPanels" />
@@ -748,7 +748,7 @@
                   :is-favorited="isFavorited(resolvedMobilePreviewItem)"
                   :item-rating-value="itemRatingValue"
                   :allow-delete-local="isLocalScope()"
-                  :action-handedness="previewDrawerSide"
+                  :action-handedness="effectiveHandedness"
                   :action-layout-context="previewActionLayoutContext"
                   @start-reader="startReader"
                   @start-reader-at-page="startReaderAtPage"
@@ -930,7 +930,7 @@
             :seed-tag="tagExploreSeedTag"
             :is-mobile="isMobile"
             :preview-ui-mode="effectivePreviewUiMode"
-            :preview-drawer-side="previewDrawerSide"
+            :preview-drawer-side="effectiveHandedness"
             :desktop-anchor-x="desktopHoverPreviewX"
             :desktop-anchor-y="desktopHoverPreviewY"
             :category-defs="localCategoryDefs"
@@ -995,6 +995,7 @@ import FeedPullToPage from "../components/dashboard/FeedPullToPage.vue";
 import CardProgressBadge from "../components/dashboard/CardProgressBadge.vue";
 import CardRatingBadge from "../components/dashboard/CardRatingBadge.vue";
 import FeedCard from "../components/dashboard/FeedCard.vue";
+import { resolveEffectiveHandedness } from "../utils/previewHandedness";
 import {
   FEED_SCROLL_SAME,
   FEED_SCROLL_STALE,
@@ -1386,6 +1387,17 @@ export default {
       const side = String(this.config?.REC_PREVIEW_DRAWER_SIDE || "right").trim().toLowerCase();
       return side === "left" ? "left" : "right";
     },
+    // ZING-36 AB closing: ONE layout-level handedness resolution. The desktop
+    // hover ghost always renders the standard (right) layout -- mirroring a
+    // fixed full-width surface by the phone/tablet preference read wrong --
+    // while the phone sheet and the tablet drawer keep following the user's
+    // preference. `auto` is already resolved by `effectivePreviewUiMode`
+    // (width + touch), so resizing re-resolves the mode and this follows; no
+    // second window-size rule exists, and the saved preference is never
+    // rewritten (the settings card still shows the user's raw pick).
+    effectiveHandedness() {
+      return resolveEffectiveHandedness(this.effectivePreviewUiMode, this.previewDrawerSide);
+    },
     // ZING-21: the layout context PreviewCard's action row mirrors against.
     // The tablet drawer and the duo right panel are edge-aligned panes (their
     // button rows dock at the screen edge); the phone sheet and the desktop
@@ -1400,8 +1412,8 @@ export default {
     mobilePreviewPaneClass() {
       return {
         "tablet-preview-drawer": this.isTabletDrawerPreview,
-        "drawer-left": this.isTabletDrawerPreview && this.previewDrawerSide === "left",
-        "drawer-right": this.isTabletDrawerPreview && this.previewDrawerSide !== "left",
+        "drawer-left": this.isTabletDrawerPreview && this.effectiveHandedness === "left",
+        "drawer-right": this.isTabletDrawerPreview && this.effectiveHandedness !== "left",
       };
     },
     mobilePreviewTransitionName() {
@@ -1417,8 +1429,8 @@ export default {
     },
     dashboardPageShellClass() {
       return {
-        "tablet-preview-open-right": this.isTabletDrawerPreview && this.showMobilePreview && this.previewDrawerSide !== "left",
-        "tablet-preview-open-left": this.isTabletDrawerPreview && this.showMobilePreview && this.previewDrawerSide === "left",
+        "tablet-preview-open-right": this.isTabletDrawerPreview && this.showMobilePreview && this.effectiveHandedness !== "left",
+        "tablet-preview-open-left": this.isTabletDrawerPreview && this.showMobilePreview && this.effectiveHandedness === "left",
       };
     },
     longPressPickerStyle() {
@@ -1617,7 +1629,7 @@ export default {
       // keeps the base key and the open/close landings nothing.
       const drawerPreview = this.isTabletDrawerPreview && this.showMobilePreview;
       const preview = (this.dualScreenActive || drawerPreview) && this.showMobilePreview ? "-pv" : "";
-      const side = drawerPreview ? (this.previewDrawerSide === "left" ? "L" : "R") : "";
+      const side = drawerPreview ? (this.effectiveHandedness === "left" ? "L" : "R") : "";
       const widthBucket = Math.round(Math.max(0, this._feedVirtualContentWidth()) / 64);
       // ZING-24 review AB #4: three more SYNCHRONOUS row-height dimensions --
       // (a) the cover-height mode (fixed auto box vs width-adaptive cover:
@@ -1971,7 +1983,9 @@ export default {
         }
       }
     },
-    previewDrawerSide() {
+    // ZING-36: the rail sync follows the RESOLVED handedness -- under desktop
+    // a preference change must not move the (tablet-only) rail state.
+    effectiveHandedness() {
       this.ensureLeftTabletPreviewRailMode();
       this.restoreLeftTabletPreviewRailMode();
     },
@@ -2156,7 +2170,7 @@ export default {
         // geometry -- and therefore the content-width bucket -- follows the
         // right panel; right-handed duo keeps the left panel. Same -48px
         // container inset the CSS max-width rules assume.
-        const sideWidth = this.previewDrawerSide === "left"
+        const sideWidth = this.effectiveHandedness === "left"
           ? Number(dualScreen.state.rightWidth || dualScreen.state.leftWidth || vw)
           : Number(dualScreen.state.leftWidth || vw);
         return Math.max(0, sideWidth - 48);
@@ -2686,7 +2700,7 @@ export default {
       }
     },
     ensureLeftTabletPreviewRailMode() {
-      if (!this.isTabletDrawerPreview || !this.showMobilePreview || this.previewDrawerSide !== "left") return;
+      if (!this.isTabletDrawerPreview || !this.showMobilePreview || this.effectiveHandedness !== "left") return;
       const layout = useLayoutStore();
       if (this._leftPreviewPrevRail === null) {
         this._leftPreviewPrevRail = !!layout.rail;
@@ -2697,7 +2711,7 @@ export default {
     },
     restoreLeftTabletPreviewRailMode(force = false) {
       if (this._leftPreviewPrevRail === null) return;
-      if (!force && this.isTabletDrawerPreview && this.showMobilePreview && this.previewDrawerSide === "left") return;
+      if (!force && this.isTabletDrawerPreview && this.showMobilePreview && this.effectiveHandedness === "left") return;
       const layout = useLayoutStore();
       layout.rail = !!this._leftPreviewPrevRail;
       this._leftPreviewPrevRail = null;
@@ -2729,8 +2743,8 @@ export default {
       const absDx = Math.abs(dx);
       const absDy = Math.abs(dy);
       if (!this.isTabletDrawerPreview || absDx < 64 || absDx < absDy * 1.2) return;
-      const closeBySwipe = (this.previewDrawerSide === "left" && dx <= -64)
-        || (this.previewDrawerSide !== "left" && dx >= 64);
+      const closeBySwipe = (this.effectiveHandedness === "left" && dx <= -64)
+        || (this.effectiveHandedness !== "left" && dx >= 64);
       if (closeBySwipe) {
         this.closeMobilePreview();
       }

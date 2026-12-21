@@ -139,7 +139,9 @@ test("narrow phones compact the row instead of clipping it", () => {
 test("DashboardScopePage passes handedness + layout context to both panes", () => {
   // Desktop hover ghost AND the mobile pane (phone sheet / tablet drawer /
   // duo right panel) -- exactly two PreviewCard embeds on this page.
-  const handednessBinds = DASH.match(/:action-handedness="previewDrawerSide"/g) || [];
+  // ZING-36 AB closing: both embeds consume the RESOLVED layout-level
+  // handedness (desktop fixed right; phone/tablet follow the preference).
+  const handednessBinds = DASH.match(/:action-handedness="effectiveHandedness"/g) || [];
   const contextBinds = DASH.match(/:action-layout-context="previewActionLayoutContext"/g) || [];
   assert.equal(handednessBinds.length, 2, "both PreviewCard embeds pass the handedness");
   assert.equal(contextBinds.length, 2, "both PreviewCard embeds pass the layout context");
@@ -152,10 +154,55 @@ test("DashboardScopePage passes handedness + layout context to both panes", () =
   assert.match(DASH, /previewDrawerSide\(\) \{\s*\n\s*const side = String\(this\.config\?\.REC_PREVIEW_DRAWER_SIDE \|\| "right"\)/);
 });
 
+test("effectiveHandedness resolves desktop fixed and phone/tablet by preference", async () => {
+  const { resolveEffectiveHandedness, normalizeHandedness } = await import("./src/utils/previewHandedness.js");
+  // Desktop: ALWAYS the standard right layout, whatever the preference says.
+  assert.equal(resolveEffectiveHandedness("desktop", "left"), "right");
+  assert.equal(resolveEffectiveHandedness("desktop", "right"), "right");
+  assert.equal(resolveEffectiveHandedness("DESKTOP ", "left"), "right");
+  // Phone / tablet: the normalized preference (only "left" survives).
+  assert.equal(resolveEffectiveHandedness("phone", "left"), "left");
+  assert.equal(resolveEffectiveHandedness("phone", "right"), "right");
+  assert.equal(resolveEffectiveHandedness("tablet", "LEFT"), "left");
+  assert.equal(resolveEffectiveHandedness("tablet", ""), "right");
+  assert.equal(resolveEffectiveHandedness("tablet", null), "right");
+  assert.equal(resolveEffectiveHandedness("tablet", "bananas"), "right");
+  // `auto` is resolved upstream by effectivePreviewUiMode and never reaches
+  // the resolver; an unknown mode falls back to the preference path.
+  assert.equal(resolveEffectiveHandedness("", "left"), "left");
+  assert.equal(normalizeHandedness(" Left "), "left");
+  assert.equal(normalizeHandedness(undefined), "right");
+  // The layout layer consumes it through ONE computed; the raw preference is
+  // read exactly twice (its own computed + the resolver call) -- every other
+  // layout site reads the resolved value.
+  assert.match(DASH, /import \{ resolveEffectiveHandedness \} from "\.\.\/utils\/previewHandedness";/);
+  assert.match(
+    DASH,
+    /effectiveHandedness\(\) \{\s*\n\s*return resolveEffectiveHandedness\(this\.effectivePreviewUiMode, this\.previewDrawerSide\);\s*\n\s*\}/,
+  );
+  assert.equal((DASH.match(/previewDrawerSide/g) || []).length, 2, "only the computed + the resolver read the raw preference");
+  assert.match(DASH, /"drawer-left": this\.isTabletDrawerPreview && this\.effectiveHandedness === "left"/);
+  assert.match(DASH, /"tablet-preview-open-left": this\.isTabletDrawerPreview && this\.showMobilePreview && this\.effectiveHandedness === "left"/);
+  assert.match(DASH, /const side = drawerPreview \? \(this\.effectiveHandedness === "left" \? "L" : "R"\) : ""/);
+  assert.match(DASH, /const closeBySwipe = \(this\.effectiveHandedness === "left" && dx <= -64\)/);
+  // The rail-sync watcher follows the resolved handedness, not the raw one.
+  assert.match(
+    DASH,
+    /effectiveHandedness\(\) \{\s*\n\s*this\.ensureLeftTabletPreviewRailMode\(\);\s*\n\s*this\.restoreLeftTabletPreviewRailMode\(\);\s*\n\s*\}/,
+  );
+  // The settings caption explains the scope, both locales.
+  const general = read("./src/views/settings/GeneralSettingsPage.vue");
+  assert.match(general, /t\('settings\.interaction\.preview_drawer_side\.hint'\)/);
+  const zh = JSON.parse(read("./src/i18n/zh.json"));
+  const en = JSON.parse(read("./src/i18n/en.json"));
+  assert.equal(zh["settings.interaction.preview_drawer_side.hint"], "仅影响手机及平板布局，桌面模式使用标准布局。");
+  assert.ok(String(en["settings.interaction.preview_drawer_side.hint"] || "").trim());
+});
+
 test("the preview toolbar mirrors its control group for left hands", () => {
   assert.match(
     DASH,
-    /class="mobile-preview-toolbar" :class="\{ 'mobile-preview-toolbar-mirror': previewDrawerSide === 'left' \}"/,
+    /class="mobile-preview-toolbar" :class="\{ 'mobile-preview-toolbar-mirror': effectiveHandedness === 'left' \}"/,
   );
   assert.match(
     DASH,
@@ -201,7 +248,7 @@ test("the virtual-grid content width follows the feed's screen in duo", () => {
   // bucket follows the RIGHT panel; right-handed keeps the left panel.
   assert.match(
     DASH,
-    /const sideWidth = this\.previewDrawerSide === "left"\s*\n\s*\? Number\(dualScreen\.state\.rightWidth \|\| dualScreen\.state\.leftWidth \|\| vw\)\s*\n\s*: Number\(dualScreen\.state\.leftWidth \|\| vw\);/,
+    /const sideWidth = this\.effectiveHandedness === "left"\s*\n\s*\? Number\(dualScreen\.state\.rightWidth \|\| dualScreen\.state\.leftWidth \|\| vw\)\s*\n\s*: Number\(dualScreen\.state\.leftWidth \|\| vw\);/,
   );
 });
 

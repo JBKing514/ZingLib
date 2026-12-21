@@ -239,6 +239,9 @@
         @select="onDrawerSideSelect(opt.value)"
       />
     </div>
+    <!-- ZING-36 AB closing: the preference only moves the phone / tablet
+         layouts -- the desktop hover ghost keeps the standard layout. -->
+    <div class="text-caption text-medium-emphasis mt-2">{{ t('settings.interaction.preview_drawer_side.hint') }}</div>
   </v-card>
 
   <!-- ZING-24: gallery grid density. ZING-29: the three selects bind the

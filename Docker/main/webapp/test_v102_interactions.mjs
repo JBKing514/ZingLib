@@ -197,8 +197,8 @@ test("a left-docked preview pane pushes the feed aside like the right one does",
   assert.match(dash, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{[\s\S]*?right: auto;/);
 
   // The two sides are mutually exclusive: a side cannot pad both ways.
-  assert.match(shell, /"tablet-preview-open-right": this\.isTabletDrawerPreview && this\.showMobilePreview && this\.previewDrawerSide !== "left"/);
-  assert.match(shell, /"tablet-preview-open-left": this\.isTabletDrawerPreview && this\.showMobilePreview && this\.previewDrawerSide === "left"/);
+  assert.match(shell, /"tablet-preview-open-right": this\.isTabletDrawerPreview && this\.showMobilePreview && this\.effectiveHandedness !== "left"/);
+  assert.match(shell, /"tablet-preview-open-left": this\.isTabletDrawerPreview && this\.showMobilePreview && this\.effectiveHandedness === "left"/);
 });
 
 test("closing the preview pane never resurrects the previous gallery's card", () => {

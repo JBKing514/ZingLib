@@ -325,8 +325,22 @@ test("ZING-47: the compact action row keeps icons centred and a11y intact", () =
     /function measureActionsFit\(\) \{[\s\S]{0,1200}?actionsCompact\.value = required > available;/,
     "the fit is measured, not keyed off a fixed width",
   );
-  assert.match(CARD, /actionsFitRo\.observe\(actionsRowEl\.value\);/, "the row's own width re-measures");
+  assert.match(CARD, /actionsFitRo\.observe\(el\);/, "the row's own width re-measures");
   assert.match(CARD, /onUpdated\(\(\) => measureActionsFit\(\)\);/, "item / favourite / language changes re-measure");
+  // ZING-47 AB #2: the required width sums the PARTS (state-independent -- a
+  // compacted button's offsetWidth carries the 40px minimum and would
+  // overestimate), and the v-if'd row's observer re-binds on the ref swap.
+  assert.match(
+    CARD,
+    /function buttonFullWidth\(button\) \{[\s\S]{0,700}?return padX \+ borderX \+ iconW \+ faceGap \+ label\.offsetWidth;/,
+    "the full width is summed from parts, not the painted button",
+  );
+  assert.match(
+    CARD,
+    /watch\(actionsRowEl, \(\) => \{\s*\n\s*observeActionsRow\(\);\s*\n\s*measureActionsFit\(\);\s*\n\}\);/,
+    "edit mode replacing the row re-binds the observer and re-measures",
+  );
+  assert.match(CARD, /actionsFitRo\.disconnect\(\);/, "the observer re-binds instead of stacking");
   assert.match(
     CARD,
     /\.preview-actions-face \{\s*\n\s*display: inline-flex;\s*\n\s*align-items: center;\s*\n\s*justify-content: center;\s*\n\s*gap: 6px;\s*\n\}/,

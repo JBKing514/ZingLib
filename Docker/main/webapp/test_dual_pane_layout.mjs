@@ -284,3 +284,23 @@ test("legacy off vetoes Auto only -- an explicit pick is never blocked", () => {
   assert.equal(offAuto.active, false);
   assert.equal(offAuto.reason, "legacy-off");
 });
+
+test("AB #1: an explicit template wins over the legacy key -- no rewrite", () => {
+  // The legacy key is only consulted under Auto: a shared `desktop` pick stays
+  // desktop even with a browser-local `on`, and nothing in the resolution
+  // hands the shell a config write (the resolver is pure).
+  const desktopOn = resolveDualPaneLayout(base({ uiMode: "desktop", legacyDuoMode: "on", viewport: 1440, touch: false, coarsePointer: false }));
+  assert.equal(desktopOn.active, false);
+  assert.equal(desktopOn.effectiveUiMode, "desktop");
+  const phoneOn = resolveDualPaneLayout(base({ uiMode: "phone", legacyDuoMode: "on" }));
+  assert.equal(phoneOn.active, false);
+  assert.equal(phoneOn.effectiveUiMode, "phone");
+  const tabletOn = resolveDualPaneLayout(base({ uiMode: "tablet", legacyDuoMode: "on" }));
+  assert.equal(tabletOn.active, false);
+  assert.equal(tabletOn.effectiveUiMode, "tablet");
+  // Under Auto the key keeps the manual dual-pane effect (browser-local).
+  const autoOn = resolveDualPaneLayout(base({ uiMode: "auto", legacyDuoMode: "on" }));
+  assert.equal(autoOn.active, true);
+  assert.equal(autoOn.effectiveUiMode, "duo");
+  assert.equal(autoOn.reason, "legacy-on");
+});

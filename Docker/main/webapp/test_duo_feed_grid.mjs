@@ -353,10 +353,11 @@ test("ZING-47: the quick-fab dock is store-driven, the fixed left override is go
   assert.match(layout, /setPreviewUiModeProvider\(\(\) => settingsStore\.config\?\.REC_PREVIEW_UI_MODE\)/, "the shell feeds the live preference");
   assert.match(layout, /watch\(\(\) => settingsStore\.config\?\.REC_PREVIEW_UI_MODE, \(\) => dualScreen\.refresh\(\), \{ immediate: true \}\);/, "config changes re-run the probe");
   // ZING-47 review #4: the one-time legacy migration -- a stored `on` becomes
-  // the manual dual-pane choice and the legacy key is released; an explicit
-  // pick releases it too (the settings page calls clearLegacyMode).
-  assert.match(layout, /LEGACY_DUO_MIGRATED_KEY = "zinglib\.duoModeMigrated"/, "the migration is one-time");
-  assert.match(layout, /settingsStore\.config\.REC_PREVIEW_UI_MODE = "duo";\s*\n\s*dualScreen\.clearLegacyMode\(\);/, "legacy on migrates to the manual choice");
+  // ZING-47 AB #1: the legacy key stays BROWSER-LOCAL -- the shell must not
+  // rewrite the shared config for it; an explicit template pick wins over the
+  // key, and the settings pick releases it (clearLegacyMode).
+  assert.doesNotMatch(layout, /LEGACY_DUO_MIGRATED_KEY/, "no one-time config migration in the shell");
+  assert.doesNotMatch(layout, /settingsStore\.config\.REC_PREVIEW_UI_MODE = "duo";/, "legacy on never writes the shared template");
   const composable = read("./src/composables/useDualScreen.js");
   assert.match(composable, /export function clearLegacyDuoMode\(\) \{/, "the release path exists");
   assert.match(composable, /localStorage\.removeItem\(STORAGE_KEY\);/, "the legacy key is removed");

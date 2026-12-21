@@ -452,10 +452,34 @@ const actionsRowMirror = computed(() => resolveActionsRowMirror(props.actionHand
  * open/close, duo fold); the buttons' width moves with the item, the
  * favourite state, the resume button and the UI language, so every one of
  * those re-measures.
+ *
+ * ZING-47 AB #2: the required width of a secondary button is summed from its
+ * PARTS (padding + border + icon + face gap + label), never from the painted
+ * button: a compacted button carries the 40px minimum width, and adding the
+ * label on top of it OVERESTIMATES the icon+text width -- at the borderline
+ * that keeps the row compacted at widths where the full row actually fits
+ * (the two 840px states the arbitration caught). Part sums are identical in
+ * both compact states, so the predicate stays history-free.
+ *
+ * The row sits behind `v-if`: edit mode REPLACES the node, so the observer is
+ * re-bound on the ref swap and the fit re-measured immediately -- onUpdated
+ * alone misses the resizes of the new node.
  */
 const actionsRowEl = ref(null);
 const actionsCompact = ref(false);
 let actionsFitRo = null;
+function buttonFullWidth(button) {
+  const label = button.querySelector(".preview-actions-label");
+  if (!label) return button.offsetWidth; // start / resume: text stays in flow
+  const cs = getComputedStyle(button);
+  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const borderX = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+  const icon = button.querySelector(".v-icon, svg");
+  const iconW = icon ? icon.getBoundingClientRect().width : 0;
+  const face = label.parentElement;
+  const faceGap = face ? parseFloat(getComputedStyle(face).gap) || 0 : 0;
+  return padX + borderX + iconW + faceGap + label.offsetWidth;
+}
 function measureActionsFit() {
   const row = actionsRowEl.value;
   if (!row || typeof row.querySelectorAll !== "function") return;
@@ -466,27 +490,30 @@ function measureActionsFit() {
   const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
   let required = gap * Math.max(0, buttons.length - 1);
   for (const button of buttons) {
-    let width = button.offsetWidth;
-    const label = button.querySelector(".preview-actions-label");
-    if (label && getComputedStyle(label).position === "absolute") {
-      // Out of flow: add the face gap and the label back to recover the
-      // icon+text width the button needs on a single line.
-      const face = label.parentElement;
-      const faceGap = face ? parseFloat(getComputedStyle(face).gap) || 0 : 0;
-      width += faceGap + label.offsetWidth;
-    }
-    required += width;
+    required += buttonFullWidth(button);
   }
   actionsCompact.value = required > available;
 }
-onMounted(() => {
+function observeActionsRow() {
+  if (typeof ResizeObserver !== "function") return;
+  if (!actionsFitRo) actionsFitRo = new ResizeObserver(() => measureActionsFit());
+  // Re-bind on the ref swap: the v-if'd row is a NEW node after edit mode.
+  actionsFitRo.disconnect();
+  const el = actionsRowEl.value;
+  if (el) actionsFitRo.observe(el);
+}
+watch(actionsRowEl, () => {
+  observeActionsRow();
   measureActionsFit();
-  if (typeof ResizeObserver === "function" && actionsRowEl.value) {
-    actionsFitRo = new ResizeObserver(() => measureActionsFit());
-    actionsFitRo.observe(actionsRowEl.value);
-  }
 });
-onActivated(() => measureActionsFit());
+onMounted(() => {
+  observeActionsRow();
+  measureActionsFit();
+});
+onActivated(() => {
+  observeActionsRow();
+  measureActionsFit();
+});
 // Every re-render re-checks: the buttons' own widths are the signal (item
 // switch, favourite label, resume button, language). Setting the ref to the
 // same value does not re-trigger, so a settled row costs nothing.

@@ -5151,7 +5151,6 @@ export default {
 
 .dashboard-page-shell {
   --tablet-preview-pane-width: min(460px, 92vw);
-  --app-sidebar-rail-width: 56px;
   overflow-x: clip;
 }
 
@@ -5207,7 +5206,13 @@ export default {
 }
 
 .mobile-preview-fullscreen.tablet-preview-drawer.drawer-left {
-  left: var(--app-sidebar-rail-width);
+  /* ZING-47 AB round 3: the plain tablet left drawer follows the sidebar's
+     ACTUAL occupied width (`--v-layout-left`: 0 for the temporary overlay,
+     56px for the rail, the drawer width when permanent). The old fixed 56px
+     rail origin left the gallery's first column and the quick-action stack's
+     left edge underneath the pane whenever the sidebar occupied nothing
+     (768/820/1101px). The duo-specific override below stays byte-identical. */
+  left: var(--v-layout-left, 0px);
   right: auto;
   border-left: 0;
   border-right: 1px solid rgba(var(--v-theme-on-surface), 0.12);

@@ -281,9 +281,11 @@ test("duo left-handed split overrides dock pane and shell to their own screens",
     DASH,
     /:global\(html\.duo-active \.dashboard-page-shell\.tablet-preview-open-left \.duo-feed-left\),\s*\n:global\(html\.duo-active \.dashboard-page-shell\.tablet-preview-open-left \.duo-left-band\) \{\s*\n\s*max-width: calc\(var\(--duo-right-width, 100%\) - 48px\);\s*\n\}/,
   );
-  // The pre-existing tablet / duo-right rules stay byte-identical (the plain
-  // tablet drawer and the right-handed duo keep their geometry).
-  assert.match(DASH, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{\s*\n\s*left: var\(--app-sidebar-rail-width\);/);
+  // The pre-existing duo-right rules stay byte-identical; the plain tablet
+  // left drawer follows the sidebar's ACTUAL occupied width (AB round 3), so
+  // it never overlaps the gallery or the stack when the sidebar occupies
+  // nothing.
+  assert.match(DASH, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{[\s\S]{0,700}?left: var\(--v-layout-left, 0px\);/);
   assert.match(DASH, /\.duo-detail-right \{\s*\n\s*--tablet-preview-pane-width: var\(--duo-right-width, 50%\);\s*\n\}/);
   assert.match(DASH, /\.dashboard-page-shell\.tablet-preview-open-left \{\s*\n\s*padding-left: var\(--tablet-preview-pane-width\);\s*\n\s*\}/);
 });

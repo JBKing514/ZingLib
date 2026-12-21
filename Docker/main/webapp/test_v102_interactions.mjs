@@ -191,9 +191,11 @@ test("a left-docked preview pane pushes the feed aside like the right one does",
   assert.match(dash, /\.dashboard-page-shell\.tablet-preview-open-right \{\s*\n\s*padding-right: var\(--tablet-preview-pane-width\);/);
   assert.match(dash, /\.dashboard-page-shell\.tablet-preview-open-left \{\s*\n\s*padding-left: var\(--tablet-preview-pane-width\);/);
 
-  // The left drawer is docked against the rail, not the window edge, so it must
-  // not also claim the rail's width as its own left offset twice over.
-  assert.match(dash, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{[\s\S]*?left: var\(--app-sidebar-rail-width\);/);
+  // ZING-47 AB round 3: the left drawer is docked against the sidebar's ACTUAL
+  // occupied width (`--v-layout-left`), not a fixed rail origin -- it must not
+  // claim width twice over nor overlap the gallery when the sidebar occupies
+  // nothing.
+  assert.match(dash, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{[\s\S]*?left: var\(--v-layout-left, 0px\);/);
   assert.match(dash, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{[\s\S]*?right: auto;/);
 
   // The two sides are mutually exclusive: a side cannot pad both ways.

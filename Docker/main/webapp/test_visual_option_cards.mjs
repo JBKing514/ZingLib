@@ -146,8 +146,16 @@ test("the shared card geometry is an 8px rectangle with theme-tinted selection",
   );
   const rowBlock = css.slice(css.indexOf(".vo-card-row {"), css.indexOf(".vo-card-row--pocket"));
   assert.doesNotMatch(rowBlock, /grid-template-columns/, "no full-row stretch");
-  assert.match(css, /html\.duo-active \.vo-card-row \{\s*\n\s*max-width: calc\(50% - 48px\);\s*\n\}/, "duo rows wrap before the hinge");
-  // One uniform compact card per group: 124px wide (116-132px band), 12px
+  // AB round 3: the duo wrap guard must NOT leak onto the Dashboard popover's
+  // pocket row (it carries the base class too); the unguarded form is gone.
+  assert.match(
+    css,
+    /html\.duo-active \.vo-card-row:not\(\.vo-card-row--pocket\) \{\s*\n\s*max-width: calc\(50% - 48px\);\s*\n\}/,
+    "duo rows wrap before the hinge",
+  );
+  assert.doesNotMatch(css, /html\.duo-active \.vo-card-row \{/, "no unguarded duo max-width on the shared base class");
+  // One uniform compact card per group: 132px wide (116-132px band; the
+  // theme-mode group runs 148px), 12px
   // padding around illustration AND labels, >=44x44 touch area.
   assert.match(
     block,

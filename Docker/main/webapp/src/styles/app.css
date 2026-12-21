@@ -816,8 +816,12 @@ html.duo-active .home-sort-overlay > .home-sort-content {
 
 /* Duo: the settings content spans BOTH panels, so a long card row must wrap
    before the hinge band instead of crossing it (the flex wrap keeps the
-   compact left-aligned language; groups of 4 or fewer stay on one line). */
-html.duo-active .vo-card-row {
+   compact left-aligned language; groups of 4 or fewer stay on one line).
+   The `:not(.vo-card-row--pocket)` guard keeps the rule OFF the Dashboard
+   display-settings popover row: the pocket element carries the base class
+   too, and an unguarded max-width squeezed its five-across grid down to
+   ~24px cards inside the ~420px popover (AB arbitration, round 3). */
+html.duo-active .vo-card-row:not(.vo-card-row--pocket) {
   max-width: calc(50% - 48px);
 }
 
@@ -888,9 +892,10 @@ html.duo-active .vo-card-row {
   font-weight: 600;
 }
 
-/* The full variant: one uniform compact card per group -- 124px wide (inside
-   the 116-132px finish band), 12px padding around the illustration AND the
-   label lines, >=44x44 touch area everywhere. */
+/* The full variant: one uniform compact card per group -- 132px wide (inside
+   the 116-132px finish band; the theme-mode group runs 148px because the
+   mini-window previews need the room), 12px padding around the illustration
+   AND the label lines, >=44x44 touch area everywhere. */
 .vo-card--full {
   flex: 0 0 auto;
   width: 132px;

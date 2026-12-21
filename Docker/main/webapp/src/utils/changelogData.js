@@ -81,6 +81,10 @@ export const CHANGELOG_RELEASES = [
       ],
       fixes: [
         {
+          zh: "自定义调色弹窗改草稿态：选三色 → 点「应用」才生效，取消 / Esc / 遮罩丢弃草稿",
+          en: "Custom palette dialog edits a draft: pick three colours, Apply commits, Cancel discards",
+        },
+        {
           zh: "API Key 哈希加盐，参数化自助路径不再 403",
           en: "Key hashes carry an installation salt; parameterised self-service paths no longer 403",
         },

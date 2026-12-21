@@ -533,8 +533,9 @@ test("the general settings page keeps live store references and auto-switches to
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
   assert.match(page, /import \{ storeToRefs \} from "pinia"/);
   assert.match(page, /\.\.\.storeToRefs\(settingsStore\)/, "live refs must win over the unwrapped spread");
-  assert.match(page, /onCustomColorChanged/);
-  assert.match(page, /DATA_UI_THEME_PRESET\s*=\s*"custom"/, "editing a swatch switches the preset");
+  assert.match(page, /applyCustomPaletteColors/, "Apply is the single commit path");
+  assert.match(page, /v-model="customColorDraft\.primary"/, "the dialog edits a draft");
+  assert.match(page, /DATA_UI_THEME_PRESET\s*=\s*"custom"/, "applying commits the custom preset");
   assert.match(page, /normalizeHexColor/, "swatch values are normalised before they reach the theme");
 });
 

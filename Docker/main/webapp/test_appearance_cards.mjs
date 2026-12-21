@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import {
   buildInitialThemes,
   buildCustomThemes,
@@ -175,21 +176,99 @@ test("the palette row leads with the custom card and eight preset cards", () => 
   assert.doesNotMatch(page, /custom_colors_hint/);
 });
 
-test("the custom colour dialog keeps normalize + auto-switch + reset", () => {
+test("the custom colour dialog edits a DRAFT with an explicit Apply commit", () => {
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
   assert.match(page, /<v-dialog v-model="customPaletteDialog" max-width="440">/);
   assert.match(page, /t\('settings\.ui\.custom_palette_title'\)/);
-  for (const key of ["DATA_UI_THEME_CUSTOM_PRIMARY", "DATA_UI_THEME_CUSTOM_SECONDARY", "DATA_UI_THEME_CUSTOM_ACCENT"]) {
-    assert.match(page, new RegExp(`v-model="config\\.${key}"`), `dialog edits ${key}`);
+  // ZING-36 review: the three fields bind the DRAFT, never the config.
+  for (const slot of ["primary", "secondary", "accent"]) {
+    assert.match(page, new RegExp(`v-model="customColorDraft\\.${slot}"`), `dialog binds the draft ${slot}`);
   }
-  assert.match(page, /@update:model-value="onCustomColorChanged\('DATA_UI_THEME_CUSTOM_PRIMARY'\)"/);
+  assert.doesNotMatch(page, /v-model="config\.DATA_UI_THEME_CUSTOM_/);
   assert.match(page, /@click="resetCustomPaletteColors"/);
   assert.match(page, /t\('settings\.ui\.custom_palette_reset'\)/);
-  assert.match(page, /t\('settings\.ui\.custom_palette_done'\)/);
-  // Reset switches to custom only when a colour actually changed.
+  assert.match(page, /@click="customPaletteDialog = false"/);
+  assert.match(page, /t\('settings\.ui\.custom_palette_cancel'\)/);
+  assert.match(page, /@click="applyCustomPaletteColors"/);
+  assert.match(page, /t\('settings\.ui\.custom_palette_apply'\)/);
+  assert.match(page, /t\('settings\.ui\.custom_palette_draft_hint'\)/, "the draft semantics are stated in the dialog");
+  // Reset touches ONLY the draft.
   const resetAt = page.indexOf("function resetCustomPaletteColors()");
   const resetBody = page.slice(resetAt, page.indexOf("\n    }", resetAt));
-  assert.match(resetBody, /if \(changed && settingsStore\.config\.DATA_UI_THEME_PRESET !== "custom"\)/);
+  assert.match(resetBody, /customColorDraft\.value = \{/);
+  assert.doesNotMatch(resetBody, /settingsStore\.config/);
+  // Apply is the single commit: normalize + three keys + preset + close.
+  const applyAt = page.indexOf("function applyCustomPaletteColors()");
+  const applyBody = page.slice(applyAt, page.indexOf("\n    }", applyAt));
+  assert.match(applyBody, /normalizeHexColor\(customColorDraft\.value\.primary/);
+  assert.match(applyBody, /DATA_UI_THEME_CUSTOM_SECONDARY = normalizeHexColor/);
+  assert.match(applyBody, /DATA_UI_THEME_CUSTOM_ACCENT = normalizeHexColor/);
+  assert.match(applyBody, /DATA_UI_THEME_PRESET = "custom"/);
+  assert.match(applyBody, /customPaletteDialog\.value = false/);
+  // Open seeds the draft from the SAVED trio.
+  const openAt = page.indexOf("function openCustomPaletteDialog()");
+  const openBody = page.slice(openAt, page.indexOf("\n    }", openAt));
+  assert.match(openBody, /customColorDraft\.value = customDraftSeed\(\);/);
+});
+
+test("the draft dialog logic: open seeds, picking holds, reset holds, apply commits", async () => {
+  const page = read("./src/views/settings/GeneralSettingsPage.vue");
+  const start = page.indexOf("const CUSTOM_COLOR_FALLBACKS = {");
+  const applyAt = page.indexOf("function applyCustomPaletteColors()");
+  const src = page.slice(start, page.indexOf("\n    }", applyAt) + 6);
+  const { normalizeHexColor, CUSTOM_THEME_DEFAULT_COLORS } = await import("./src/utils/themePalette.js");
+  const config = {
+    DATA_UI_THEME_CUSTOM_PRIMARY: "#112233",
+    DATA_UI_THEME_CUSTOM_SECONDARY: "#445566",
+    DATA_UI_THEME_CUSTOM_ACCENT: "#778899",
+    DATA_UI_THEME_PRESET: "modern",
+  };
+  const dialog = { value: true };
+  const ctx = {
+    settingsStore: { config },
+    normalizeHexColor,
+    CUSTOM_THEME_DEFAULT_COLORS,
+    ref: (v) => ({ value: v }),
+    computed: (fn) => ({ get value() { return fn(); } }),
+    customPaletteDialog: dialog,
+    __exports: null,
+  };
+  runInNewContext(
+    src + "\n;__exports = { openCustomPaletteDialog, resetCustomPaletteColors, applyCustomPaletteColors, customColorDraft };",
+    ctx,
+  );
+  const { openCustomPaletteDialog, resetCustomPaletteColors, applyCustomPaletteColors, customColorDraft } = ctx.__exports;
+  // Open seeds the draft from the saved trio; nothing else moves.
+  openCustomPaletteDialog();
+  assert.equal(customColorDraft.value.primary, "#112233");
+  assert.equal(customColorDraft.value.secondary, "#445566");
+  assert.equal(customColorDraft.value.accent, "#778899");
+  assert.equal(config.DATA_UI_THEME_PRESET, "modern");
+  // Picking / adjusting touches ONLY the draft.
+  customColorDraft.value.primary = "#ff0000";
+  assert.equal(config.DATA_UI_THEME_CUSTOM_PRIMARY, "#112233");
+  assert.equal(config.DATA_UI_THEME_PRESET, "modern");
+  // Reset restores the DRAFT defaults, still without touching the config.
+  resetCustomPaletteColors();
+  assert.equal(customColorDraft.value.primary, CUSTOM_THEME_DEFAULT_COLORS.primary);
+  assert.equal(config.DATA_UI_THEME_CUSTOM_PRIMARY, "#112233");
+  // Apply is the single commit: normalized trio + preset=custom + close.
+  customColorDraft.value.primary = "#FF0000";
+  customColorDraft.value.secondary = "#00ff00";
+  customColorDraft.value.accent = "#0000FF";
+  applyCustomPaletteColors();
+  assert.equal(config.DATA_UI_THEME_CUSTOM_PRIMARY, "#ff0000");
+  assert.equal(config.DATA_UI_THEME_CUSTOM_SECONDARY, "#00ff00");
+  assert.equal(config.DATA_UI_THEME_CUSTOM_ACCENT, "#0000ff");
+  assert.equal(config.DATA_UI_THEME_PRESET, "custom");
+  assert.equal(dialog.value, false);
+  // A second edit WHILE already on custom commits too.
+  openCustomPaletteDialog();
+  assert.equal(customColorDraft.value.primary, "#ff0000", "reopen seeds from the SAVED trio");
+  customColorDraft.value.secondary = "#123456";
+  applyCustomPaletteColors();
+  assert.equal(config.DATA_UI_THEME_CUSTOM_SECONDARY, "#123456");
+  assert.equal(config.DATA_UI_THEME_PRESET, "custom");
 });
 
 test("the shared primitives carry the mode schematics and the palette passthrough", () => {
@@ -237,10 +316,18 @@ test("both locales carry the elegant preset names and the dialog keys", () => {
       "settings.ui.preset.custom",
       "settings.ui.custom_palette_title",
       "settings.ui.custom_palette_reset",
-      "settings.ui.custom_palette_done",
+      "settings.ui.custom_palette_cancel",
+      "settings.ui.custom_palette_apply",
+      "settings.ui.custom_palette_draft_hint",
       "settings.ui.theme_oled_hint",
     ]) {
       assert.ok(String(dict[key] || "").trim(), `${locale} carries ${key}`);
+    }
+    const exact = locale === "zh"
+      ? { "settings.ui.custom_palette_apply": "应用", "settings.ui.custom_palette_cancel": "取消" }
+      : { "settings.ui.custom_palette_apply": "Apply", "settings.ui.custom_palette_cancel": "Cancel" };
+    for (const [k, v] of Object.entries(exact)) {
+      assert.equal(dict[k], v, `${locale} carries the exact ${k}`);
     }
     assert.ok(!dict["settings.ui.custom_colors_current"], `${locale} drops the dead swatch-row key`);
     assert.ok(!dict["settings.ui.custom_colors_hint"], `${locale} drops the dead hint key`);

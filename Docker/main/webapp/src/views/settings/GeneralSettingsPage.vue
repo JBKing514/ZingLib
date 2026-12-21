@@ -390,26 +390,28 @@
     </div>
   </v-card>
 
-  <!-- ZING-35: the custom colour dialog. Opening it changes nothing; the
-       three fields keep the existing normalize + auto-switch-to-custom +
-       auto-save behaviour, and the reset button restores the shipped
-       defaults (switching to custom only when a colour actually changes). -->
+  <!-- ZING-36 review round: the custom colour dialog edits a DRAFT. Opening
+       seeds the draft from the saved trio; the three fields touch only the
+       draft; Cancel / Esc / scrim discard it; Reset restores the draft
+       defaults; only Apply commits (normalize + preset=custom), which lets
+       the theme watcher repaint immediately and the debounced auto-save
+       persist -- and only then does the custom card light up with its
+       three swatches. -->
   <v-dialog v-model="customPaletteDialog" max-width="440">
     <v-card>
       <v-card-title class="text-h6">{{ t('settings.ui.custom_palette_title') }}</v-card-title>
       <v-card-text>
         <v-text-field
-          v-model="config.DATA_UI_THEME_CUSTOM_PRIMARY"
+          v-model="customColorDraft.primary"
           :label="t('settings.ui.custom_primary')"
           type="color"
           variant="outlined"
           density="compact"
           color="primary"
           hide-details
-          @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_PRIMARY')"
         />
         <v-text-field
-          v-model="config.DATA_UI_THEME_CUSTOM_SECONDARY"
+          v-model="customColorDraft.secondary"
           :label="t('settings.ui.custom_secondary')"
           type="color"
           variant="outlined"
@@ -417,10 +419,9 @@
           color="primary"
           hide-details
           class="mt-2"
-          @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_SECONDARY')"
         />
         <v-text-field
-          v-model="config.DATA_UI_THEME_CUSTOM_ACCENT"
+          v-model="customColorDraft.accent"
           :label="t('settings.ui.custom_accent')"
           type="color"
           variant="outlined"
@@ -428,13 +429,14 @@
           color="primary"
           hide-details
           class="mt-2"
-          @update:model-value="onCustomColorChanged('DATA_UI_THEME_CUSTOM_ACCENT')"
         />
+        <div class="text-caption text-medium-emphasis mt-2">{{ t('settings.ui.custom_palette_draft_hint') }}</div>
       </v-card-text>
       <v-card-actions>
         <v-btn variant="text" @click="resetCustomPaletteColors">{{ t('settings.ui.custom_palette_reset') }}</v-btn>
         <v-spacer />
-        <v-btn color="primary" @click="customPaletteDialog = false">{{ t('settings.ui.custom_palette_done') }}</v-btn>
+        <v-btn variant="text" @click="customPaletteDialog = false">{{ t('settings.ui.custom_palette_cancel') }}</v-btn>
+        <v-btn color="primary" @click="applyCustomPaletteColors">{{ t('settings.ui.custom_palette_apply') }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -929,27 +931,52 @@ export default {
       }
     }
 
-    // --- custom palette -------------------------------------------------------
-    // Editing any of the three swatches means the user wants *these* colours,
-    // so the preset switches to `custom` -- the only preset that renders them.
-    // Without the automatic switch the pickers silently did nothing under a
-    // fixed preset, which is how "custom colours never worked" shipped.
+    // --- custom palette (draft state) -----------------------------------------
+    // ZING-36 review round: the dialog edits a DRAFT, not the config. The old
+    // direct binding meant "pick colours, hit Done" could leave the theme on
+    // the previous palette (no explicit commit step). Now: open seeds the
+    // draft from the saved trio; picking/adjusting touches only the draft;
+    // Cancel / Esc / scrim discard it; Reset restores the draft defaults;
+    // Apply alone normalizes + writes the three keys + switches the preset to
+    // `custom`, which lets the theme watcher repaint at once and the debounced
+    // auto-save persist -- including a second edit while already on custom.
     const CUSTOM_COLOR_FALLBACKS = {
       DATA_UI_THEME_CUSTOM_PRIMARY: CUSTOM_THEME_DEFAULT_COLORS.primary,
       DATA_UI_THEME_CUSTOM_SECONDARY: CUSTOM_THEME_DEFAULT_COLORS.secondary,
       DATA_UI_THEME_CUSTOM_ACCENT: CUSTOM_THEME_DEFAULT_COLORS.accent,
     };
-
-    function onCustomColorChanged(key) {
-      const raw = String(settingsStore.config?.[key] || "").trim();
-      const normalized = normalizeHexColor(raw, CUSTOM_COLOR_FALLBACKS[key]);
-      // `<input type="color">` already emits `#rrggbb`, but a pasted or
-      // restored value may not; normalise so the theme builder and the
-      // input never disagree.
-      if (normalized !== raw) settingsStore.config[key] = normalized;
-      if (settingsStore.config.DATA_UI_THEME_PRESET !== "custom") {
-        settingsStore.config.DATA_UI_THEME_PRESET = "custom";
-      }
+    function customDraftSeed() {
+      return {
+        primary: normalizeHexColor(settingsStore.config?.DATA_UI_THEME_CUSTOM_PRIMARY, CUSTOM_THEME_DEFAULT_COLORS.primary),
+        secondary: normalizeHexColor(settingsStore.config?.DATA_UI_THEME_CUSTOM_SECONDARY, CUSTOM_THEME_DEFAULT_COLORS.secondary),
+        accent: normalizeHexColor(settingsStore.config?.DATA_UI_THEME_CUSTOM_ACCENT, CUSTOM_THEME_DEFAULT_COLORS.accent),
+      };
+    }
+    const customColorDraft = ref(customDraftSeed());
+    function openCustomPaletteDialog() {
+      customColorDraft.value = customDraftSeed();
+      customPaletteDialog.value = true;
+    }
+    // Reset touches ONLY the draft -- the config, theme and selected preset
+    // stay exactly where they are until Apply.
+    function resetCustomPaletteColors() {
+      customColorDraft.value = {
+        primary: CUSTOM_THEME_DEFAULT_COLORS.primary,
+        secondary: CUSTOM_THEME_DEFAULT_COLORS.secondary,
+        accent: CUSTOM_THEME_DEFAULT_COLORS.accent,
+      };
+    }
+    // The single commit path: normalize once, write the three keys, flip the
+    // preset, close. The theme manager watches exactly these keys (plus the
+    // preset), so light / dark / OLED repaint immediately, and the store's
+    // debounced PUT /api/config persists the trio across reloads.
+    function applyCustomPaletteColors() {
+      const cfg = settingsStore.config;
+      cfg.DATA_UI_THEME_CUSTOM_PRIMARY = normalizeHexColor(customColorDraft.value.primary, CUSTOM_THEME_DEFAULT_COLORS.primary);
+      cfg.DATA_UI_THEME_CUSTOM_SECONDARY = normalizeHexColor(customColorDraft.value.secondary, CUSTOM_THEME_DEFAULT_COLORS.secondary);
+      cfg.DATA_UI_THEME_CUSTOM_ACCENT = normalizeHexColor(customColorDraft.value.accent, CUSTOM_THEME_DEFAULT_COLORS.accent);
+      cfg.DATA_UI_THEME_PRESET = "custom";
+      customPaletteDialog.value = false;
     }
 
     // --- ZING-35: the visual appearance cards ---------------------------------
@@ -1030,25 +1057,6 @@ export default {
     ]);
 
     const customPaletteDialog = ref(false);
-    function openCustomPaletteDialog() {
-      customPaletteDialog.value = true;
-    }
-    // Reset restores the shipped defaults; the preset only flips to custom
-    // when a colour actually changes, so "open, look, close" stays a no-op.
-    function resetCustomPaletteColors() {
-      let changed = false;
-      for (const key of Object.keys(CUSTOM_COLOR_FALLBACKS)) {
-        const current = String(settingsStore.config?.[key] || "").trim();
-        const def = CUSTOM_COLOR_FALLBACKS[key];
-        if (current !== def) {
-          settingsStore.config[key] = def;
-          changed = true;
-        }
-      }
-      if (changed && settingsStore.config.DATA_UI_THEME_PRESET !== "custom") {
-        settingsStore.config.DATA_UI_THEME_PRESET = "custom";
-      }
-    }
 
     function cancelUnlock() {
       unlockDialog.value = false;
@@ -1083,7 +1091,8 @@ export default {
       // (edits neither rendered nor auto-saved). storeToRefs re-exports the
       // live refs, and they win because they are spread last.
       ...storeToRefs(settingsStore),
-      onCustomColorChanged,
+      customColorDraft,
+      applyCustomPaletteColors,
       // ZING-35: the visual appearance cards -- same bindings, same actions.
       themeModeValue,
       themeModeCards,

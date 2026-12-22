@@ -70,6 +70,21 @@ export function handednessSide(hand) {
 }
 
 /**
+ * ZING-49: the dock side for an occluded non-gallery surface.
+ *
+ * Only an explicit stored preference ("left" / "right") overrides the
+ * fallback: the login gate / first-run wizard mount before config is
+ * available, so their fallback keeps them on a deterministic screen instead
+ * of guessing from the generic gallery default. Once config has loaded, the
+ * same user preference drives reader controls, tools, XP and global dialogs.
+ */
+export function occludedDockSide(rawHandedness, fallback = "left") {
+  const raw = String(rawHandedness ?? "").trim().toLowerCase();
+  if (raw === "left" || raw === "right") return raw;
+  return String(fallback ?? "").trim().toLowerCase() === "right" ? "right" : "left";
+}
+
+/**
  * ZING-50 review: the ONE geometry conversion shared by screenBounds /
  * screenForRect / placeSidePane. Input may be a hand-built probe carrying the
  * split fields (`gap / leftWidth / rightWidth / viewport`), the composable

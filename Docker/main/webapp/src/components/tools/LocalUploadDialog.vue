@@ -4,6 +4,7 @@
     max-width="920"
     persistent
     scrollable
+    :content-class="modalClass"
   >
     <v-card variant="flat" class="local-upload-dialog">
       <v-card-title class="text-subtitle-1 font-weight-medium">
@@ -263,10 +264,15 @@ import {
 import { useLayoutStore } from "../../stores/layoutStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUploadDialogStore } from "../../stores/uploadDialogStore";
+import { useOcclusionDock } from "../../composables/useOcclusionDock";
 
 const dialog = useUploadDialogStore();
 const layoutStore = useLayoutStore();
 const settingsStore = useSettingsStore();
+const { occluded: dockOccluded, side: dockSide } = useOcclusionDock({ defaultSide: "right" });
+const modalClass = computed(() => (
+  dockOccluded.value ? ["occ-modal", `occ-modal--${dockSide.value}`] : ""
+));
 
 const PAGE_SIZE = 50;
 const imagePattern = /\.(jpe?g|png|webp|avif|gif)$/i;

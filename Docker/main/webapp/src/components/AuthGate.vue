@@ -1,6 +1,6 @@
 <template>
-  <v-dialog :model-value="visible" persistent fullscreen :transition="false">
-    <v-card class="auth-gate-wrap d-flex align-center justify-center">
+  <v-dialog :model-value="visible" persistent fullscreen content-class="global-fullscreen-layer" :transition="false">
+    <v-card class="auth-gate-wrap d-flex align-center justify-center" :class="dockClass">
       <v-sheet v-if="!app.authReady" class="auth-gate-card pa-8 text-center" rounded="xl" elevation="8">
         <div class="d-flex justify-center mb-4">
           <img v-if="logo" :src="logo" alt="ZingLib" class="auth-logo" />
@@ -49,6 +49,7 @@
 <script setup>
 import { computed, ref } from "vue";
 import { useAppStore } from "../stores/appStore";
+import { useOcclusionDock } from "../composables/useOcclusionDock";
 
 const props = defineProps({
   logo: { type: String, default: "" },
@@ -56,6 +57,10 @@ const props = defineProps({
 });
 const t = props.t;
 const app = useAppStore();
+// ZING-49: the login gate mounts before config is loaded, so it docks
+// deterministically on the left usable screen; after config is available the
+// stored hand preference drives the same side on the emergency/recovery form.
+const { dockClass } = useOcclusionDock({ defaultSide: "left" });
 const visible = computed(() => !app.authReady || app.showAuthGate);
 
 const username = ref("");

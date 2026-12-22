@@ -55,6 +55,14 @@ html.zgl-theme-oled .reader-quick-settings-menu {
   background-color: #000000;
 }
 
+/* ZING-49 AB: teleported metadata row-inline menus can scroll internally; the
+   reserved right gutter keeps each item's right inner edge clear of the native
+   scrollbar so centre / inner-edge hit checks remain directly hittable. */
+.inline-row-menu .v-list {
+  padding-right: 16px;
+  box-sizing: border-box;
+}
+
 img,
 video,
 canvas {
@@ -1584,4 +1592,600 @@ html.duo-occluded .vo-card-row--five:not(.vo-card-row--pocket) > :nth-child(5) {
 
 .vo-entry-card:hover .vo-entry-chevron {
   opacity: 0.95;
+}
+
+/* ---------------------------------------------------------------------------
+   ZING-49: hinge avoidance for the reader, toolbox, XP map and global chrome.
+   The shared geometry / `html.duo-occluded` variables come from ZING-48/50;
+   here every surface either dock its content column to one usable screen
+   (subtracting a permanent sidebar for v-main content) or pins a teleported
+   overlay to the side its trigger / hand lives on. Backgrounds and scrims
+   keep spanning the full window.
+   --------------------------------------------------------------------------- */
+
+/* Generic v-main page safe area (Tools / XP): dock the whole page column to
+   one screen; a permanent sidebar shifts the content start by
+   `--v-layout-left`, so only the left screen subtracts it. */
+html.duo-occluded .occ-safe.occ-dock-left {
+  max-width: calc(var(--hinge-left-width, 50%) - var(--v-layout-left, 0px) - 48px);
+}
+
+html.duo-occluded .occ-safe.occ-dock-right {
+  max-width: calc(var(--hinge-right-width, 50%) - 48px);
+  margin-left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) - var(--v-layout-left, 0px));
+  margin-right: auto;
+}
+
+/* Vuetify grid columns use viewport breakpoints (`md=...`) regardless of the
+   docked column; under a band stack them full width so fields never squeeze
+   into two narrow columns or cross the seam. */
+html.duo-occluded .occ-safe .v-row {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  row-gap: 10px;
+}
+
+html.duo-occluded .occ-safe .v-row > .v-col {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  padding: 0 !important;
+}
+
+html.duo-occluded .occ-safe .v-table__wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+html.duo-occluded .occ-safe .v-table {
+  max-width: 100%;
+}
+
+/* ZING-49 AB: metadata row-inline category / tag-namespace selects teleport
+   their menus outside the horizontally scrolled table. JS chooses the trigger
+   screen and a seam-aware anchor (bottom-start / bottom-end) + available width
+   from the shared geometry; CSS caps the width per side as a fallback and lets
+   option text wrap inside that screen. */
+html.duo-occluded .inline-row-menu--left {
+  /* Constrain the FINAL viewport coordinates, not just the width: Vuetify's
+     connected scroll strategy repositions inline `left` from the full (or
+     partially clipped) trigger rect when the table scrolls, which would drag
+     the menu across the seam without this screen-bound pin. */
+  left: auto !important;
+  right: calc(var(--hinge-right-width, 50%) + var(--hinge-gap, 27px) + 12px) !important;
+  max-width: calc(var(--hinge-left-width, 50%) - 24px) !important;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .inline-row-menu--right {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 12px) !important;
+  right: auto !important;
+  max-width: calc(var(--hinge-right-width, 50%) - 24px) !important;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .inline-row-menu .v-list-item-title,
+html.duo-occluded .inline-row-menu .v-list-item-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html.duo-occluded .occ-safe .v-list-item-title,
+html.duo-occluded .occ-safe .v-list-item-subtitle,
+html.duo-occluded .occ-modal .v-list-item-title,
+html.duo-occluded .occ-modal .v-list-item-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html.duo-occluded .occ-safe .text-truncate,
+html.duo-occluded .occ-modal .text-truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+html.duo-occluded .occ-safe .v-field-label,
+html.duo-occluded .occ-modal .v-field-label {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+html.duo-occluded .occ-safe .v-field__input,
+html.duo-occluded .occ-safe .v-field__input > *,
+html.duo-occluded .occ-modal .v-field__input,
+html.duo-occluded .occ-modal .v-field__input > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+html.duo-occluded .occ-safe .v-messages__message,
+html.duo-occluded .occ-modal .v-messages__message {
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+
+html.duo-occluded .occ-safe .v-chip,
+html.duo-occluded .occ-modal .v-chip {
+  max-width: 100%;
+}
+
+html.duo-occluded .occ-safe .v-chip .v-chip__content,
+html.duo-occluded .occ-modal .v-chip .v-chip__content {
+  white-space: normal;
+  text-align: left;
+}
+
+html.duo-occluded .occ-safe .v-btn__content,
+html.duo-occluded .occ-modal .v-btn__content {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Teleported modal dialogs (toolbox forms, upload confirmation, changelog,
+   long-press preview, etc.): the sidebar-free modal screen is the explicit
+   `--left` / `--right` modifier; fixed-width dialogs parked inside the screen
+   with a 16px margin on both edges. */
+html.duo-occluded .v-dialog > .v-overlay__content.occ-modal--left {
+  left: 16px;
+  right: auto;
+  width: calc(var(--hinge-left-width, 50%) - 32px);
+  margin-inline: 0;
+}
+
+html.duo-occluded .v-dialog > .v-overlay__content.occ-modal--right {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 16px);
+  right: auto;
+  width: calc(var(--hinge-right-width, 50%) - 32px);
+  margin-inline: 0;
+}
+
+/* Full-screen layers (login, recovery form, setup wizard, long-press search)
+   keep their background / scrim spanning the whole window; ZING-48's generic
+   dialog rule must not narrow their overlay content wrapper. */
+html.duo-occluded .v-dialog > .v-overlay__content.global-fullscreen-layer {
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin-inline: 0 !important;
+  border-radius: 0 !important;
+}
+
+html.duo-occluded .v-dialog > .v-overlay__content.global-fullscreen-layer > * {
+  min-width: 0;
+}
+
+/* Their teleported content boxes (.occ-modal, not fullscreen) use the same
+   parked-right / parked-left contract; ZING-48's default already parks left. */
+
+/* --- Auth gate & recovery form ------------------------------------------- */
+html.duo-occluded .auth-gate-wrap.occ-dock-left {
+  align-items: flex-start !important;
+  padding-left: 24px;
+  padding-right: 24px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .auth-gate-wrap.occ-dock-right {
+  align-items: flex-end !important;
+  padding-left: 24px;
+  padding-right: 24px;
+  box-sizing: border-box;
+}
+
+/* A tall login / recovery form (extra alert + long copy in a narrow side)
+   must stay fully operable inside one screen: dock its vertical start too and
+   let the full-screen background layer scroll instead of clipping the card. */
+html.duo-occluded .auth-gate-wrap.occ-dock-left,
+html.duo-occluded .auth-gate-wrap.occ-dock-right {
+  justify-content: flex-start !important;
+  height: 100dvh;
+  overflow-y: auto;
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+html.duo-occluded .auth-gate-wrap.occ-dock-left .auth-gate-card {
+  width: min(460px, calc(var(--hinge-left-width, 50%) - 48px));
+  max-width: calc(var(--hinge-left-width, 50%) - 48px);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .auth-gate-wrap.occ-dock-right .auth-gate-card {
+  width: min(460px, calc(var(--hinge-right-width, 50%) - 48px));
+  max-width: calc(var(--hinge-right-width, 50%) - 48px);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .auth-gate-card .v-alert,
+html.duo-occluded .auth-gate-card .text-body-2,
+html.duo-occluded .auth-gate-card .v-field-label,
+html.duo-occluded .auth-gate-card .v-messages__message {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* --- Setup wizard --------------------------------------------------------- */
+html.duo-occluded .setup-wizard-safe.occ-dock-left {
+  width: calc(var(--hinge-left-width, 50%) - 32px);
+  max-width: calc(var(--hinge-left-width, 50%) - 32px);
+  margin-right: auto;
+  flex: 0 0 auto;
+}
+
+html.duo-occluded .setup-wizard-safe.occ-dock-right {
+  width: calc(var(--hinge-right-width, 50%) - 32px);
+  max-width: calc(var(--hinge-right-width, 50%) - 32px);
+  margin-left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px));
+  margin-right: 0;
+  flex: 0 0 auto;
+}
+
+html.duo-occluded .setup-wizard-safe .v-row {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  row-gap: 12px;
+}
+
+html.duo-occluded .setup-wizard-safe .v-row > .v-col {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  padding: 0 !important;
+}
+
+html.duo-occluded .setup-wizard-safe .v-field-label,
+html.duo-occluded .setup-wizard-safe .v-messages__message,
+html.duo-occluded .setup-wizard-safe .v-alert,
+html.duo-occluded .setup-wizard-safe .text-truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+html.duo-occluded .setup-wizard-safe .v-field__input,
+html.duo-occluded .setup-wizard-safe .v-field__input > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+html.duo-occluded .setup-wizard-safe .v-chip {
+  max-width: 100%;
+}
+
+html.duo-occluded .setup-wizard-safe .v-chip .v-chip__content {
+  white-space: normal;
+}
+
+html.duo-occluded .setup-wizard-safe .v-btn__content {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The welcome animation layers remain inside the docked column: the arrow,
+   logo and title centre on that single screen instead of the window seam. */
+html.duo-occluded .setup-wizard-safe .setup-welcome {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* --- Global top-bar menus (teleported) ----------------------------------- */
+/* Every top-bar trigger sits on the right edge, so all three menus pin to the
+   right usable screen and wrap within it. */
+html.duo-occluded .topbar-menu--right {
+  left: auto !important;
+  right: 16px !important;
+  max-width: calc(var(--hinge-right-width, 50%) - 32px) !important;
+  min-width: 0 !important;
+  width: auto;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .topbar-menu--right .v-list {
+  min-width: 0 !important;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .topbar-menu--right .v-list-item-title,
+html.duo-occluded .topbar-menu--right .v-list-item-subtitle,
+html.duo-occluded .topbar-menu--right .notice-text {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* --- Global snackbar / tooltip / toast ----------------------------------- */
+/* Vuetify 4 puts content-class on `.v-overlay__content.v-snackbar__wrapper`,
+   not on the `.v-overlay` / `.v-snackbar` root: dock that wrapper explicitly
+   so a long global toast wraps and stays off the band. */
+html.duo-occluded .v-overlay__content.app-toast-snackbar.occ-dock-left {
+  left: 16px !important;
+  right: auto !important;
+  margin-inline: 0 !important;
+  transform: none !important;
+  max-width: calc(var(--hinge-left-width, 50%) - 32px) !important;
+}
+
+html.duo-occluded .v-overlay__content.app-toast-snackbar.occ-dock-right {
+  left: auto !important;
+  right: 16px !important;
+  margin-inline: 0 !important;
+  transform: none !important;
+  max-width: calc(var(--hinge-right-width, 50%) - 32px) !important;
+}
+
+html.duo-occluded .app-toast-snackbar .v-snackbar__content {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+/* Tooltips live in teleported overlay content; cap their text box to the
+   narrower side of the band instead of letting a long hint cross it. */
+html.duo-occluded .v-tooltip {
+  max-width: calc(var(--hinge-left-width, 50%) - 32px);
+  max-width: calc(var(--hinge-right-width, 50%) - 32px);
+}
+
+html.duo-occluded .v-tooltip .v-overlay__content,
+html.duo-occluded .v-overlay__content:has(> .v-tooltip) {
+  max-width: min(calc(var(--hinge-left-width, 50%) - 32px), calc(var(--hinge-right-width, 50%) - 32px)) !important;
+}
+
+/* --- Reader: pages, top bar, wheel, loading / end / long-press ----------- */
+/* Double spreads use the REAL left/right widths, not a 50/50 split: the gap
+   carries the physical hinge and asymmetric screen segments stay exact. The
+   page order / direction stays with the slot order (`page-left` / `page-right`). */
+html.duo-occluded .paged-spread.double {
+  gap: var(--hinge-gap, 27px);
+  overflow: hidden;
+}
+
+html.duo-occluded .paged-spread.double > .reader-image {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+html.duo-occluded .paged-spread.double > .reader-image:first-child {
+  width: var(--hinge-left-width, 50%);
+}
+
+html.duo-occluded .paged-spread.double > .reader-image:nth-child(2) {
+  width: var(--hinge-right-width, 50%);
+}
+
+/* The top bar (back/home + title + quick-settings toggle) is docked whole to
+   the interaction side, so the marquee title scrolls inside that screen. */
+html.duo-occluded .reader-root.occ-dock-left .reader-topbar {
+  right: auto;
+  width: var(--hinge-left-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-topbar {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px));
+  right: 0;
+  width: auto;
+  box-sizing: border-box;
+}
+
+/* Bottom wheel: background gradient keeps the bottom strip, while the track,
+   current thumbnails, progress text and slider (with both draggable endpoints)
+   live inside the docked screen. */
+html.duo-occluded .reader-root.occ-dock-left .wheel-bottom {
+  left: 0;
+  right: auto;
+  width: var(--hinge-left-width, 50%);
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .wheel-bottom {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px));
+  right: 0;
+  width: auto;
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .wheel-bottom .wheel-slider-bottom {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+}
+
+/* Side wheels keep their own edge but never grow past that screen's width;
+   their masks remain decorative and may span. */
+html.duo-occluded .wheel-left {
+  max-width: var(--hinge-left-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .wheel-right {
+  max-width: var(--hinge-right-width, 50%);
+  box-sizing: border-box;
+}
+
+/* Quick settings follows the interaction side (hand / header trigger): the
+   right hand keeps its historic right-edge dock, the left hand docks to the
+   left screen with the same 10px inset, and both sides cap their width to the
+   ACTUAL width of the screen they live on -- including unequal segments. */
+html.duo-occluded .reader-quick-settings {
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-quick-settings.occ-dock-left {
+  left: max(10px, env(safe-area-inset-left));
+  right: auto;
+  width: min(420px, calc(var(--hinge-left-width, 50%) - 20px));
+  max-width: calc(var(--hinge-left-width, 50%) - 20px);
+}
+
+html.duo-occluded .reader-quick-settings.occ-dock-right {
+  left: auto;
+  right: max(10px, env(safe-area-inset-right));
+  width: min(420px, calc(var(--hinge-right-width, 50%) - 20px));
+  max-width: calc(var(--hinge-right-width, 50%) - 20px);
+}
+
+/* Teleported select menus carry the panel's side modifier: pinned to the inner
+   margin of that screen and capped to that screen's real usable width. */
+html.duo-occluded .reader-quick-settings-menu--left {
+  left: 16px !important;
+  right: auto !important;
+  max-width: calc(var(--hinge-left-width, 50%) - 32px) !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-quick-settings-menu--right {
+  left: auto !important;
+  right: 16px !important;
+  max-width: calc(var(--hinge-right-width, 50%) - 32px) !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-quick-settings-menu--left .v-list-item-title,
+html.duo-occluded .reader-quick-settings-menu--left .v-list-item-subtitle,
+html.duo-occluded .reader-quick-settings-menu--right .v-list-item-title,
+html.duo-occluded .reader-quick-settings-menu--right .v-list-item-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Loading / error retry card (paged) and page retry button (continuous): the
+   overlay still spans, only the centred card / button docks to the side. */
+html.duo-occluded .reader-root.occ-dock-left .reader-load-overlay,
+html.duo-occluded .reader-root.occ-dock-left .continuous-overlay {
+  justify-content: flex-start;
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-load-overlay,
+html.duo-occluded .reader-root.occ-dock-right .continuous-overlay {
+  justify-content: flex-end;
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-left .reader-load-card {
+  max-width: min(320px, calc(var(--hinge-left-width, 50%) - 40px));
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-load-card {
+  max-width: min(320px, calc(var(--hinge-right-width, 50%) - 40px));
+}
+
+/* End screen: the hint / next-gallery buttons and recommendation rail dock to
+   the interaction side; the recommendation strip stays scrollable inside it. */
+html.duo-occluded .reader-root.occ-dock-left .reader-end:not(.reader-end-inline) {
+  align-items: flex-start;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-end:not(.reader-end-inline) {
+  align-items: flex-end;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-left .reader-end:not(.reader-end-inline) .reader-end-hint {
+  max-width: calc(var(--hinge-left-width, 50%) - 32px);
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-end:not(.reader-end-inline) .reader-end-hint {
+  max-width: calc(var(--hinge-right-width, 50%) - 32px);
+}
+
+html.duo-occluded .reader-root.occ-dock-left .reader-end:not(.reader-end-inline) .reader-end-recs {
+  left: 0;
+  right: auto;
+  width: var(--hinge-left-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-end:not(.reader-end-inline) .reader-end-recs {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px));
+  right: 0;
+  width: auto;
+  box-sizing: border-box;
+}
+
+/* Continuous mode's inline end panel is a normal block inside the strip; dock
+   that block to the interaction side while the page images keep their default
+   full-width flow. */
+html.duo-occluded .reader-root.occ-dock-left .reader-end-inline {
+  width: calc(var(--hinge-left-width, 50%) - 16px);
+  margin-left: 8px;
+  margin-right: auto;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-end-inline {
+  width: calc(var(--hinge-right-width, 50%) - 16px);
+  margin-left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 8px);
+  margin-right: auto;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root .reader-end-inline .reader-end-hint,
+html.duo-occluded .reader-root .reader-end-inline .reader-end-recs {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Long-press search (teleported full-screen dialog): the scrim / stars span,
+   the return pill, search field, buttons and result cards dock to the hand
+   side; the nested preview dialog uses the same side. */
+html.duo-occluded .longpress-overlay.occ-dock-left .search-sheet {
+  left: 0;
+  right: auto;
+  width: var(--hinge-left-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .longpress-overlay.occ-dock-right .search-sheet {
+  left: auto;
+  right: 0;
+  width: var(--hinge-right-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .longpress-overlay .result-grid {
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+
+html.duo-occluded .longpress-overlay .text-truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+/* Tooltip/content overrides above are not allowed to widen a toolbox modal
+   beyond the docked screen. */
+html.duo-occluded .v-dialog > .v-overlay__content.occ-modal {
+  box-sizing: border-box;
+}
+
+html.duo-occluded .occ-modal .v-table__wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+html.duo-occluded .occ-modal .v-table {
+  max-width: 100%;
 }

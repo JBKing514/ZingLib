@@ -3,11 +3,16 @@
     :model-value="modelValue"
     fullscreen
     :z-index="3400"
+    content-class="global-fullscreen-layer"
     scrim="rgba(0, 0, 0, 0.45)"
     transition="fade-transition"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <div class="longpress-overlay" :class="{ 'overlay-open': modelValue }" @click.self="$emit('update:modelValue', false)">
+    <div
+      class="longpress-overlay"
+      :class="[{ 'overlay-open': modelValue }, dockClass]"
+      @click.self="$emit('update:modelValue', false)"
+    >
       <div class="fx-stars">
         <svg
           v-for="star in stars"
@@ -19,7 +24,7 @@
           <path d="M12 0C12 6.627 17.373 12 24 12C17.373 12 12 17.373 12 24C12 17.373 6.627 12 0 12C6.627 12 12 6.627 12 0Z" fill="currentColor" />
         </svg>
       </div>
-      <button class="return-zone" type="button" @click="$emit('update:modelValue', false)">
+      <button class="return-zone" type="button" :style="returnZoneStyle" @click="$emit('update:modelValue', false)">
         {{ t("reader.search.back_to_reader") }}
       </button>
 
@@ -75,7 +80,7 @@
         </div>
       </div>
 
-      <v-dialog v-model="previewDialogOpen" max-width="560" scrollable :z-index="3500">
+      <v-dialog v-model="previewDialogOpen" max-width="560" scrollable :content-class="previewModalClass" :z-index="3500">
         <v-card class="pa-2" variant="flat">
           <div class="d-flex justify-end mb-1">
             <v-btn icon="mdi-close" size="small" variant="text" @click="previewDialogOpen = false" />
@@ -107,12 +112,13 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { postHomeFavoriteToggle, postHomeRatingSet, searchByImageUpload } from "../../api";
 import { useLayoutStore } from "../../stores/layoutStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { mergeMetaEditIntoItem } from "../../utils/metaEditMerge";
+import { useOcclusionDock } from "../../composables/useOcclusionDock";
 import PreviewCard from "../dashboard/PreviewCard.vue";
 
 const props = defineProps({
@@ -127,6 +133,18 @@ const emit = defineEmits(["update:modelValue"]);
 const router = useRouter();
 const layoutStore = useLayoutStore();
 const settingsStore = useSettingsStore();
+// ZING-49: the full-screen long-press surface keeps its scrim spanning the
+// window, while the return pill, search sheet and preview dialog dock onto the
+// interaction screen -- the same hand-side contract as the reader controls.
+const { occluded: dockOccluded, side: dockSide, bounds: dockBounds, dockClass } = useOcclusionDock({ defaultSide: "right" });
+const previewModalClass = computed(() => (
+  dockOccluded.value ? ["occ-modal", `occ-modal--${dockSide.value}`] : ""
+));
+const returnZoneStyle = computed(() => {
+  if (!dockOccluded.value) return {};
+  const bounds = dockBounds.value;
+  return { left: `${bounds.left + bounds.width / 2}px` };
+});
 const query = ref("");
 const searching = ref(false);
 const resultItems = ref([]);

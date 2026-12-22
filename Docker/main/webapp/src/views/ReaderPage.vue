@@ -1,5 +1,5 @@
 <template>
-  <div class="reader-root">
+  <div class="reader-root" :class="dockClass">
     <v-alert v-if="manifestError" type="warning" class="ma-4">
       {{ manifestError }}
       <v-btn variant="text" @click="router.push('/dashboard')">{{ settingsStore.t('tab.dashboard') }}</v-btn>
@@ -251,6 +251,7 @@ import { usePreviewProgressStore } from "../stores/previewProgressStore";
 import { useReaderQueueStore } from "../stores/readerQueueStore";
 import { useViewportFit } from "../composables/useViewportFit";
 import { useContinuousScroll } from "../composables/useContinuousScroll";
+import { useOcclusionDock } from "../composables/useOcclusionDock";
 import ReaderNavWheel from "../components/reader/ReaderNavWheel.vue";
 import ReaderTopBar from "../components/reader/ReaderTopBar.vue";
 import ReaderQuickSettings from "../components/reader/ReaderQuickSettings.vue";
@@ -267,6 +268,10 @@ const router = useRouter();
 const settingsStore = useSettingsStore();
 const previewProgressStore = usePreviewProgressStore();
 const readerQueue = useReaderQueueStore();
+// ZING-49: every reader control (bottom wheel, top bar title, quick settings,
+// loading retry, end panel, long-press search) follows the shared occlusion
+// dock side; the reader surface itself still spans the window.
+const { dockClass } = useOcclusionDock({ defaultSide: "right" });
 
 // ZING-36: the "缩略图轮盘设置" entry reuses THIS page in its empty
 // wheel-tuning mode (`/reader-wheel-setup`, no arcid): no manifest, no

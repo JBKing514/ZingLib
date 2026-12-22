@@ -3,6 +3,7 @@
     :model-value="dialog.open"
     max-width="640"
     scrollable
+    :content-class="modalClass"
     @update:model-value="onModelUpdate"
   >
     <v-card variant="flat" class="changelog-dialog">
@@ -51,6 +52,7 @@ import { computed, ref, watch } from "vue";
 import { useChangelogDialogStore } from "../stores/changelogDialogStore";
 import { useLayoutStore } from "../stores/layoutStore";
 import { CHANGELOG_GROUP_KEYS, CHANGELOG_RELEASES } from "../utils/changelogData";
+import { useOcclusionDock } from "../composables/useOcclusionDock";
 import {
   defaultStorage,
   fetchVersionInfo,
@@ -76,6 +78,10 @@ import {
  * `overflow-wrap: anywhere` so 390px phones get no horizontal overflow.
  */
 const dialog = useChangelogDialogStore();
+const { occluded: dockOccluded, side: dockSide } = useOcclusionDock({ defaultSide: "right" });
+const modalClass = computed(() => (
+  dockOccluded.value ? ["occ-modal", `occ-modal--${dockSide.value}`] : ""
+));
 const layoutStore = useLayoutStore();
 
 const info = ref(null);

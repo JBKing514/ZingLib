@@ -20,6 +20,7 @@ import {
   UI_TEMPLATE_MODES,
   dualPanelWidths,
   handednessSide,
+  occludedDockSide,
   isFoldableGeometry,
   normalizeUiMode,
   placeSidePane,
@@ -448,4 +449,19 @@ test("zero-gap foldable resolver keeps the split preview semantics (not zero-wid
   assert.equal(right.width, fold.rightWidth);
   assert.equal(screenForRect({ left: 100, width: 40 }, fold), "left");
   assert.equal(screenForRect({ left: fold.leftWidth + 40, width: 40 }, fold), "right");
+});
+
+test("ZING-49 occluded dock side: explicit preference wins, fallback serves pre-login layers", () => {
+  // A stored preference always wins for both values.
+  assert.equal(occludedDockSide("left", "right"), "left");
+  assert.equal(occludedDockSide("right", "left"), "right");
+  assert.equal(occludedDockSide(" LEFT ", "right"), "left");
+  // Before config loads (pre-login gate / first-run wizard), a missing or
+  // unknown value uses the caller's deterministic fallback instead of the
+  // generic gallery right default.
+  assert.equal(occludedDockSide("", "left"), "left");
+  assert.equal(occludedDockSide(undefined, "left"), "left");
+  assert.equal(occludedDockSide("auto", "left"), "left");
+  assert.equal(occludedDockSide(null, "right"), "right");
+  assert.equal(occludedDockSide("", undefined), "left", "default fallback is left");
 });

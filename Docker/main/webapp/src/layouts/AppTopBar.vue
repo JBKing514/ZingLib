@@ -4,7 +4,7 @@
     <v-app-bar-title class="font-weight-bold">{{ t(currentTitleKey) }}</v-app-bar-title>
     <v-spacer />
     <v-btn :icon="themeModeIcon" variant="text" @click="handleCycleTheme()" />
-    <v-menu location="bottom end">
+    <v-menu location="bottom end" content-class="topbar-menu topbar-menu--right topbar-lang-menu">
       <template #activator="{ props }">
         <v-btn
           v-bind="props"
@@ -26,7 +26,7 @@
         />
       </v-list>
     </v-menu>
-    <v-menu location="bottom end">
+    <v-menu location="bottom end" content-class="topbar-menu topbar-menu--right topbar-notice-menu">
       <template #activator="{ props }">
         <v-badge :content="String(notices.length)" :model-value="notices.length > 0" color="error" inline>
           <v-btn v-bind="props" icon="mdi-bell-outline" variant="text" />
@@ -58,7 +58,7 @@
         <v-list-item v-if="notices.length" :title="t('notice.clear_all')" @click="emit('clear-all-notices')" />
       </v-list>
     </v-menu>
-    <v-menu location="bottom end">
+    <v-menu location="bottom end" content-class="topbar-menu topbar-menu--right topbar-account-menu">
       <template #activator="{ props }">
         <v-btn v-bind="props" icon="mdi-account-circle-outline" variant="text" />
       </template>

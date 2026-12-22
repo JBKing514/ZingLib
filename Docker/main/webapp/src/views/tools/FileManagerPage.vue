@@ -1,5 +1,5 @@
 <template>
-  <v-card class="pa-4" variant="flat">
+  <v-card class="pa-4 file-manager-page" variant="flat">
     <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
       <div class="text-subtitle-1 font-weight-medium">{{ t("tools.file_manager.title") }}</div>
       <div class="d-flex ga-2 flex-wrap">
@@ -81,7 +81,7 @@
     <div v-if="!loading && !folders.length && !galleries.length" class="text-caption text-medium-emphasis py-4 text-center">{{ t("tools.file_manager.empty") }}</div>
   </v-card>
 
-  <v-dialog v-model="mkdirDialog" max-width="420">
+  <v-dialog v-model="mkdirDialog" :content-class="modalClass" max-width="420">
     <v-card class="pa-4" variant="flat">
       <div class="text-subtitle-1 font-weight-medium mb-2">{{ t("tools.file_manager.new_folder") }}</div>
       <v-text-field v-model="mkdirName" density="compact" variant="outlined" :label="t('tools.file_manager.folder_name')" @keyup.enter="applyMkdir" />
@@ -92,7 +92,7 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="moveDialog" max-width="720">
+  <v-dialog v-model="moveDialog" :content-class="modalClass" max-width="720">
     <v-card class="pa-4" variant="flat">
       <div class="text-subtitle-1 font-weight-medium mb-2">{{ t("tools.file_manager.move") }}</div>
       <div class="text-caption text-medium-emphasis mb-2">{{ t("tools.file_manager.selected", { count: selectedArcids.length }) }}</div>
@@ -120,7 +120,7 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="moveReportOpen" max-width="760">
+  <v-dialog v-model="moveReportOpen" :content-class="modalClass" max-width="760">
     <v-card class="pa-4" variant="flat">
       <div class="text-subtitle-1 font-weight-medium mb-2">{{ t("tools.file_manager.move_report") }}</div>
       <div class="text-caption mb-3">{{ t("tools.file_manager.move_report_stat", { done: moveReport.done || 0, failed: moveReport.failed || 0 }) }}</div>
@@ -136,7 +136,7 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="deleteGalleryDialog" max-width="560">
+  <v-dialog v-model="deleteGalleryDialog" :content-class="modalClass" max-width="560">
     <v-card class="pa-4" variant="flat">
       <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.local.delete.title') }}</div>
       <div class="text-body-2 mb-2">{{ t('home.local.delete.hint') }}</div>
@@ -152,7 +152,7 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="deleteFolderDialog" max-width="480">
+  <v-dialog v-model="deleteFolderDialog" :content-class="modalClass" max-width="480">
     <v-card class="pa-4" variant="flat">
       <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('common.delete') }}</div>
       <div class="text-body-2 mb-3">{{ t('tools.file_manager.delete_folder_confirm', { path: deleteFolderPath || '/' }) }}</div>
@@ -163,7 +163,7 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="bulkDeleteDialog" max-width="560">
+  <v-dialog v-model="bulkDeleteDialog" :content-class="modalClass" max-width="560">
     <v-card class="pa-4" variant="flat">
       <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('tools.file_manager.bulk_delete_title') }}</div>
       <div class="text-caption text-medium-emphasis mb-2">{{ t('tools.file_manager.bulk_delete_selected', { folders: selectedFolderPaths.length, galleries: selectedArcids.length }) }}</div>
@@ -188,9 +188,14 @@ import { createLocalFolder, deleteLocalFolder, deleteLocalGallery, getLocalFolde
 import ToolsUploadPanel from "../../components/tools/ToolsUploadPanel.vue";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useLayoutStore } from "../../stores/layoutStore";
+import { useOcclusionDock } from "../../composables/useOcclusionDock";
 
 const settingsStore = useSettingsStore();
 const layoutStore = useLayoutStore();
+const { occluded: dockOccluded, side: dockSide } = useOcclusionDock({ defaultSide: "right" });
+const modalClass = computed(() => (
+  dockOccluded.value ? ["occ-modal", `occ-modal--${dockSide.value}`] : ""
+));
 const loading = ref(false);
 const errorText = ref("");
 const currentPath = ref("");

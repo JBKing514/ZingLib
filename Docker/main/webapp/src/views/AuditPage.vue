@@ -1,5 +1,5 @@
 <template>
-          <v-row>
+          <v-row class="audit-page">
             <v-col cols="12" md="5">
               <v-card class="pa-4 mb-3">
                 <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('audit.filters') }}</div>

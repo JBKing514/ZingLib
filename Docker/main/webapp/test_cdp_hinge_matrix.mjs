@@ -130,7 +130,7 @@ window.__z48 = {
         l: +r.left.toFixed(1), r: +r.right.toFixed(1),
         t: +r.top.toFixed(1), b: +r.bottom.toFixed(1),
       };
-    });
+    }).filter((r) => r.r > r.l || r.b > r.t);
   },
   // One entry per rendered TEXT LINE (lesson #23): Range rects split multi-line
   // blocks so a wrapped line is judged on its own, not on the element box.
@@ -240,6 +240,43 @@ window.__z48 = {
       return !!(at && (at === el || el.contains(at)));
     });
   },
+  // ZING-49 review: per-element hit checks for lists of controls / menu items
+  // (flat boolean array; the existing hit_ assertion treats any false as a
+  // miss).
+  hitAll(sel) {
+    const out = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect();
+      for (const [x, y] of [
+        [r.left + r.width / 2, r.top + r.height / 2],
+        [r.left + 4, r.top + r.height / 2],
+        [r.right - 4, r.top + r.height / 2],
+      ]) {
+        const at = document.elementFromPoint(x, y);
+        out.push(!!(at && (at === el || el.contains(at))));
+      }
+    }
+    return out;
+  },
+  // ZING-49 AB: long teleported option menus scroll internally; bring each
+  // item into view before judging centre / inner-edge hit so a scrolled item
+  // is not mistaken for a miss.
+  hitAllScrolled(sel) {
+    const out = [];
+    for (const el of document.querySelectorAll(sel)) {
+      el.scrollIntoView({ block: "nearest" });
+      const r = el.getBoundingClientRect();
+      for (const [x, y] of [
+        [r.left + r.width / 2, r.top + r.height / 2],
+        [r.left + 4, r.top + r.height / 2],
+        [r.right - 4, r.top + r.height / 2],
+      ]) {
+        const at = document.elementFromPoint(x, y);
+        out.push(!!(at && (at === el || el.contains(at))));
+      }
+    }
+    return out;
+  },
   // ZING-50 AB: only REAL overlays count for open/close assertions; a Vuetify
   // snackbar toast (.v-snackbar) also carries .v-overlay--active but is not a
   // dialog/menu. Its text is still reported for diagnostics.
@@ -267,6 +304,242 @@ const TEMPLATE_WORDS = {
   zh: ["自动", "手机", "平板", "桌面", "双面板"],
   en: ["Auto", "Phone", "Tablet", "Desktop", "Dual-pane"],
 };
+
+const READER_WHEEL_LABELS = {
+  zh: { position: "轮盘位置", right: "右侧", left: "左侧" },
+  en: { position: "Wheel Position", right: "Right", left: "Left" },
+};
+
+// ZING-49: the reader wheel-tuning page is the shared sample-page surface for
+// wheel / side-wheel / quick-settings regressions at every width and language.
+function readerWheelCase(name, { vw = 1101, vh = 588, gap = 27, lang = "zh", hand = "right", shot = false, segments = null } = {}) {
+  const labels = READER_WHEEL_LABELS[lang];
+  const fieldPoint = `(() => {
+    const cell = [...document.querySelectorAll(".reader-quick-settings .qs-cell")]
+      .find((c) => (c.querySelector(".qs-label")?.textContent || "") === ${JSON.stringify(labels.position)});
+    const el = cell?.querySelector(".v-select .v-field");
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return [b.left + b.width / 2, b.top + b.height / 2];
+  })()`;
+  const optionPoint = (text) => `(() => {
+    const el = [...document.querySelectorAll(".reader-quick-settings-menu .v-list-item")]
+      .find((node) => (node.textContent || "").trim() === ${JSON.stringify(text)});
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return [b.left + b.width / 2, b.top + b.height / 2];
+  })()`;
+  const toggleQuickSettings = `document.querySelector(".reader-topbar .v-btn:last-child")?.click(); void 0;`;
+  const sideWheelMeasure = {
+    wheel: ".wheel-shell",
+    wheelActive: ".wheel-item.active",
+    wheelSlider: ".wheel-slider-row",
+    wheelTrack: ".wheel-slider-row .v-slider-track",
+    wheelThumb: ".wheel-slider-row .v-slider-thumb",
+  };
+  return {
+    name, vw, vh, dpr: 2.5, touch: true, query: segments ? "" : `?duo_hinge=${gap}`,
+    route: "/#/reader-wheel-setup", lang, hideAppChrome: true,
+    segments,
+    steps: [
+      { waitFor: ".wheel-shell", label: "wheel-shell" },
+      { patchConfig: {
+          REC_PREVIEW_DRAWER_SIDE: hand, READER_WHEEL_POSITION: "bottom",
+          DATA_UI_LANG: lang,
+        }, patchLang: lang, label: "config-bottom" },
+      { eval: toggleQuickSettings, settle: 800 },
+      {
+        measure: {
+          topbar: ".reader-topbar",
+          title: ".reader-title-wrap",
+          wheel: ".wheel-shell",
+          wheelClip: ".wheel-track-clip",
+          wheelCurrent: ".wheel-item.current",
+          wheelProgress: ".wheel-progress-text",
+          wheelSlider: ".wheel-slider-bottom",
+          wheelTrack: ".wheel-slider-bottom .v-slider-track",
+          wheelThumb: ".wheel-slider-bottom .v-slider-thumb",
+          qsTrigger: ".reader-topbar .v-btn:last-child",
+        },
+        hit: {
+          wheelCurrentHit: ".wheel-item.current",
+          wheelThumbHit: ".wheel-slider-bottom .v-slider-thumb",
+          qsTriggerHit: ".reader-topbar .v-btn:last-child",
+        },
+        label: "bottom-wheel",
+        side: hand,
+      },
+      { wheelSliderDrag: true, label: "slider-drag", side: hand },
+      { eval: toggleQuickSettings, settle: 500 },
+      {
+        measure: {
+          qsPanel: ".reader-quick-settings",
+          qsLabels: ".reader-quick-settings .qs-label",
+          qsFields: ".reader-quick-settings .v-field",
+        },
+        hit: {
+          qsFieldHit: ".reader-quick-settings .v-field",
+          qsButtonHit: ".reader-quick-settings .v-btn",
+        },
+        label: "quick-settings",
+        side: hand,
+      },
+      { mouseJS: fieldPoint, settle: 550 },
+      { waitFor: ".reader-quick-settings-menu", label: "qs-menu" },
+      { eval: "void 0;", settle: 700 },
+      {
+        measure: {
+          qsMenu: ".reader-quick-settings-menu",
+          qsMenuItems: ".reader-quick-settings-menu .v-list-item",
+        },
+        hitAll: {
+          qsMenuItemsHit: ".reader-quick-settings-menu .v-list-item",
+        },
+        label: "qs-menu",
+        side: hand,
+      },
+      { mouseJS: optionPoint(labels.right), settle: 800 },
+      { measure: sideWheelMeasure, label: "right-side-wheel", side: "right" },
+      { mouseJS: fieldPoint, settle: 550 },
+      { waitFor: ".reader-quick-settings-menu", label: "qs-menu-2" },
+      { eval: "void 0;", settle: 700 },
+      { mouseJS: optionPoint(labels.left), settle: 800 },
+      { measure: sideWheelMeasure, label: "left-side-wheel", side: "left" },
+      ...(shot ? [{ shot: "reader-wheel" }] : []),
+    ],
+  };
+}
+
+// ZING-49 AB: teleported row-inline metadata menus (category + tag namespace).
+// Bring the trigger fully into view at the right edge of its horizontally
+// scrolled table, open the menu, and verify every menu item/text line plus its
+// centre/inner-edge hit after scrolling the item into view.
+const META_CAT_FIELD = ".metadata-editor .meta-table tbody tr:first-child .v-select .v-field";
+const META_NS_FIELD = ".inline-ns-select .v-field";
+const metaFieldCentre = (selector) => `(() => {
+  const el = document.querySelector(${JSON.stringify(selector)});
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return [r.left + r.width / 2, r.top + r.height / 2];
+})()`;
+const metaScrollFieldNearRight = (selector, exactScroll = null) => `(async () => {
+  const w = document.querySelector(".metadata-editor .v-table__wrapper");
+  const field = document.querySelector(${JSON.stringify(selector)});
+  if (!w || !field) return false;
+  w.scrollLeft = 0;
+  await new Promise((r) => setTimeout(r, 60));
+  if (${exactScroll !== null}) {
+    w.scrollLeft = ${exactScroll};
+  } else {
+    const fr = field.getBoundingClientRect();
+    const wr = w.getBoundingClientRect();
+    w.scrollLeft += Math.ceil(fr.right - (wr.right - 2));
+  }
+  await new Promise((r) => setTimeout(r, 120));
+  const fr = field.getBoundingClientRect();
+  const y = Math.max(0, fr.top + window.scrollY - 120);
+  window.scrollTo({ left: 0, top: y, behavior: "instant" });
+  await new Promise((r) => setTimeout(r, 350));
+  return w.scrollLeft;
+})()`;
+
+function metaInlineMenuSteps(prefix, side, { categoryScroll = null, zeroGap = false, shots = false } = {}) {
+  const sideOpt = side ? { side } : {};
+  const openSteps = (label) => [
+    { waitFor: ".inline-row-menu", label: `${prefix}-${label}-menu` },
+    { eval: "void 0;", settle: 800 },
+    ...(zeroGap
+      ? [{ assertEval: `(() => { const m = document.querySelector(".inline-row-menu"); return !!m && !/inline-row-menu--left|inline-row-menu--right/.test(m.className); })()`, label: `${prefix}-${label}-no-side-class` }]
+      : []),
+  ];
+  const measureSteps = (label, withShot = false) => [
+    {
+      measure: {
+        inlineMenu: ".inline-row-menu",
+        inlineMenuItems: ".inline-row-menu .v-list-item",
+        inlineMenuText: ".inline-row-menu .v-list-item-title",
+      },
+      hitScrollAll: { inlineMenuItemsHit: ".inline-row-menu .v-list-item" },
+      label: `${prefix}-${label}`,
+      ...sideOpt,
+    },
+    ...(shots && withShot ? [{ shot: `${prefix}-${label}` }] : []),
+  ];
+  const closeSteps = (label) => [
+    { keyPress: "Escape", settle: 450 },
+    { eval: `(async () => { for (let i = 0; i < 20; i += 1) { const m = document.querySelector(".inline-row-menu"); if (!m || m.getBoundingClientRect().width === 0) break; await new Promise((r) => setTimeout(r, 100)); } })()`, settle: 100 },
+    { assertEval: `(() => { const m = document.querySelector(".inline-row-menu"); return !m || m.getBoundingClientRect().width === 0; })()`, label: `${prefix}-${label}-closed` },
+  ];
+  return [
+    { eval: metaScrollFieldNearRight(META_CAT_FIELD, categoryScroll), settle: 200 },
+    { mouseJS: metaFieldCentre(META_CAT_FIELD), settle: 650 },
+    ...openSteps("cat"),
+    ...measureSteps("cat", true),
+    ...closeSteps("cat"),
+    { eval: `document.querySelector(".metadata-editor .meta-tag-cell")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); void 0;`, settle: 500 },
+    { waitFor: ".inline-ns-select", label: `${prefix}-ns-composer` },
+    { eval: metaScrollFieldNearRight(META_NS_FIELD, null), settle: 200 },
+    { mouseJS: metaFieldCentre(META_NS_FIELD), settle: 650 },
+    ...openSteps("ns"),
+    ...measureSteps("ns", true),
+    // ZING-49 AB review: while the menu is open, scroll the table outside the
+    // menu; Vuetify's connected scroll strategy repositions from the full
+    // trigger rect, so the final screen-bound pin must keep it in-side.
+    { eval: `(() => {
+      const w = document.querySelector(".metadata-editor .v-table__wrapper");
+      if (!w) return;
+      w.scrollLeft = Math.max(0, w.scrollLeft - 80);
+      w.dispatchEvent(new Event("scroll", { bubbles: true }));
+    })(); void 0;`, settle: 650 },
+    ...measureSteps("ns-scrolled", false),
+    // Reviewer sample scrolls again (335 -> 255 -> 207): keep the menu bound to
+    // the trigger side on every scroll-strategy relocation.
+    { eval: `(() => {
+      const w = document.querySelector(".metadata-editor .v-table__wrapper");
+      if (!w) return;
+      w.scrollLeft = Math.max(0, w.scrollLeft - 48);
+      w.dispatchEvent(new Event("scroll", { bubbles: true }));
+    })(); void 0;`, settle: 650 },
+    ...measureSteps("ns-scrolled2", false),
+    ...closeSteps("ns"),
+    // Re-open by clicking the still-visible part of a now partially clipped
+    // trigger (focusin may not fire again because the field is already focused).
+    { mouseJS: `(() => {
+      const w = document.querySelector(".metadata-editor .v-table__wrapper");
+      const field = document.querySelector(".inline-ns-select .v-field");
+      if (!w || !field) return null;
+      const wr = w.getBoundingClientRect();
+      const fr = field.getBoundingClientRect();
+      const l = Math.max(fr.left, wr.left);
+      const r = Math.min(fr.right, wr.right);
+      if (!(r - l > 8)) return null;
+      return [r - 12, fr.top + fr.height / 2];
+    })()`, settle: 650 },
+    ...openSteps("ns-reopen"),
+    ...measureSteps("ns-reopen", true),
+    ...closeSteps("ns-reopen"),
+  ];
+}
+
+function metaInlineScenario(name, { vw = 1101, vh = 588, gap = 27, lang = "zh", hand = "right", segments = null, categoryScroll = null, zeroGapMode = null, shots = false } = {}) {
+  const zeroGap = Boolean(zeroGapMode);
+  const query = segments || zeroGapMode === "foldable700"
+    ? ""
+    : (zeroGapMode === "duo" ? "?duo=1&duo_hinge=0" : `?duo_hinge=${gap}`);
+  const steps = [
+    { patchConfig: { REC_PREVIEW_DRAWER_SIDE: hand, DATA_UI_LANG: lang }, patchLang: lang, label: "meta-inline-config" },
+    { nav: "/#/tools?tab=metadata_editor", settle: 700 },
+    { waitFor: ".metadata-editor .meta-table tbody tr", label: "meta-inline-rows" },
+    ...metaInlineMenuSteps("meta-inline", zeroGap ? null : hand, { categoryScroll, zeroGap, shots }),
+  ];
+  return {
+    name, vw, vh, dpr: 2.5, touch: true, query, route: "/#/dashboard", lang, segments,
+    rootOverflowCheck: true,
+    ...(zeroGapMode === "foldable700" ? { tmpl: 0, expectActive: true } : {}),
+    ...(zeroGapMode === "duo" ? { expectActive: true } : {}),
+    steps,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Scenario definitions. `tmpl` / `hand` set the UI-template card and the
@@ -453,6 +726,9 @@ const SCENARIOS = [
     vw: 900, vh: 588, dpr: 2.5, touch: true,
     query: "?duo=1&duo_hinge=27", route: "/#/dashboard", lang: "zh",
     steps: [
+      // Explicit left handedness so this scenario is deterministic on a clean
+      // config baseline (the fab filter/sort sheets below assert side left).
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "left" }, label: "hand-left" },
       { measure: { mobileBtns: ".mobile-action-row .v-btn, .home-search-row .home-sort-btn, .home-search-row .home-filter-btn", toolbar: ".home-toolbar-row" }, hit: { sort: ".home-sort-btn", filter: ".home-filter-btn" }, label: "header" },
       { shot: "header" },
       { click: ".home-display-btn", settle: 800 },
@@ -759,6 +1035,1092 @@ const SCENARIOS = [
         }, label: "with-scrollbar", expectVwChange: true },
     ],
   },
+  // -------------------------------------------------------------------------
+  // ZING-49: reader runtime + wheel tuning, toolbox, XP map and global chrome.
+  // -------------------------------------------------------------------------
+  readerWheelCase("reader-wheel-1101-27", { shot: true }),
+  readerWheelCase("reader-wheel-900-27-left", { vw: 900, hand: "left" }),
+  readerWheelCase("reader-wheel-1101-54-en", { gap: 54, lang: "en" }),
+  readerWheelCase("reader-wheel-1101-27-left", { hand: "left", shot: true }),
+  readerWheelCase("reader-wheel-asym-left", {
+    hand: "left",
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+  }),
+  readerWheelCase("reader-wheel-asym-right", {
+    hand: "right",
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+  }),
+  {
+    name: "reader-real-1101-27",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh", hideAppChrome: true, mockSearch: true,
+    steps: [
+      { patchConfig: {
+          REC_PREVIEW_DRAWER_SIDE: "right", READER_MODE: "paged",
+          READER_SPREAD_MODE: "double", READER_WHEEL_POSITION: "bottom",
+          DATA_UI_LANG: "zh",
+        }, label: "reader-config" },
+      { eval: `(async () => {
+        const r = await fetch("/api/home/local?limit=3");
+        const d = await r.json();
+        const a = (d.items || [])[0]?.arcid;
+        if (a) location.hash = "#/reader/" + a;
+        return !!a;
+      })()`, settle: 1600 },
+      { waitFor: ".paged-spread.double .reader-image", label: "reader-double" },
+      { measure: { leftDoublePage: ".paged-spread.double > .reader-image:first-child" }, label: "double-left", side: "left" },
+      { measure: { rightDoublePage: ".paged-spread.double > .reader-image:nth-child(2)" }, label: "double-right", side: "right" },
+      { eval: `document.querySelector(".reader-stage")?.click(); void 0;`, settle: 700 },
+      { waitFor: ".wheel-shell", label: "reader-wheel" },
+      { eval: `window.__z49Progress = document.querySelector(".wheel-progress-text")?.textContent || ""; void 0;`, settle: 100 },
+      { measure: {
+          topbar: ".reader-topbar",
+          title: ".reader-title-wrap",
+          wheel: ".wheel-shell",
+          wheelClip: ".wheel-track-clip",
+          wheelCurrent: ".wheel-item.current",
+          wheelProgress: ".wheel-progress-text",
+          wheelSlider: ".wheel-slider-bottom",
+          wheelTrack: ".wheel-slider-bottom .v-slider-track",
+          wheelThumb: ".wheel-slider-bottom .v-slider-thumb",
+        }, hit: {
+          wheelCurrentHit: ".wheel-item.current",
+          wheelThumbHit: ".wheel-slider-bottom .v-slider-thumb",
+        }, label: "reader-controls", side: "right" },
+      { eval: `document.querySelector(".reader-topbar .v-btn:last-child")?.click(); void 0;`, settle: 700 },
+      { waitFor: ".reader-quick-settings", label: "reader-quick-settings" },
+      { measure: {
+          qsPanel: ".reader-quick-settings",
+          qsLabels: ".reader-quick-settings .qs-label",
+          qsFields: ".reader-quick-settings .v-field",
+        }, label: "reader-quick-settings", side: "right" },
+      { eval: `document.querySelector(".reader-topbar .v-btn:last-child")?.click(); void 0;`, settle: 700 },
+      // Long-press search sheet + mocked result preview dialog.
+      { eval: `(() => {
+        const st = document.querySelector(".reader-stage");
+        st?.dispatchEvent(new PointerEvent("pointerdown", {
+          bubbles: true, pointerId: 11, pointerType: "touch", clientX: 250, clientY: 250,
+        }));
+      })(); void 0;`, settle: 900 },
+      { waitFor: ".longpress-overlay", label: "longpress" },
+      { measure: {
+          lpSheet: ".search-sheet",
+          lpReturn: ".return-zone",
+          lpField: ".search-sheet .v-field",
+          lpButtons: ".search-sheet .v-btn",
+        }, hit: {
+          lpReturnHit: ".return-zone",
+          lpCloseHit: ".search-sheet .v-btn:first-child",
+        }, label: "longpress", side: "right" },
+      { waitFor: ".search-sheet .result-card", label: "search-results" },
+      { eval: `document.querySelector(".search-sheet .result-card")?.click(); void 0;`, settle: 900 },
+      { waitFor: ".preview-card", label: "result-preview" },
+      { measure: {
+          previewModal: ".v-overlay__content.occ-modal--right",
+          previewCard: ".occ-modal--right .preview-card",
+          previewActions: ".occ-modal--right .preview-actions-row",
+          previewButtons: ".occ-modal--right .preview-card .v-btn",
+        }, label: "preview", side: "right" },
+      { eval: `(async () => {
+        document.querySelector(".occ-modal--right .v-card > .d-flex.justify-end .v-btn")?.click();
+        for (let i = 0; i < 20; i += 1) {
+          if (!document.querySelector(".occ-modal--right")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 200 },
+      { eval: `(async () => {
+        document.querySelector(".return-zone")?.click();
+        for (let i = 0; i < 25; i += 1) {
+          if (!document.querySelector(".longpress-overlay")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 200 },
+      { assertEval: `!document.querySelector(".longpress-overlay")`, label: "longpress-closed" },
+      { assertEval: `(document.querySelector(".wheel-progress-text")?.textContent || "") === window.__z49Progress`, label: "progress-preserved" },
+      { checkOverlays: 0, label: "reader-overlays-closed" },
+      // Loading-error retry card.
+      { eval: `document.querySelector(".paged-spread .reader-image")?.dispatchEvent(new Event("error")); void 0;`, settle: 500 },
+      { waitFor: ".reader-load-card", label: "load-error" },
+      { measure: {
+          loadCard: ".reader-load-card",
+          loadBtn: ".reader-load-card .v-btn",
+          loadText: ".reader-load-title, .reader-load-hint, .reader-load-percent",
+        }, hit: { loadRetryHit: ".reader-load-card .v-btn" }, label: "load-error", side: "right" },
+      // End-of-gallery screen: tap through every page until the end panel shows.
+      { eval: `document.querySelector(".reader-stage")?.click(); void 0;`, settle: 500 },
+      { eval: `document.querySelector(".reader-stage")?.click(); void 0;`, settle: 500 },
+      { eval: `(async () => {
+        for (let i = 0; i < 20; i += 1) {
+          if (document.querySelector(".reader-end-hint")) break;
+          document.querySelector(".tap-zone.right")?.click();
+          await new Promise((r) => setTimeout(r, 260));
+        }
+      })()`, settle: 500 },
+      { waitFor: ".reader-end-inline, .reader-end-hint", label: "reader-end" },
+      { eval: `document.querySelector(".reader-end-hint")?.scrollIntoView({ block: "center" }); void 0;`, settle: 350 },
+      { measure: {
+          endHint: ".reader-end-hint",
+          endBtn: ".reader-end-hint .v-btn",
+          endRecs: ".reader-end-recs",
+          endRail: ".reader-end-recs-rail",
+          endTitle: ".reader-end-title",
+        }, hit: {
+          endBackHit: ".reader-end-hint .v-btn",
+          endRecFirstHit: ".reader-end-rec-card",
+        }, label: "reader-end", side: "right" },
+      { shot: "reader-end" },
+    ],
+  },
+  {
+    name: "reader-real-qs-left-1101-27",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh", hideAppChrome: true,
+    steps: [
+      { patchConfig: {
+          REC_PREVIEW_DRAWER_SIDE: "left", READER_MODE: "paged",
+          READER_SPREAD_MODE: "single", READER_WHEEL_POSITION: "bottom",
+          DATA_UI_LANG: "zh",
+        }, patchLang: "zh", label: "qs-left-config" },
+      { eval: `(async () => {
+        const r = await fetch("/api/home/local?limit=3");
+        const d = await r.json();
+        const a = (d.items || [])[0]?.arcid;
+        if (a) location.hash = "#/reader/" + a;
+        return !!a;
+      })()`, settle: 1600 },
+      { waitFor: ".paged-spread .reader-image", label: "reader-page" },
+      { eval: `document.querySelector(".reader-stage")?.click(); void 0;`, settle: 650 },
+      { waitFor: ".wheel-shell", label: "reader-wheel" },
+      { eval: `window.__beforeQs = document.querySelector(".wheel-progress-text")?.textContent || ""; void 0;`, settle: 100 },
+      { eval: `document.querySelector(".reader-topbar .v-btn:last-child")?.click(); void 0;`, settle: 700 },
+      { waitFor: ".reader-quick-settings", label: "reader-qs" },
+      { measure: {
+          topbar: ".reader-topbar",
+          qsTrigger: ".reader-topbar .v-btn:last-child",
+          qsPanel: ".reader-quick-settings",
+          qsLabels: ".reader-quick-settings .qs-label",
+          qsFields: ".reader-quick-settings .v-field",
+        }, hit: {
+          qsTriggerHit: ".reader-topbar .v-btn:last-child",
+          qsFieldHit: ".reader-quick-settings .v-field",
+          qsButtonHit: ".reader-quick-settings .v-btn",
+        }, label: "reader-qs-left", side: "left" },
+      { mouseJS: `(() => {
+        const el = document.querySelector(".reader-quick-settings .v-field");
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+      })()`, settle: 600 },
+      { waitFor: ".reader-quick-settings-menu", label: "reader-qs-menu" },
+      { eval: "void 0;", settle: 700 },
+      { measure: {
+          qsMenu: ".reader-quick-settings-menu",
+          qsMenuItems: ".reader-quick-settings-menu .v-list-item",
+        }, hitAll: {
+          qsMenuItemsHit: ".reader-quick-settings-menu .v-list-item",
+        }, label: "reader-qs-menu-left", side: "left" },
+      { mouseJS: `(() => {
+        const el = document.querySelector(".reader-quick-settings-menu .v-list-item");
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+      })()`, settle: 700 },
+      { assertEval: `(document.querySelector(".wheel-progress-text")?.textContent || "") === window.__beforeQs`, label: "qs-progress-preserved" },
+      { shot: "reader-qs-left" },
+    ],
+  },
+  {
+    name: "reader-continuous-900-27",
+    vw: 900, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh", hideAppChrome: true,
+    steps: [
+      { patchConfig: {
+          REC_PREVIEW_DRAWER_SIDE: "left", READER_MODE: "continuous",
+          READER_SPREAD_MODE: "single", READER_WHEEL_POSITION: "bottom",
+          DATA_UI_LANG: "zh",
+        }, label: "continuous-config" },
+      { eval: `(async () => {
+        const r = await fetch("/api/home/local?limit=3");
+        const d = await r.json();
+        const a = (d.items || [])[0]?.arcid;
+        if (a) location.hash = "#/reader/" + a;
+        return !!a;
+      })()`, settle: 1600 },
+      { waitFor: ".continuous-stage", label: "continuous-stage" },
+      { eval: `(() => {
+        const st = document.querySelector(".continuous-stage");
+        if (st) st.scrollTop = st.scrollHeight;
+      })(); void 0;`, settle: 1400 },
+      { waitFor: ".reader-end-inline", label: "continuous-end" },
+      { eval: `(() => {
+        const st = document.querySelector(".continuous-stage");
+        if (st) st.scrollTop = st.scrollHeight;
+        document.querySelector(".reader-end-inline .v-btn")?.scrollIntoView({ block: "center" });
+      })(); void 0;`, settle: 450 },
+      { measure: {
+          endInline: ".reader-end-inline",
+          inlineHint: ".reader-end-inline .reader-end-hint",
+          inlineRecs: ".reader-end-inline .reader-end-recs",
+          inlineBtn: ".reader-end-inline .v-btn",
+        }, hit: { inlineBackHit: ".reader-end-inline .v-btn" }, label: "continuous-end", side: "left" },
+      { eval: `(() => {
+        const imgs = [...document.querySelectorAll(".continuous-page .reader-image")];
+        const last = imgs[imgs.length - 1];
+        last?.dispatchEvent(new Event("error"));
+      })(); void 0;`, settle: 500 },
+      { waitFor: ".continuous-overlay .v-btn", label: "continuous-retry" },
+      { eval: `document.querySelector(".continuous-overlay .v-btn")?.scrollIntoView({ block: "center" }); void 0;`, settle: 450 },
+      { measure: {
+          continuousRetry: ".continuous-overlay .v-btn",
+        }, hit: { continuousRetryHit: ".continuous-overlay .v-btn" }, label: "continuous-retry", side: "left" },
+    ],
+  },
+  {
+    name: "reader-asym-1101-27",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "", route: "/#/dashboard", lang: "zh", hideAppChrome: true,
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+    steps: [
+      { patchConfig: {
+          REC_PREVIEW_DRAWER_SIDE: "right", READER_MODE: "paged",
+          READER_SPREAD_MODE: "double", READER_WHEEL_POSITION: "bottom",
+          DATA_UI_LANG: "zh",
+        }, label: "asym-patch" },
+      { eval: `(async () => {
+        const r = await fetch("/api/home/local?limit=3");
+        const d = await r.json();
+        const a = (d.items || [])[0]?.arcid;
+        if (a) location.hash = "#/reader/" + a;
+        return !!a;
+      })()`, settle: 1600 },
+      { waitFor: ".paged-spread.double .reader-image", label: "asym-double" },
+      { measure: { leftDoublePage: ".paged-spread.double > .reader-image:first-child" }, label: "asym-double-left", side: "left" },
+      { measure: { rightDoublePage: ".paged-spread.double > .reader-image:nth-child(2)" }, label: "asym-double-right", side: "right" },
+      { eval: `document.querySelector(".reader-stage")?.click(); void 0;`, settle: 700 },
+      { waitFor: ".wheel-shell", label: "asym-wheel" },
+      { measure: {
+          topbar: ".reader-topbar",
+          wheel: ".wheel-shell",
+          wheelCurrent: ".wheel-item.current",
+          wheelSlider: ".wheel-slider-bottom",
+          wheelTrack: ".wheel-slider-bottom .v-slider-track",
+          wheelThumb: ".wheel-slider-bottom .v-slider-thumb",
+        }, label: "asym-reader-controls", side: "right" },
+    ],
+  },
+  // --- Toolbox / XP map -----------------------------------------------------
+  {
+    name: "tools-file-900-27",
+    vw: 900, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh",
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/tools?tab=file_manager", settle: 700 },
+      { waitFor: ".file-manager-page", label: "file-manager" },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "file-config" },
+      { measure: {
+          toolsPage: ".tools-page",
+          toolsCards: ".tools-page .v-card",
+          fileControls: ".file-manager-page .v-btn, .file-manager-page .v-field",
+          fileButtons: ".file-manager-page .v-btn",
+          fileText: ".file-manager-page .text-subtitle-1, .file-manager-page .text-caption, .file-manager-page .v-field-label, .file-manager-page .v-alert, .file-manager-page .v-list-item-title, .file-manager-page .v-list-item-subtitle",
+          fileListTitles: ".file-manager-page .v-list-item-title",
+          fileListSubs: ".file-manager-page .v-list-item-subtitle",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+          fileNewFolderHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:nth-child(2)",
+        }, label: "file-manager", side: "right" },
+      // New-folder dialog.
+      { eval: `[...document.querySelectorAll(".file-manager-page .v-btn")]
+        .find((b) => /新建文件夹/.test(b.textContent || ""))?.click(); void 0;`, settle: 700 },
+      { waitFor: ".occ-modal--right", label: "mkdir-dialog" },
+      { measure: {
+          toolsModal: ".v-overlay__content.occ-modal--right",
+          toolsModalFields: ".occ-modal--right .v-field",
+          toolsModalButtons: ".occ-modal--right .v-btn",
+          toolsModalTexts: ".occ-modal--right .text-subtitle-1, .occ-modal--right .v-field-label, .occ-modal--right .v-btn__content",
+        }, hit: {
+          toolsModalCancelHit: ".occ-modal--right .v-card > .d-flex .v-btn:first-child",
+          toolsModalCreateHit: ".occ-modal--right .v-card > .d-flex .v-btn:last-child",
+        }, label: "mkdir", side: "right" },
+      { eval: `document.querySelector(".occ-modal--right .v-card > .d-flex .v-btn:first-child")?.click(); void 0;`, settle: 700 },
+      { assertEval: `!document.querySelector(".occ-modal--right")`, label: "mkdir-closed" },
+      // Select one gallery and open the move dialog.
+      { eval: `document.querySelector(".file-manager-page .v-list:last-of-type .v-list-item input[type='checkbox']")?.click(); void 0;`, settle: 400 },
+      { eval: `[...document.querySelectorAll(".file-manager-page .v-btn")]
+        .find((b) => /移动/.test(b.textContent || "") && !b.disabled)?.click(); void 0;`, settle: 900 },
+      { waitFor: ".occ-modal--right", label: "move-dialog" },
+      { measure: {
+          toolsModal: ".v-overlay__content.occ-modal--right",
+          toolsModalFields: ".occ-modal--right .v-field, .occ-modal--right .v-radio",
+          toolsModalButtons: ".occ-modal--right .v-btn",
+          toolsModalTexts: ".occ-modal--right .text-subtitle-1, .occ-modal--right .text-caption, .occ-modal--right .v-list-item-title, .occ-modal--right .v-btn__content",
+        }, hit: {
+          toolsModalCancelHit: ".occ-modal--right .v-card > .d-flex.justify-end .v-btn:first-child",
+        }, label: "move", side: "right" },
+      { eval: `(async () => {
+        document.querySelector(".occ-modal--right .v-card > .d-flex.justify-end .v-btn:first-child")?.click();
+        for (let i = 0; i < 20; i += 1) {
+          if (!document.querySelector(".occ-modal--right")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 200 },
+      // Delete confirmation for a list row.
+      { eval: `document.querySelector(".file-manager-page .v-list-item .v-btn")?.click(); void 0;`, settle: 700 },
+      { waitFor: ".occ-modal--right", label: "delete-confirm-dialog" },
+      { measure: {
+          toolsModal: ".v-overlay__content.occ-modal--right",
+          toolsModalButtons: ".occ-modal--right .v-btn",
+          toolsModalTexts: ".occ-modal--right .text-subtitle-1, .occ-modal--right .text-body-2, .occ-modal--right .v-btn__content",
+        }, hit: {
+          toolsModalCancelHit: ".occ-modal--right .v-card > .d-flex.justify-end .v-btn:first-child",
+        }, label: "delete-confirm", side: "right" },
+      { eval: `(async () => {
+        document.querySelector(".occ-modal--right .v-card > .d-flex.justify-end .v-btn:first-child")?.click();
+        for (let i = 0; i < 20; i += 1) {
+          if (!document.querySelector(".occ-modal--right")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 200 },
+      // Upload dialog.
+      { eval: `[...document.querySelectorAll(".tools-page .v-btn")]
+        .find((b) => /上传到当前目录/.test(b.textContent || ""))?.click(); void 0;`, settle: 900 },
+      { waitFor: ".local-upload-dialog", label: "upload-dialog" },
+      { measure: {
+          uploadModal: ".v-overlay__content.occ-modal--right",
+          uploadCard: ".local-upload-dialog",
+          uploadTable: ".local-upload-dialog .v-table__wrapper",
+          uploadButtons: ".local-upload-dialog .v-btn",
+          uploadDrop: ".upload-dropzone",
+          uploadTexts: ".local-upload-dialog .text-body-2, .local-upload-dialog .text-caption, .local-upload-dialog .v-field-label, .local-upload-dialog .v-btn__content",
+        }, hit: {
+          uploadPickHit: ".local-upload-dialog .upload-actions .v-btn:first-child",
+          uploadCancelHit: ".local-upload-dialog .v-card-actions .v-btn",
+        }, label: "upload", side: "right" },
+      { eval: `(async () => {
+        document.querySelector(".local-upload-dialog .v-card-actions .v-btn")?.click();
+        for (let i = 0; i < 25; i += 1) {
+          if (!document.querySelector(".local-upload-dialog")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 300 },
+      { checkOverlays: 0, label: "file-overlays-closed" },
+      { shot: "file-manager" },
+    ],
+  },
+  {
+    name: "tools-meta-1101-27",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh",
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/tools?tab=metadata_editor", settle: 700 },
+      { waitFor: ".metadata-editor", label: "metadata-editor" },
+      { waitFor: ".metadata-editor .meta-table", label: "meta-table" },
+      { waitFor: ".metadata-editor .meta-table tbody tr", label: "meta-rows" },
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "meta-config" },
+      { measure: {
+          toolsPage: ".tools-page",
+          toolsCards: ".tools-page .v-card",
+          metaControls: ".metadata-editor > .d-flex .v-field, .metadata-editor > .v-card .v-field, .metadata-editor > .d-flex .v-btn, .metadata-editor > .v-card .v-btn",
+          metaFields: ".metadata-editor > .d-flex .v-field, .metadata-editor > .v-card .v-field",
+          metaButtons: ".metadata-editor > .d-flex .v-btn, .metadata-editor > .v-card .v-btn",
+          metaTexts: ".metadata-editor > .d-flex .text-caption, .metadata-editor > .v-card .text-body-2, .metadata-editor > .v-card .text-subtitle-2, .metadata-editor > .v-card .v-alert, .metadata-editor > .v-card .v-messages__message",
+          metaTableWrap: ".metadata-editor .v-table__wrapper",
+          metaTable: ".metadata-editor .v-table",
+        }, hit: {
+          metaRefreshHit: ".metadata-editor > .d-flex .v-btn",
+          metaSearchHit: ".metadata-editor > .d-flex:nth-child(2) .v-btn",
+        }, label: "metadata-editor", side: "right" },
+      { assertEval: `(() => {
+        const w = document.querySelector(".metadata-editor .v-table__wrapper");
+        return !!w && w.scrollWidth > w.clientWidth + 1;
+      })()`, label: "meta-table-horizontal-scroll" },
+      { eval: `(() => {
+        const w = document.querySelector(".metadata-editor .v-table__wrapper");
+        if (w) w.scrollLeft = 120;
+      })(); void 0;`, settle: 350 },
+      { assertEval: `(() => {
+        const w = document.querySelector(".metadata-editor .v-table__wrapper");
+        return !!w && w.scrollLeft > 0;
+      })()`, label: "meta-table-scrolled" },
+      { eval: `[...document.querySelectorAll(".metadata-editor .v-btn")]
+        .find((b) => /全选/.test(b.textContent || ""))?.click(); void 0;`, settle: 450 },
+      { eval: SIDEBAR_SCROLL_TO(".metadata-editor > .v-card .v-btn:last-of-type"), settle: 450 },
+      { measure: {
+          metaBulkControls: ".metadata-editor > .v-card .v-field, .metadata-editor > .v-card .v-btn, .metadata-editor > .v-card .v-switch",
+        }, hit: {
+          metaPreviewHit: ".metadata-editor > .v-card .v-btn:first-of-type",
+          metaApplyHit: ".metadata-editor > .v-card .v-btn:last-of-type",
+        }, label: "meta-bulk", side: "right" },
+      { shot: "metadata-editor" },
+      ...metaInlineMenuSteps("meta-inline-right", "right", { categoryScroll: 153 }),
+    ],
+  },
+  ...[900, 1101].map((vw) => ({
+    name: `tools-tasks-${vw}-27`,
+    vw, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh",
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/tools?tab=tasks", settle: 700 },
+      { waitFor: ".audit-page", label: "audit-page" },
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "tasks-config" },
+      { measure: {
+          toolsPage: ".tools-page",
+          taskControls: ".control-page > .v-card .v-field, .control-page > .v-card .v-btn, .control-page .manual-task-btn",
+          taskButtons: ".control-page > .v-card .v-btn, .control-page .manual-task-btn",
+          taskTexts: ".control-page > .v-card .text-subtitle-1, .control-page > .v-card .text-body-2, .control-page > .v-card .v-field-label, .control-page > .v-card .v-btn__content, .control-page > .v-card .v-messages__message",
+        }, hit: {
+          taskLocalIngestHit: ".control-page .manual-task-btn:first-child",
+        }, label: "tasks-top", side: "right" },
+      { eval: SIDEBAR_SCROLL_TO(".audit-page .v-card:has(.log-view) .v-text-field input"), settle: 450 },
+      { measure: {
+          logInput: ".audit-page .v-card:has(.log-view) .v-text-field .v-field",
+          logHeader: ".audit-page .v-card:has(.log-view) .text-caption.text-medium-emphasis",
+          logView: ".audit-page .log-view",
+        }, hit: {
+          logInputHit: ".audit-page .v-card:has(.log-view) .v-text-field input",
+        }, label: "log-highlight-input", side: "right" },
+      { eval: `(() => {
+        const inp = document.querySelector(".audit-page .v-card:has(.log-view) .v-text-field input");
+        if (inp) {
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+          setter.call(inp, "task");
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      })(); void 0;`, settle: 350 },
+      { assertEval: `!!document.querySelector(".audit-page .log-view mark")`, label: "log-highlight-mark" },
+      { eval: SIDEBAR_SCROLL_TO(".audit-page .v-pagination"), settle: 450 },
+      { measure: {
+          auditPager: ".audit-page .v-pagination",
+          auditPagerBtns: ".audit-page .v-pagination .v-btn",
+          auditButtons: ".audit-page .v-btn",
+          logView: ".audit-page .log-view",
+        }, hit: {
+          auditNextHit: ".audit-page .v-pagination .v-pagination__next .v-btn",
+        }, label: "log-pagination", side: "right" },
+      { shot: "tasks" },
+    ],
+  })),
+  ...[900, 1101].map((vw) => ({
+    name: `xp-${vw}-27`,
+    vw, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh",
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/xp", settle: 700 },
+      { waitFor: ".xp-page", label: "xp-page" },
+      { waitFor: ".xp-page .v-card", label: "xp-cards" },
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "xp-config" },
+      { measure: {
+          xpPage: ".xp-page",
+          xpCards: ".xp-page > .v-card",
+          xpControls: ".xp-page .v-field, .xp-page .v-btn, .xp-page .v-switch, .xp-page .v-btn-toggle",
+          xpFields: ".xp-page .v-field",
+          xpButtons: ".xp-page .v-btn",
+          xpTexts: ".xp-page .text-subtitle-1, .xp-page .text-body-2, .xp-page .v-field-label, .xp-page .v-btn__content, .xp-page .v-alert, .xp-page .v-messages__message",
+          xpChart: ".xp-page .xp-chart-scroll",
+          xpTable: ".xp-page .v-table__wrapper",
+        }, label: "xp-map", side: "right" },
+      { assertEval: `(() => {
+        const c = document.querySelector(".xp-page .xp-chart-scroll");
+        return !!c && c.scrollWidth >= c.clientWidth;
+      })()`, label: "xp-chart-scrollable" },
+      { eval: SIDEBAR_SCROLL_TO(".xp-page .v-card:first-child .v-btn"), settle: 450 },
+      { measure: {
+          xpControls: ".xp-page .v-field, .xp-page .v-btn, .xp-page .v-switch, .xp-page .v-btn-toggle",
+        }, hit: {
+          xpResetHit: ".xp-page .v-card:first-child .v-btn",
+        }, label: "xp-filters", side: "right" },
+      { shot: "xp-map" },
+    ],
+  })),
+  // --- Global surfaces ------------------------------------------------------
+  {
+    name: "global-login-1101-27",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/", skipLogin: true,
+    steps: [
+      { waitFor: 'input[autocomplete="username"]', label: "login-gate" },
+      { measure: {
+          loginCard: ".auth-gate-card",
+          loginFields: ".auth-gate-card .v-field, .auth-gate-card .v-text-field",
+          loginButtons: ".auth-gate-card .v-btn",
+          loginLabels: ".auth-gate-card .v-field-label",
+          loginAlerts: ".auth-gate-card .v-alert",
+          loginText: ".auth-gate-card .text-body-2, .auth-gate-card .text-h6",
+        }, label: "login", side: "left" },
+      { eval: `document.querySelector(".auth-gate-card .v-btn--block")?.scrollIntoView({ block: "center" }); void 0;`, settle: 400 },
+      { measure: { loginButtons: ".auth-gate-card .v-btn" }, hit: { loginSubmitHit: ".auth-gate-card .v-btn--block" }, label: "login-submit-hit", side: "left" },
+      { eval: `document.querySelector(".auth-gate-wrap").scrollTop = 0; void 0;`, settle: 350 },
+      { measure: { loginAlerts: ".auth-gate-card .v-alert" }, hit: { recoveryToggleHit: ".auth-gate-card .v-alert .v-btn" }, label: "recovery-toggle-hit", side: "left" },
+      { eval: `document.querySelector(".auth-gate-card .v-alert .v-btn")?.click(); void 0;`, settle: 500 },
+      { measure: {
+          loginFields: ".auth-gate-card .v-field, .auth-gate-card .v-text-field",
+          loginButtons: ".auth-gate-card .v-btn",
+          loginLabels: ".auth-gate-card .v-field-label",
+          loginAlerts: ".auth-gate-card .v-alert",
+          loginText: ".auth-gate-card .text-body-2, .auth-gate-card .text-h6",
+        }, label: "recovery", side: "left" },
+      { eval: `document.querySelector(".auth-gate-card .v-btn--block")?.scrollIntoView({ block: "center" }); void 0;`, settle: 400 },
+      { measure: { loginButtons: ".auth-gate-card .v-btn" }, hit: { recoverySubmitHit: ".auth-gate-card .v-btn--block" }, label: "recovery-submit-hit", side: "left" },
+      { shot: "login" },
+    ],
+  },
+  {
+    name: "global-login-900-54",
+    vw: 900, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=54", route: "/", skipLogin: true,
+    steps: [
+      { waitFor: 'input[autocomplete="username"]', label: "login-gate" },
+      { measure: {
+          loginCard: ".auth-gate-card",
+          loginFields: ".auth-gate-card .v-field, .auth-gate-card .v-text-field",
+          loginButtons: ".auth-gate-card .v-btn",
+          loginLabels: ".auth-gate-card .v-field-label",
+          loginAlerts: ".auth-gate-card .v-alert",
+          loginText: ".auth-gate-card .text-body-2, .auth-gate-card .text-h6",
+        }, label: "login", side: "left" },
+      { eval: `document.querySelector(".auth-gate-card .v-btn--block")?.scrollIntoView({ block: "center" }); void 0;`, settle: 400 },
+      { measure: { loginButtons: ".auth-gate-card .v-btn" }, hit: { loginSubmitHit: ".auth-gate-card .v-btn--block" }, label: "login-submit-hit", side: "left" },
+    ],
+  },
+  {
+    name: "global-topbar-900-54",
+    vw: 900, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=54", route: "/#/dashboard", lang: "zh",
+    rootOverflowCheck: true,
+    steps: [
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "topbar-config" },
+      { mouseJS: `(() => {
+        const el = document.querySelector(".topbar-lang-btn");
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2];
+      })()`, settle: 800 },
+      { waitFor: ".topbar-menu--right", label: "lang-menu" },
+      { measure: {
+          topbarMenu: ".topbar-menu--right",
+          topbarList: ".topbar-menu--right .v-list",
+          topbarItems: ".topbar-menu--right .v-list-item",
+        }, label: "lang-menu", side: "right" },
+      { eval: `(async () => {
+        document.querySelector(".topbar-lang-btn")?.click();
+        for (let i = 0; i < 20; i += 1) {
+          if (!document.querySelector(".topbar-menu--right")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 100 },
+      { assertEval: `!document.querySelector(".topbar-menu--right")`, label: "lang-menu-closed" },
+      { mouseJS: `(() => {
+        const el = [...document.querySelectorAll(".app-header .v-btn")]
+          .find((b) => b.querySelector(".mdi-account-circle-outline"));
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2];
+      })()`, settle: 800 },
+      { waitFor: ".topbar-account-menu", label: "account-menu" },
+      { measure: {
+          topbarMenu: ".topbar-account-menu",
+          topbarList: ".topbar-account-menu .v-list",
+          topbarItems: ".topbar-account-menu .v-list-item",
+        }, label: "account-menu", side: "right" },
+      { mouseJS: `(() => {
+        const el = [...document.querySelectorAll(".app-header .v-btn")]
+          .find((b) => b.querySelector(".mdi-account-circle-outline"));
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2];
+      })()`, settle: 900 },
+      { eval: `(async () => {
+        for (let i = 0; i < 20; i += 1) {
+          if (!document.querySelector(".topbar-account-menu")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 50 },
+      { assertEval: `!document.querySelector(".topbar-account-menu")`, label: "account-menu-closed" },
+      { eval: `(() => {
+        const app = document.querySelector("#app").__vue_app__;
+        const pinia = app?.config?.globalProperties?.$pinia;
+        pinia?._s?.get("layout")?.pushNotice("z49-notice", "长通知标题", "这是一条很长的通知内容用于验证通知菜单在单侧可用区内换行并且不会越过铰链遮挡带");
+      })(); void 0;`, settle: 600 },
+      { mouseJS: `(() => {
+        const el = [...document.querySelectorAll(".app-header .v-btn")]
+          .find((b) => b.querySelector(".mdi-bell-outline"));
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2];
+      })()`, settle: 800 },
+      { waitFor: ".topbar-notice-menu", label: "notice-menu" },
+      { measure: {
+          topbarMenu: ".topbar-notice-menu",
+          topbarList: ".topbar-notice-menu .v-list",
+          topbarItems: ".topbar-notice-menu .v-list-item",
+          topbarTitleText: ".topbar-notice-menu .notice-title, .topbar-notice-menu .notice-text",
+        }, label: "notice-menu", side: "right" },
+      { mouseJS: `(() => {
+        const el = [...document.querySelectorAll(".app-header .v-btn")]
+          .find((b) => b.querySelector(".mdi-bell-outline"));
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2];
+      })()`, settle: 900 },
+      { eval: `(async () => {
+        for (let i = 0; i < 20; i += 1) {
+          if (!document.querySelector(".topbar-notice-menu")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 50 },
+      { assertEval: `!document.querySelector(".topbar-notice-menu")`, label: "notice-menu-closed" },
+      { eval: `(() => {
+        const app = document.querySelector("#app").__vue_app__;
+        const pinia = app?.config?.globalProperties?.$pinia;
+        pinia?._s?.get("toast")?.open("这是一条很长的全局提示消息用于检查铰链遮挡边界的换行与定位效果是否安全", "warning");
+      })(); void 0;`, settle: 600 },
+      { waitFor: ".app-toast-snackbar", label: "toast" },
+      { measure: {
+          toast: ".app-toast-snackbar",
+          toastText: ".app-toast-snackbar .v-snackbar__content",
+        }, label: "toast", side: "right" },
+      { shot: "topbar-toast" },
+    ],
+  },
+  {
+    name: "global-changelog-900-27",
+    vw: 900, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh",
+    rootOverflowCheck: true,
+    steps: [
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "changelog-config" },
+      { nav: "/#/settings/general", settle: 600 },
+      { waitFor: ".changelog-open-btn", label: "changelog-button" },
+      { eval: `document.querySelector(".changelog-open-btn")?.click(); void 0;`, settle: 800 },
+      { waitFor: ".occ-modal--right", label: "changelog-dialog" },
+      { measure: {
+          changelogModal: ".v-overlay__content.occ-modal--right",
+          changelogTitle: ".changelog-dialog .v-card-title, .changelog-dialog .v-card-subtitle",
+          changelogBody: ".changelog-body",
+          changelogButtons: ".changelog-dialog .v-btn",
+          changelogItems: ".changelog-list li",
+        }, hit: {
+          changelogCloseHit: ".changelog-dialog .v-card-actions .v-btn",
+        }, label: "changelog", side: "right" },
+      { eval: `(async () => {
+        document.querySelector(".changelog-dialog .v-card-actions .v-btn")?.click();
+        for (let i = 0; i < 20; i += 1) {
+          if (!document.querySelector(".occ-modal--right")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 200 },
+      { shot: "changelog" },
+    ],
+  },
+  {
+    name: "global-wizard-1101-27",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/", skipLogin: true, setupWizard: true,
+    steps: [
+      { waitFor: ".setup-wizard-wrap", label: "wizard" },
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "wizard-config" },
+      { measure: {
+          wizardSafe: ".setup-wizard-safe",
+          wizardWelcome: ".setup-welcome",
+          wizardArrow: ".setup-welcome-next",
+          wizardTexts: ".setup-wizard-safe .text-h4, .setup-wizard-safe .text-h6, .setup-wizard-safe .text-body-2, .setup-wizard-safe .text-subtitle-1",
+          wizardButtons: ".setup-wizard-safe .v-btn",
+        }, hit: { wizardArrowHit: ".setup-welcome-next" }, label: "welcome", side: "right" },
+      { eval: `document.querySelector(".setup-welcome-next")?.click(); void 0;`, settle: 700 },
+      { measure: {
+          wizardSafe: ".setup-wizard-safe",
+          wizardFields: ".setup-wizard-safe .v-field",
+          wizardLabels: ".setup-wizard-safe .v-field-label",
+          wizardSwitches: ".setup-wizard-safe .v-switch",
+          wizardTexts: ".setup-wizard-safe .text-subtitle-1, .setup-wizard-safe .text-body-2, .setup-wizard-safe .v-messages__message",
+          wizardButtons: ".setup-wizard-safe .v-btn",
+        }, label: "ui-step", side: "right" },
+      { eval: `[...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+        .find((b) => /下一步/.test(b.textContent || "") && !b.disabled)?.click(); void 0;`, settle: 700 },
+      { eval: `document.querySelector(".setup-wizard-safe .d-flex.ga-2.align-center > .v-btn")?.scrollIntoView({ block: "center" }); void 0;`, settle: 450 },
+      { measure: {
+          wizardFields: ".setup-wizard-safe .v-field",
+          wizardLabels: ".setup-wizard-safe .v-field-label",
+          wizardButtons: ".setup-wizard-safe .v-btn",
+          wizardTexts: ".setup-wizard-safe .text-subtitle-1, .setup-wizard-safe .text-body-2, .setup-wizard-safe .v-btn__content",
+        }, hit: { wizardValidateHit: ".setup-wizard-safe .d-flex.ga-2.align-center > .v-btn" }, label: "db-step", side: "right" },
+      { eval: `(() => {
+        const btn = [...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+          .find((b) => /验证数据库/.test(b.textContent || ""));
+        btn?.click();
+      })(); void 0;`, settle: 1100 },
+      { eval: `[...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+        .find((b) => /下一步/.test(b.textContent || "") && !b.disabled)?.click(); void 0;`, settle: 900 },
+      { measure: {
+          wizardFields: ".setup-wizard-safe .v-field",
+          wizardLabels: ".setup-wizard-safe .v-field-label",
+          wizardButtons: ".setup-wizard-safe .v-btn",
+          wizardTexts: ".setup-wizard-safe .text-subtitle-1, .setup-wizard-safe .text-body-2",
+        }, label: "admin-step", side: "right" },
+      { eval: `(() => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        const fields = {
+          ADMIN_USERNAME: "setup-admin",
+          ADMIN_PASSWORD: "setup-pass-123",
+          ADMIN_PASSWORD2: "setup-pass-123",
+        };
+        const inputs = [...document.querySelectorAll(".setup-wizard-safe .v-field input")]
+          .filter((inp) => inp.getBoundingClientRect().width > 0);
+        // username / password / confirm are rendered in template order
+        const vals = ["setup-admin", "setup-pass-123", "setup-pass-123"];
+        inputs.slice(0, 3).forEach((inp, i) => {
+          setter.call(inp, vals[i]);
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        document.querySelector(".setup-wizard-safe .v-checkbox input")?.click();
+      })(); void 0;`, settle: 500 },
+      { eval: `(() => {
+        const btn = [...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+          .find((b) => /创建管理员/.test(b.textContent || ""));
+        btn?.click();
+      })(); void 0;`, settle: 1400 },
+      { eval: `[...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+        .find((b) => /下一步/.test(b.textContent || "") && !b.disabled)?.click(); void 0;`, settle: 900 },
+      { eval: SIDEBAR_SCROLL_TO(".setup-wizard-safe .d-flex.justify-space-between > .v-btn"), settle: 450 },
+      { measure: {
+          wizardButtons: ".setup-wizard-safe .v-btn",
+          wizardTexts: ".setup-wizard-safe .text-subtitle-1, .setup-wizard-safe .text-body-2",
+        }, hit: { wizardNextHit: ".setup-wizard-safe .d-flex.justify-space-between > .v-btn" }, label: "library-step", side: "right" },
+      { eval: `[...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+        .find((b) => /下一步/.test(b.textContent || "") && !b.disabled)?.click(); void 0;`, settle: 900 },
+      { measure: {
+          wizardFields: ".setup-wizard-safe .v-field",
+          wizardLabels: ".setup-wizard-safe .v-field-label",
+          wizardButtons: ".setup-wizard-safe .v-btn",
+          wizardTexts: ".setup-wizard-safe .text-subtitle-1, .setup-wizard-safe .text-body-2",
+        }, label: "ingest-step", side: "right" },
+      { eval: `[...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+        .find((b) => /下一步/.test(b.textContent || "") && !b.disabled)?.click(); void 0;`, settle: 900 },
+      { eval: SIDEBAR_SCROLL_TO(".setup-wizard-safe .d-flex.justify-space-between > .v-btn"), settle: 450 },
+      { measure: {
+          wizardFields: ".setup-wizard-safe .v-field",
+          wizardLabels: ".setup-wizard-safe .v-field-label",
+          wizardButtons: ".setup-wizard-safe .v-btn",
+          wizardTexts: ".setup-wizard-safe .text-subtitle-1, .setup-wizard-safe .text-body-2",
+        }, label: "llm-step", side: "right" },
+      { eval: `[...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+        .find((b) => /下一步/.test(b.textContent || "") && !b.disabled)?.click(); void 0;`, settle: 900 },
+      { measure: {
+          wizardButtons: ".setup-wizard-safe .v-btn",
+          wizardTexts: ".setup-wizard-safe .text-h6, .setup-wizard-safe .text-body-2",
+        }, hit: { wizardFinishHit: ".setup-wizard-safe .d-flex.justify-space-between > .v-btn" }, label: "done-step", side: "right" },
+      { eval: `[...document.querySelectorAll(".setup-wizard-safe .v-btn")]
+        .find((b) => /完成/.test(b.textContent || "") && !b.disabled)?.click(); void 0;`, settle: 900 },
+      { waitFor: ".recovery-codes-list", label: "recovery-step" },
+      { eval: SIDEBAR_SCROLL_TO(".setup-wizard-safe .d-flex.justify-space-between > .v-btn"), settle: 450 },
+      { measure: {
+          recoveryCodes: ".recovery-codes-list, .recovery-code-item",
+          wizardButtons: ".setup-wizard-safe .v-btn",
+          wizardTexts: ".setup-wizard-safe .text-h6, .setup-wizard-safe .v-alert, .setup-wizard-safe .text-caption",
+        }, hit: { wizardAckHit: ".setup-wizard-safe .d-flex.justify-space-between > .v-btn" }, label: "recovery-step", side: "right" },
+      { shot: "wizard-recovery" },
+    ],
+  },
+  ...[959, 960].map((vw) => ({
+    name: `tools-file-${vw}-27`,
+    vw, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh",
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/tools?tab=file_manager", settle: 700 },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "file-config" },
+      { measure: {
+          toolsPage: ".tools-page",
+          toolsCards: ".tools-page .v-card",
+          fileControls: ".file-manager-page .v-btn, .file-manager-page .v-field",
+          fileText: ".file-manager-page .text-subtitle-1, .file-manager-page .text-caption, .file-manager-page .v-list-item-title, .file-manager-page .v-list-item-subtitle",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+          fileNewFolderHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:nth-child(2)",
+        }, label: "file-manager", side: "right" },
+      { assertEval: `document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1`, label: "no-root-overflow" },
+    ],
+  })),
+  {
+    name: "zero-gap-700-tools",
+    vw: 700, vh: 588, dpr: 2.5, touch: true,
+    query: "", route: "/#/dashboard", lang: "zh", tmpl: 0, expectActive: true,
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/tools?tab=file_manager", settle: 700 },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { assertEval: `!document.documentElement.classList.contains("duo-occluded")`, label: "zero-gap-not-occluded" },
+      { measure: {
+          toolsPage: ".tools-page",
+          toolsCards: ".tools-page .v-card",
+          fileControls: ".file-manager-page .v-btn",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+        }, label: "zero-gap-700-file", side: undefined },
+    ],
+  },
+  {
+    name: "zero-gap-700-reader-wheel",
+    vw: 700, vh: 588, dpr: 2.5, touch: true,
+    query: "", route: "/#/dashboard", lang: "zh", hideAppChrome: true, tmpl: 0, expectActive: true,
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/reader-wheel-setup", settle: 700 },
+      { waitFor: ".wheel-shell", label: "wheel" },
+      { assertEval: `!document.documentElement.classList.contains("duo-occluded")`, label: "zero-gap-not-occluded" },
+      { assertEval: `(() => { const w = document.querySelector(".wheel-shell"); const root = document.querySelector(".reader-root"); return !!w && !/occ-dock/.test(w.className) && !/occ-dock/.test(root?.className || ""); })()`, label: "zero-gap-wheel-normal" },
+      { assertEval: `(() => { const p = document.querySelector(".reader-quick-settings"); return !!p && !/occ-dock/.test(p.className); })()`, label: "zero-gap-qs-normal" },
+      { measure: {
+          wheel: ".wheel-shell",
+          wheelCurrent: ".wheel-item.current",
+          topbar: ".reader-topbar",
+        }, label: "zero-gap-700-wheel" },
+    ],
+  },
+  {
+    name: "zero-gap-1101-reader-wheel",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo=1&duo_hinge=0", route: "/#/dashboard", lang: "zh", hideAppChrome: true, expectActive: true,
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/reader-wheel-setup", settle: 700 },
+      { waitFor: ".wheel-shell", label: "wheel" },
+      { assertEval: `!document.documentElement.classList.contains("duo-occluded")`, label: "zero-gap-not-occluded" },
+      { assertEval: `(() => { const w = document.querySelector(".wheel-shell"); const p = document.querySelector(".reader-quick-settings"); return !!w && !!p && !/occ-dock/.test(w.className) && !/occ-dock/.test(p.className); })()`, label: "zero-gap-wheel-qs-normal" },
+      { mouseJS: `(() => {
+        const el = document.querySelector(".reader-quick-settings .v-field");
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+      })()`, settle: 600 },
+      { waitFor: ".reader-quick-settings-menu", label: "zero-gap-qs-menu" },
+      { eval: "void 0;", settle: 700 },
+      { assertEval: `(() => { const m = document.querySelector(".reader-quick-settings-menu"); return !!m && !/--left|--right/.test(m.className); })()`, label: "zero-gap-qs-menu-side-class-absent" },
+      { measure: { qsMenu: ".reader-quick-settings-menu", qsMenuItems: ".reader-quick-settings-menu .v-list-item" }, label: "zero-gap-qs-menu" },
+    ],
+  },
+  {
+    name: "foldable-2076-tools",
+    vw: 2076, vh: 2152, dpr: 1, touch: true,
+    query: "", route: "/#/dashboard", lang: "zh", tmpl: 0, expectActive: true,
+    rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/tools?tab=file_manager", settle: 800 },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { assertEval: `!document.documentElement.classList.contains("duo-occluded")`, label: "zero-gap-not-occluded" },
+      { measure: {
+          toolsPage: ".tools-page",
+          toolsCards: ".tools-page .v-card",
+          fileControls: ".file-manager-page .v-btn, .file-manager-page .v-field",
+          fileText: ".file-manager-page .text-subtitle-1, .file-manager-page .text-caption, .file-manager-page .v-list-item-title, .file-manager-page .v-list-item-subtitle",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+        }, label: "foldable-2076-file", side: undefined },
+    ],
+  },
+  {
+    name: "zero-gap-1101-tools",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo=1&duo_hinge=0", route: "/#/dashboard", lang: "zh",
+    expectActive: true, rootOverflowCheck: true,
+    steps: [
+      { nav: "/#/tools?tab=file_manager", settle: 700 },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { assertEval: `!document.documentElement.classList.contains("duo-occluded")`, label: "zero-gap-not-occluded" },
+      { measure: {
+          toolsPage: ".tools-page",
+          toolsCards: ".tools-page .v-card",
+          fileControls: ".file-manager-page .v-btn, .file-manager-page .v-field",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+        }, label: "zero-gap-1101-file", side: undefined },
+    ],
+  },
+  {
+    name: "tools-left-asym-1101",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "", route: "/#/dashboard", lang: "zh",
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+    rootOverflowCheck: true,
+    steps: [
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "left", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "left-tools-config" },
+      { nav: "/#/tools?tab=file_manager", settle: 700 },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { measure: {
+          toolsPage: ".tools-page",
+          toolsCards: ".tools-page .v-card",
+          fileControls: ".file-manager-page .v-btn, .file-manager-page .v-field",
+          fileText: ".file-manager-page .text-subtitle-1, .file-manager-page .text-caption, .file-manager-page .v-list-item-title, .file-manager-page .v-list-item-subtitle",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+          fileNewFolderHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:nth-child(2)",
+        }, label: "left-file-manager", side: "left" },
+      { nav: "/#/tools?tab=metadata_editor", settle: 700 },
+      { waitFor: ".metadata-editor .meta-table tbody tr", label: "meta-rows" },
+      { measure: {
+          toolsPage: ".tools-page",
+          metaControls: ".metadata-editor > .d-flex .v-field, .metadata-editor > .v-card .v-field",
+          metaTableWrap: ".metadata-editor .v-table__wrapper",
+          metaTable: ".metadata-editor .v-table",
+        }, label: "left-metadata", side: "left" },
+      ...metaInlineMenuSteps("left-asym-inline", "left"),
+      { eval: `window.scrollTo({ left: 0, top: 0, behavior: "instant" }); void 0;`, settle: 250 },
+      { nav: "/#/tools?tab=tasks", settle: 700 },
+      { waitFor: ".audit-page", label: "audit-page" },
+      { measure: {
+          toolsPage: ".tools-page",
+          taskControls: ".control-page > .v-card .v-field, .control-page > .v-card .v-btn, .control-page .manual-task-btn",
+        }, hit: { taskLocalIngestHit: ".control-page .manual-task-btn:first-child" }, label: "left-tasks", side: "left" },
+      { nav: "/#/xp", settle: 700 },
+      { waitFor: ".xp-page", label: "xp-page" },
+      { measure: {
+          xpPage: ".xp-page",
+          xpControls: ".xp-page .v-field, .xp-page .v-btn, .xp-page .v-switch, .xp-page .v-btn-toggle",
+          xpChart: ".xp-page .xp-chart-scroll",
+          xpTable: ".xp-page .v-table__wrapper",
+        }, label: "left-xp", side: "left" },
+    ],
+  },
+  {
+    name: "tools-upload-1101-27",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh",
+    rootOverflowCheck: true,
+    steps: [
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "upload-config" },
+      { nav: "/#/tools?tab=file_manager", settle: 700 },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { eval: `[...document.querySelectorAll(".tools-page .v-btn")]
+        .find((b) => /上传到当前目录/.test(b.textContent || ""))?.click(); void 0;`, settle: 900 },
+      { waitFor: ".local-upload-dialog", label: "upload-dialog" },
+      { measure: {
+          uploadModal: ".v-overlay__content.occ-modal--right",
+          uploadCard: ".local-upload-dialog",
+          uploadTable: ".local-upload-dialog .v-table__wrapper",
+          uploadButtons: ".local-upload-dialog .v-btn",
+          uploadDrop: ".upload-dropzone",
+          uploadTexts: ".local-upload-dialog .text-body-2, .local-upload-dialog .text-caption, .local-upload-dialog .v-field-label, .local-upload-dialog .v-btn__content",
+        }, hit: {
+          uploadPickHit: ".local-upload-dialog .upload-actions .v-btn:first-child",
+          uploadCancelHit: ".local-upload-dialog .v-card-actions .v-btn",
+        }, label: "upload", side: "right" },
+      { eval: `(async () => {
+        document.querySelector(".local-upload-dialog .v-card-actions .v-btn")?.click();
+        for (let i = 0; i < 25; i += 1) {
+          if (!document.querySelector(".local-upload-dialog")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })()`, settle: 200 },
+      { checkOverlays: 0, label: "upload-closed" },
+    ],
+  },
+  {
+    name: "tools-xp-en-1101-27",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "en",
+    rootOverflowCheck: true,
+    steps: [
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "en" }, patchLang: "en", label: "en-config" },
+      { nav: "/#/tools?tab=file_manager", settle: 700 },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { measure: {
+          toolsPage: ".tools-page",
+          toolsCards: ".tools-page .v-card",
+          fileControls: ".file-manager-page .v-btn, .file-manager-page .v-field",
+          fileText: ".file-manager-page .text-subtitle-1, .file-manager-page .text-caption, .file-manager-page .v-list-item-title, .file-manager-page .v-list-item-subtitle, .file-manager-page .v-btn__content",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+          fileNewFolderHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:nth-child(2)",
+        }, label: "en-file", side: "right" },
+      { nav: "/#/tools?tab=metadata_editor", settle: 700 },
+      { waitFor: ".metadata-editor .meta-table tbody tr", label: "meta-rows" },
+      { measure: {
+          toolsPage: ".tools-page",
+          metaControls: ".metadata-editor > .d-flex .v-field, .metadata-editor > .v-card .v-field",
+          metaTexts: ".metadata-editor > .d-flex .text-caption, .metadata-editor > .v-card .text-body-2, .metadata-editor > .v-card .text-subtitle-2, .metadata-editor > .v-card .v-alert, .metadata-editor > .v-card .v-messages__message, .metadata-editor > .v-card .v-btn__content",
+          metaTableWrap: ".metadata-editor .v-table__wrapper",
+          metaTable: ".metadata-editor .v-table",
+        }, hit: {
+          metaRefreshHit: ".metadata-editor > .d-flex .v-btn",
+        }, label: "en-meta", side: "right" },
+      { nav: "/#/tools?tab=tasks", settle: 700 },
+      { waitFor: ".audit-page", label: "audit-page" },
+      { measure: {
+          toolsPage: ".tools-page",
+          taskControls: ".control-page > .v-card .v-field, .control-page > .v-card .v-btn, .control-page .manual-task-btn",
+          taskTexts: ".control-page > .v-card .text-subtitle-1, .control-page > .v-card .text-body-2, .control-page > .v-card .v-field-label, .control-page > .v-card .v-btn__content, .control-page > .v-card .v-messages__message",
+        }, hit: {
+          taskLocalIngestHit: ".control-page .manual-task-btn:first-child",
+        }, label: "en-tasks", side: "right" },
+      { nav: "/#/xp", settle: 700 },
+      { waitFor: ".xp-page", label: "xp-page" },
+      { measure: {
+          xpPage: ".xp-page",
+          xpCards: ".xp-page > .v-card",
+          xpControls: ".xp-page .v-field, .xp-page .v-btn, .xp-page .v-switch, .xp-page .v-btn-toggle",
+          xpFields: ".xp-page .v-field",
+          xpTexts: ".xp-page .text-subtitle-1, .xp-page .text-body-2, .xp-page .v-field-label, .xp-page .v-btn__content, .xp-page .v-alert, .xp-page .v-messages__message",
+          xpChart: ".xp-page .xp-chart-scroll",
+          xpTable: ".xp-page .v-table__wrapper",
+        }, label: "en-xp", side: "right" },
+      { eval: SIDEBAR_SCROLL_TO(".xp-page .v-card:first-child .v-btn"), settle: 450 },
+      { measure: {
+          xpControls: ".xp-page .v-field, .xp-page .v-btn, .xp-page .v-switch, .xp-page .v-btn-toggle",
+        }, hit: { xpResetHit: ".xp-page .v-card:first-child .v-btn" }, label: "en-xp-hit", side: "right" },
+    ],
+  },
+  {
+    name: "tools-fold-1101",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo_hinge=27", route: "/#/dashboard", lang: "zh", fakePosture: true,
+    rootOverflowCheck: true,
+    steps: [
+      { patchConfig: { REC_PREVIEW_DRAWER_SIDE: "right", DATA_UI_LANG: "zh" }, patchLang: "zh", label: "fold-config" },
+      { nav: "/#/tools?tab=file_manager", settle: 700 },
+      { waitFor: ".file-manager-page .v-list-item-title", label: "file-list" },
+      { measure: {
+          toolsPage: ".tools-page",
+          fileControls: ".file-manager-page .v-btn",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+        }, label: "continuous", side: "right" },
+      { posture: "folded", settle: 600 },
+      { assertEval: `!document.documentElement.classList.contains("duo-occluded") && !document.querySelector(".occ-dock-left, .occ-dock-right")`, label: "folded-clears-dock" },
+      { measure: {
+          toolsPage: ".tools-page",
+          fileControls: ".file-manager-page .v-btn",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+        }, label: "folded" },
+      { posture: "continuous", settle: 600 },
+      { measure: {
+          toolsPage: ".tools-page",
+          fileControls: ".file-manager-page .v-btn",
+        }, hit: {
+          fileRefreshHit: ".file-manager-page > .d-flex > .d-flex > .v-btn:first-child",
+        }, label: "unfolded", side: "right" },
+    ],
+  },
+  metaInlineScenario("tools-meta-inline-1101-27-left", { hand: "left", categoryScroll: 153, shots: true }),
+  metaInlineScenario("tools-meta-inline-1101-27-right", { hand: "right", categoryScroll: 153, shots: true }),
+  metaInlineScenario("tools-meta-inline-900-27-left", { vw: 900, hand: "left" }),
+  metaInlineScenario("tools-meta-inline-asym-left", {
+    hand: "left",
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+    shots: true,
+  }),
+  metaInlineScenario("tools-meta-inline-asym-right", {
+    hand: "right",
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+  }),
+  metaInlineScenario("zero-gap-1101-tools-meta-inline", { vw: 1101, zeroGapMode: "duo" }),
+  metaInlineScenario("zero-gap-700-tools-meta-inline", { vw: 700, vh: 588, zeroGapMode: "foldable700" }),
 ];
 
 // ZING-50 AB: validate scenario / combo selections BEFORE the skip gate so an
@@ -895,6 +2257,7 @@ async function runScenario(sc, ctxId) {
   unexpectedWrites.length = 0;
   authPostCount = 0;
   let foldedState = false;
+  let setupWizardPhase = 0;
   let currentVw = sc.vw;
   let currentTouch = Boolean(sc.touch);
   let lastVw = null;
@@ -962,6 +2325,99 @@ async function runScenario(sc, ctxId) {
       return;
     }
     const method = String(req.method || "GET").toUpperCase();
+    if (sc.setupWizard) {
+      // ZING-49 wizard regression: simulate a first-run instance and the three
+      // setup writes locally (nothing reaches the DB), so every wizard step --
+      // including the admin-create and recovery-code steps -- is reachable on a
+      // seeded test instance where an admin already exists.
+      const isJsonGet = method === "GET" && /\/api\/(?:auth\/bootstrap|auth\/me|auth\/csrf|setup\/status)(?:\?|$)/.test(url);
+      const isSetupPost = method === "POST" && /\/api\/(?:setup\/validate-db|auth\/register-admin|setup\/complete)(?:\?|$)/.test(url);
+      if (isJsonGet) {
+        let body = { ok: true };
+        if (/\/api\/auth\/bootstrap(?:\?|$)/.test(url)) {
+          body = setupWizardPhase >= 2
+            ? { ok: true, db_ready: true, configured: true, initialized: false, user_configured: true, user_count: 1, is_admin_session: true, setup_required: false }
+            : { ok: true, db_ready: true, configured: false, initialized: false, user_configured: false, user_count: 0, is_admin_session: false, setup_required: true };
+        } else if (/\/api\/auth\/me(?:\?|$)/.test(url)) {
+          body = { user: { uid: "u-setup", username: "setup-admin", role: "admin" } };
+        } else if (/\/api\/auth\/csrf(?:\?|$)/.test(url)) {
+          body = { csrf_token: "test-csrf-token" };
+        } else if (/\/api\/setup\/status(?:\?|$)/.test(url)) {
+          body = setupWizardPhase >= 2
+            ? { initialized: false, user_configured: true }
+            : { initialized: true, user_configured: true };
+        }
+        await send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: jsonHeaders,
+          body: Buffer.from(JSON.stringify(body)).toString("base64"),
+        }, sid);
+        return;
+      }
+      if (isSetupPost) {
+        let body = { ok: true };
+        if (/\/api\/setup\/validate-db(?:\?|$)/.test(url)) {
+          setupWizardPhase = Math.max(setupWizardPhase, 1);
+        } else if (/\/api\/auth\/register-admin(?:\?|$)/.test(url)) {
+          setupWizardPhase = 2;
+          body = { user: { uid: "u-setup", username: "setup-admin", role: "admin" }, session: { csrf_token: "test-csrf-token" } };
+        } else if (/\/api\/setup\/complete(?:\?|$)/.test(url)) {
+          body = { ok: true, recovery_codes: ["TEST-CODE-ALPHA", "TEST-CODE-BETA"] };
+        }
+        await send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: jsonHeaders,
+          body: Buffer.from(JSON.stringify(body)).toString("base64"),
+        }, sid);
+        return;
+      }
+      if (method === "GET" && /\/api\//.test(url)) {
+        // The first-run page has no session yet: serve every supporting GET
+        // locally so an anonymous 401 can never fire the auth-required event
+        // over the wizard (a real first-run server allows these reads).
+        let body = { ok: true };
+        if (configRequest(url)) {
+          body = {
+            values: {
+              REC_PREVIEW_UI_MODE: "auto", REC_PREVIEW_DRAWER_SIDE: "right",
+              DATA_UI_LANG: langOverride || "zh", DATA_UI_THEME_MODE: "system",
+              DATA_UI_THEME_PRESET: "modern", DATA_UI_THEME_OLED: false,
+              DATA_UI_TIMEZONE: "UTC", READER_HIDE_APP_UI: true,
+              POSTGRES_HOST: "zinglib-db-zing50", POSTGRES_PORT: 5432,
+              POSTGRES_DB: "zinglib_library", POSTGRES_USER: "postgres",
+              POSTGRES_PASSWORD: "", POSTGRES_SSLMODE: "prefer",
+              REC_SHOW_JPN_TITLE: false, REC_USE_TRANSLATED_TAGS: true,
+              SEARCH_TAG_SMART_ENABLED: false, SEARCH_TAG_HARD_FILTER: true,
+              SEARCH_NL_ENABLED: false, SEARCH_FORCE_LLM: false,
+            },
+            secret_state: {}, meta: {},
+          };
+        } else if (/\/api\/config\/schema(?:\?|$)/.test(url)) {
+          body = { schema: {} };
+        } else if (/\/api\/models\/status(?:\?|$)/.test(url)) {
+          body = { model: { siglip: { usable: false }, runtime_deps: { ready: false } }, download: {} };
+        } else if (/\/api\/health(?:\?|$)/.test(url)) {
+          body = { database: { ok: true } };
+        } else if (/\/api\/home\/local(?:\?|$)/.test(url)) {
+          body = { items: [], total: 0 };
+        } else if (/\/api\/home\/favorite(?:\?|$)/.test(url)) {
+          body = { items: [], total: 0 };
+        } else if (/\/api\/home\/history(?:\?|$)|auth\/me|\/api\/home\/filter/.test(url)) {
+          body = /\/api\/auth\/me(?:\?|$)/.test(url)
+            ? { user: { uid: "u-setup", username: "setup-admin", role: "admin" } }
+            : { items: [], total: 0 };
+        }
+        await send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: jsonHeaders,
+          body: Buffer.from(JSON.stringify(body)).toString("base64"),
+        }, sid);
+        return;
+      }
+    }
     if (method === "PUT" && configRequest(url)) {
       let values = {};
       try {
@@ -991,9 +2447,41 @@ async function runScenario(sc, ctxId) {
         // server-side write (session row only, not user/config data).
         authPostCount += 1;
         await send("Fetch.continueRequest", { requestId: params.requestId }, sid);
-      } else if (method === "POST" && /\/api\/(?:home\/search\/(?:text|hybrid|image)|local-lib\/meta\/preview)(?:\?|$)/.test(url)) {
+      } else if (method === "POST" && /\/api\/(?:home\/search\/(?:text|hybrid|image(?:\/upload)?)|local-lib\/meta\/preview)(?:\?|$)/.test(url)) {
         // Known read-only search/preview POST endpoints are not writes.
-        await send("Fetch.continueRequest", { requestId: params.requestId }, sid);
+        if (sc.mockSearch && /\/api\/home\/search\/(?:image(?:\/upload)?|hybrid)(?:\?|$)/.test(url)) {
+          const item = {
+            id: "work:mock-reader-search-1", source: "works", source_kind: "local",
+            arcid: "local-mock-reader-search-1", title: "Mock Reader Search Result Item",
+            official_title: "Mock Reader Search Result Item", user_title: "", subtitle: "",
+            tags: ["category:manga"], tags_translated: [], link_url: "", category: "manga",
+            thumb_url: "", reader_url: "", score: 0.9, page_count: 12,
+            meta: { read_time: null, eh_posted: null, date_added: null, lastreadtime: null, rating: null },
+            raw: { rating: "", bookmark: 0 },
+          };
+          await send("Fetch.fulfillRequest", {
+            requestId: params.requestId,
+            responseCode: 200,
+            responseHeaders: jsonHeaders,
+            body: Buffer.from(JSON.stringify({ items: [item], total: 1 })).toString("base64"),
+          }, sid);
+        } else {
+          await send("Fetch.continueRequest", { requestId: params.requestId }, sid);
+        }
+      } else if (
+        (method === "POST" && /\/api\/reader\/(?:[^/]+\/session|read-event|bookmark\/set|session\/[^/]+\/cursor)(?:\?|$)/.test(url))
+        || (method === "DELETE" && /\/api\/reader\/session\/[^/]+\/?(?:\?|$)/.test(url))
+      ) {
+        // ZING-49 reader interactions: simulate the session/bookmark writes
+        // locally (an empty session id keeps the status poll idle, and no row
+        // reaches the shared DB).
+        const sessionStart = /\/api\/reader\/[^/]+\/session(?:\?|$)/.test(url);
+        await send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: jsonHeaders,
+          body: Buffer.from(JSON.stringify(sessionStart ? { session_id: "" } : { ok: true })).toString("base64"),
+        }, sid);
       } else {
         unexpectedWrites.push(`${method} ${url}`);
         await send("Fetch.fulfillRequest", {
@@ -1027,7 +2515,7 @@ async function runScenario(sc, ctxId) {
 
   // Language + resolved-template + band assertions before any measurement.
   const assertState = async (at, tmplIdx) => {
-    if (!sc.skipLogin) {
+    if (!sc.skipLogin && !sc.hideAppChrome) {
       const wantTitle = (sc.lang || "zh") === "zh" ? "切换语言" : "Switch language";
       const title = await evaluate(`(document.querySelector(".topbar-lang-btn") || {}).title || ""`);
       if (title !== wantTitle) log.failures.push(`${sc.name}/${at}: language not applied (title="${title}")`);
@@ -1076,11 +2564,12 @@ async function runScenario(sc, ctxId) {
       for (const r of loadResolvers) r();
     }
     for (let i = 0; i < 50; i += 1) {
-      if (await evaluate(`!!(document.querySelector(".topbar-lang-btn") || document.querySelector('input[autocomplete="username"]'))`)) break;
+      if (await evaluate(`!!(document.querySelector(".topbar-lang-btn") || document.querySelector('input[autocomplete="username"]') || document.querySelector(".setup-wizard-wrap") || document.querySelector(".reader-root"))`)) break;
       await sleep(100);
     }
-    if (await evaluate(`!document.querySelector('.topbar-lang-btn, input[autocomplete="username"]')`)) {
-      throw new Error(`${sc.name}: page did not render nav or login gate after ${target}`);
+    if (await evaluate(`!document.querySelector('.topbar-lang-btn, input[autocomplete="username"], .setup-wizard-wrap, .reader-root')`)) {
+      const snippet = await evaluate(`(document.body.innerHTML || "").replace(/\\s+/g, " ").slice(0, 600)`);
+      throw new Error(`${sc.name}: page did not render nav or login gate after ${target} (${snippet})`);
     }
     const here = await evaluate(`location.origin`);
     if (here !== allowed) throw new Error(`${sc.name}: navigation landed on ${here}, expected ${allowed}`);
@@ -1088,7 +2577,7 @@ async function runScenario(sc, ctxId) {
     if (!sc.skipLogin) {
       if (await evaluate(`!!document.querySelector('input[autocomplete="username"]')`)) await login(evaluate);
       for (let i = 0; i < 50; i += 1) {
-        if (await evaluate(`!!document.querySelector(".topbar-lang-btn")`)) break;
+        if (await evaluate(`!!(document.querySelector(".topbar-lang-btn") || document.querySelector(".reader-root"))`)) break;
         await sleep(100);
       }
       if (await evaluate(`!!document.querySelector('input[autocomplete="username"]')`)) throw new Error(`${sc.name}: login gate did not dismiss`);
@@ -1149,7 +2638,7 @@ async function runScenario(sc, ctxId) {
   };
 
   await nav(sc.route);
-  if (sc.lang) {
+  if (sc.lang && !sc.hideAppChrome) {
     const ok = await setLang(evaluate, sc.lang);
     if (!ok) log.failures.push(`${sc.name}: setLang(${sc.lang}) did not stick`);
     await evaluate(PROBE);
@@ -1190,6 +2679,8 @@ async function runScenario(sc, ctxId) {
       else out[key] = await rects(sel);
     }
     for (const [key, sel] of Object.entries(step.hit || {})) out[`hit_${key}`] = await evaluate(`window.__z48.hit(${JSON.stringify(sel)})`);
+    for (const [key, sel] of Object.entries(step.hitAll || {})) out[`hit_${key}`] = await evaluate(`window.__z48.hitAll(${JSON.stringify(sel)})`);
+    for (const [key, sel] of Object.entries(step.hitScrollAll || {})) out[`hit_${key}`] = await evaluate(`window.__z48.hitAllScrolled(${JSON.stringify(sel)})`);
     log.checks.push(out);
   };
 
@@ -1568,6 +3059,82 @@ async function runScenario(sc, ctxId) {
       continue;
     }
     if (step.measure) { await measureStep(step); continue; }
+    if (step.patchConfig) {
+      const patch = JSON.stringify(step.patchConfig);
+      const ok = await evaluate(`(async () => {
+        const app = document.querySelector("#app").__vue_app__;
+        const pinia = app?.config?.globalProperties?.$pinia;
+        const store = pinia?._s?.get("settings");
+        if (!store) return false;
+        Object.assign(store.config, ${patch});
+        if (typeof store.saveConfig === "function") await store.saveConfig();
+        return true;
+      })()`);
+      if (!ok) log.failures.push(`${sc.name}/${step.label || "patchConfig"}: settings store unavailable`);
+      if (step.patchLang) {
+        await evaluate(`document.querySelector("#app").__vue_app__?.config?.globalProperties?.$pinia?._s?.get("layout")?.setLangValue(${JSON.stringify(step.patchLang)}); void 0;`);
+      }
+      await sleep(step.settle ?? 450);
+      continue;
+    }
+    if (step.mouseJS) {
+      const centre = await evaluate(step.mouseJS);
+      if (Array.isArray(centre)) {
+        await S("Input.dispatchMouseEvent", { type: "mousePressed", x: centre[0], y: centre[1], button: "left", clickCount: 1 });
+        await S("Input.dispatchMouseEvent", { type: "mouseReleased", x: centre[0], y: centre[1], button: "left", clickCount: 1 });
+        await sleep(step.settle ?? 600);
+      } else if (!step.optional) {
+        log.failures.push(`${sc.name}/${step.label || "mouseJS"}: target point missing`);
+      }
+      continue;
+    }
+    if (step.keyPress) {
+      const vk = step.keyPress === "Escape" ? 27 : 0;
+      await S("Input.dispatchKeyEvent", { type: "keyDown", key: step.keyPress, code: step.keyPress, windowsVirtualKeyCode: vk });
+      await S("Input.dispatchKeyEvent", { type: "keyUp", key: step.keyPress, code: step.keyPress, windowsVirtualKeyCode: vk });
+      await sleep(step.settle ?? 500);
+      continue;
+    }
+    if (step.assertEval) {
+      const value = await evaluate(step.assertEval);
+      if (!value) log.failures.push(`${sc.name}/${step.label}: assertion failed ${step.assertEval}`);
+      continue;
+    }
+    if (step.wheelSliderDrag) {
+      await assertState(`${sc.name}/${step.label}`);
+      const read = `(() => {
+        const s = document.querySelector(".wheel-slider-bottom .v-slider");
+        if (!s) return null;
+        const track = s.querySelector(".v-slider-track__background") || s.querySelector(".v-slider-track");
+        const thumb = s.querySelector(".v-slider-thumb");
+        const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: +r.left.toFixed(1), r: +r.right.toFixed(1), cx: +(r.left + r.width / 2).toFixed(1), cy: +(r.top + r.height / 2).toFixed(1) }; };
+        return { track: rect(track), thumb: rect(thumb) };
+      })()`;
+      const before = await evaluate(read);
+      if (!before?.track || !before?.thumb) {
+        log.failures.push(`${sc.name}/${step.label}: wheel slider track/thumb missing`);
+        continue;
+      }
+      const y = before.thumb.cy;
+      const x0 = before.thumb.cx;
+      const x1 = before.track.r + 10;
+      await S("Input.dispatchMouseEvent", { type: "mousePressed", x: x0, y, button: "left", buttons: 1, clickCount: 1 });
+      await S("Input.dispatchMouseEvent", { type: "mouseMoved", x: (x0 + x1) / 2, y, button: "left", buttons: 1 });
+      await S("Input.dispatchMouseEvent", { type: "mouseMoved", x: x1, y, button: "left", buttons: 1 });
+      await S("Input.dispatchMouseEvent", { type: "mouseReleased", x: x1, y, button: "left", buttons: 0, clickCount: 1 });
+      await sleep(220);
+      const after = await evaluate(read);
+      log.checks.push({
+        at: `${sc.name}/${step.label}`,
+        geom: await geom(),
+        side: step.side || null,
+        wheelSliderTrackBefore: [{ l: before.track.l, r: before.track.r, txt: "wheel-track" }],
+        wheelSliderThumbBefore: [{ l: before.thumb.l, r: before.thumb.r, txt: "wheel-thumb-min", cx: before.thumb.cx, cy: before.thumb.cy }],
+        wheelSliderThumbAfter: after?.thumb ? [{ l: after.thumb.l, r: after.thumb.r, txt: "wheel-thumb-max", cx: after.thumb.cx, cy: after.thumb.cy }] : [],
+        hit_wheelThumbAfter: await evaluate(`window.__z48.hit(".wheel-slider-bottom .v-slider-thumb")`),
+      });
+      continue;
+    }
     if (step.shot) {
       const r = await S("Page.captureScreenshot", { format: "png" });
       const file = `${sc.name}-${step.shot}.png`;
@@ -1634,13 +3201,37 @@ function assertScenario(log, sc) {
     }
     // Sheet / drawer side contract: whatever carries a --left/--right modifier
     // must sit wholly inside that screen.
-    for (const key of ["filterContent", "tagMenu", "sortContent", "drawer", "secondary", "displayMenu", "phoneSearch", "quickSearchContent", "imageSearchContent"]) {
-      const r = c[key] && c[key][0];
-      if (!r) continue;
+    for (const key of [
+      "filterContent", "tagMenu", "sortContent", "drawer", "secondary", "displayMenu", "phoneSearch", "quickSearchContent", "imageSearchContent",
+      // ZING-49 wide-panel contract keys
+      "wheel", "wheelClip", "wheelSlider", "wheelTrack", "wheelThumb", "wheelProgress", "wheelCurrent", "wheelActive", "wheelThumbMax",
+      "wheelSliderTrackBefore", "wheelSliderThumbBefore", "wheelSliderThumbAfter",
+      "topbar", "title", "qsTrigger", "qsPanel", "qsMenu", "qsLabels", "qsFields", "qsMenuItems", "loadCard", "loadBtn", "loadText",
+      "leftDoublePage", "rightDoublePage",
+      "endHint", "endBtn", "endRecs", "endRail", "endTitle", "endInline", "inlineHint", "inlineRecs", "inlineBtn",
+      "continuousRetry",
+      "lpSheet", "lpReturn", "lpField", "lpButtons", "lpResults",
+      "previewModal", "previewCard", "previewActions", "previewButtons", "previewFields",
+      "loginCard", "loginFields", "loginButtons", "loginAlerts", "loginLabels", "loginText",
+      "wizardSafe", "wizardArrow", "wizardWelcome", "wizardTexts", "wizardFields", "wizardLabels", "wizardButtons", "wizardSwitches", "recoveryCodes",
+      "toolsPage", "toolsCards", "toolsControls", "toolsFields", "toolsLabels", "toolsButtons", "toolsTexts", "toolsHit",
+      "toolsModal", "toolsModalFields", "toolsModalButtons", "toolsModalLabels", "toolsModalTexts",
+      "uploadModal", "uploadCard", "uploadTable", "uploadButtons", "uploadFields", "uploadTexts", "uploadDrop",
+      "changelogModal", "changelogCard", "changelogBody", "changelogButtons", "changelogTitle", "changelogItems",
+      "xpPage", "xpCards", "xpControls", "xpFields", "xpLabels", "xpButtons", "xpTexts", "xpChart", "xpTable", "xpDendro",
+      "auditPager", "auditPagerBtns", "auditButtons", "auditFields", "auditLabels", "auditTexts", "logView", "logHeader", "logInput", "logButtons", "auditTable",
+      "fileControls", "fileFields", "fileButtons", "fileLabels", "fileBreadcrumbs", "fileListTitles", "fileListSubs", "fileText",
+      "metaControls", "metaFields", "metaLabels", "metaButtons", "metaTexts", "metaTableWrap", "metaTable", "metaPager", "metaBulkControls",
+      "inlineMenu", "inlineMenuItems", "inlineMenuText",
+      "taskControls", "taskFields", "taskLabels", "taskButtons", "taskTexts",
+      "topbarMenu", "topbarList", "topbarItems", "topbarButtons", "topbarTitleText", "toast", "toastText",
+    ]) {
       const side = c.side;
       if (!side) continue;
-      if (side === "left" && r.r > seamL + 0.5) log.failures.push(`${log.name}/${c.at}: ${key} [${r.l},${r.r}] not inside left screen [0,${seamL}]`);
-      if (side === "right" && r.l < seamR - 0.5) log.failures.push(`${log.name}/${c.at}: ${key} [${r.l},${r.r}] not inside right screen [${seamR},${g.vw}]`);
+      for (const r of c[key] || []) {
+        if (side === "left" && r.r > seamL + 0.5) log.failures.push(`${log.name}/${c.at}: ${key} [${r.l},${r.r}] not inside left screen [0,${seamL}]`);
+        if (side === "right" && r.l < seamR - 0.5) log.failures.push(`${log.name}/${c.at}: ${key} [${r.l},${r.r}] not inside right screen [${seamR},${g.vw}]`);
+      }
     }
     for (const key of ["filterKids", "sortKids", "quickKids", "imageKids"]) {
       const side = c.side;
@@ -1720,6 +3311,21 @@ function assertScenario(log, sc) {
       }
       if (min && max && !(max.thumb[0] > min.thumb[0])) {
         log.failures.push(`${log.name}/${c.at}: keyboard adjustment did not move the thumb (${min.thumb} -> ${max.thumb})`);
+      }
+    }
+    // ZING-49 wheel slider: track and both draggable endpoints stay inside the
+    // docked screen, the drag actually moves the thumb, and the thumb is hit.
+    if (c.wheelSliderTrackBefore && c.wheelSliderThumbBefore && c.wheelSliderThumbAfter) {
+      const track = c.wheelSliderTrackBefore[0];
+      const before = c.wheelSliderThumbBefore[0];
+      const after = c.wheelSliderThumbAfter[0];
+      if (!track || !before || !after) {
+        log.failures.push(`${log.name}/${c.at}: wheel slider endpoints missing`);
+      } else {
+        if (track.r - track.l < 60) log.failures.push(`${log.name}/${c.at}: wheel slider track width ${track.r - track.l} < 60`);
+        if (Math.abs(before.cx - track.l) > 2.5) log.failures.push(`${log.name}/${c.at}: wheel slider min thumb cx ${before.cx} not at track left ${track.l}`);
+        if (Math.abs(after.cx - track.r) > 2.5) log.failures.push(`${log.name}/${c.at}: wheel slider max thumb cx ${after.cx} not at track right ${track.r}`);
+        if (!(after.cx > before.cx)) log.failures.push(`${log.name}/${c.at}: wheel slider drag did not move thumb (${before.cx} -> ${after.cx})`);
       }
     }
     // Five-card row shape + margins.

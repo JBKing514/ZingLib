@@ -1,6 +1,7 @@
 <template>
-  <v-dialog :model-value="app.showSetupWizard" persistent fullscreen :transition="false">
+  <v-dialog :model-value="app.showSetupWizard" persistent fullscreen content-class="global-fullscreen-layer" :transition="false">
     <v-card class="setup-wizard-wrap pa-4" variant="flat">
+      <div class="setup-wizard-safe" :class="dockClass">
       <div v-if="step > 0" class="text-h6 font-weight-bold mb-1">{{ t('setup.title') }}</div>
       <div v-if="step > 0" class="text-body-2 text-medium-emphasis mb-4">{{ t('setup.subtitle') }}</div>
 
@@ -228,6 +229,7 @@
         <v-btn v-else-if="step === 8" color="success" :loading="setupBusy" @click="finishSetupWizard">{{ t('setup.finish') }}</v-btn>
         <v-btn v-else color="primary" @click="closeRecoveryStep">{{ t('setup.recovery.acknowledge') }}</v-btn>
       </div>
+      </div>
     </v-card>
   </v-dialog>
 
@@ -240,6 +242,7 @@ import { useAppStore } from "../stores/appStore";
 import { useLayoutStore } from "../stores/layoutStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useUploadDialogStore } from "../stores/uploadDialogStore";
+import { useOcclusionDock } from "../composables/useOcclusionDock";
 import { apiErrorMessage, MIN_PASSWORD_LENGTH, MIN_USERNAME_LENGTH } from "../utils/apiErrors";
 import { CUSTOM_THEME_DEFAULT_COLORS, normalizeHexColor } from "../utils/themePalette";
 // Served from `public/ico/` so the PWA manifest and the in-app chrome share it.
@@ -251,6 +254,9 @@ const app = useAppStore();
 const layout = useLayoutStore();
 const settings = useSettingsStore();
 const uploadDialog = useUploadDialogStore();
+// ZING-49: the wizard is a pre-login-capable full-screen flow; the background
+// and scrim span, while the step column lives inside one usable screen.
+const { dockClass } = useOcclusionDock({ defaultSide: "left" });
 
 const step = ref(0);
 const setupBusy = ref(false);

@@ -16,13 +16,13 @@
       :color="toast.color"
       timeout="3000"
       :z-index="99999"
-      content-class="app-toast-snackbar"
+      :content-class="toastContentClass"
     >{{ toast.text }}</v-snackbar>
   </v-app>
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import AuthGate from "./components/AuthGate.vue";
@@ -40,6 +40,7 @@ import { useToastStore } from "./stores/useToastStore";
 import { useChangelogDialogStore } from "./stores/changelogDialogStore";
 import { useThemeManager } from "./composables/useThemeManager";
 import { useDualScreen } from "./composables/useDualScreen";
+import { useOcclusionDock } from "./composables/useOcclusionDock";
 import { formatDateMinute, formatDateTime } from "./utils/helpers";
 import { pathSettingsMap, settingsPathMap } from "./settingsTabs";
 import { cancelTagReapply, getTagReapplyStatus, getTasks, getVisualTaskStatus, stopTask, stopVisualTask } from "./api";
@@ -80,6 +81,10 @@ const toastStore = useToastStore();
 // layout mounts. The composable is a singleton: MainLayout's call later only
 // re-reads this state.
 useDualScreen();
+const { dockClass: toastDockClass } = useOcclusionDock({ defaultSide: "left" });
+const toastContentClass = computed(() => (
+  toastDockClass.value ? `app-toast-snackbar ${toastDockClass.value}` : "app-toast-snackbar"
+));
 
 const {
   updateViewportFlags,

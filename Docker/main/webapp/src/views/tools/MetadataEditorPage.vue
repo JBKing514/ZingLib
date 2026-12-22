@@ -1,5 +1,5 @@
 <template>
-  <v-card class="pa-4" variant="flat">
+  <v-card class="pa-4 metadata-editor" variant="flat">
     <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
       <div class="text-subtitle-1 font-weight-medium">{{ t("tools.metadata_editor.title") }}</div>
       <v-btn size="small" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="reloadRows">{{ t("common.refresh") }}</v-btn>
@@ -145,12 +145,16 @@
 
       <template #item.category="{ item }">
         <v-select
+          :ref="(el) => setInlineMenuRef('category', item.arcid, el)"
           :model-value="item.category || ''"
           :items="categoryOptions"
+          :menu-props="inlineMenuProps('category', item.arcid)"
           density="compact"
           variant="underlined"
           hide-details
           :disabled="Boolean(item._savingCategory)"
+          @focusin="captureInlineMenu('category', item.arcid)"
+          @update:menu="(open) => onInlineMenuToggle('category', item.arcid, open)"
           @update:model-value="(v) => saveInlineCategory(item, v)"
         />
       </template>
@@ -175,11 +179,15 @@
             <v-select
               v-model="inlineTagNs"
               :items="namespaceOptions"
+              :ref="(el) => setInlineMenuRef('ns', item.arcid, el)"
+              :menu-props="inlineMenuProps('ns', item.arcid)"
               density="compact"
               variant="outlined"
               hide-details
               :label="t('tools.metadata_editor.tag_namespace')"
               class="inline-ns-select"
+              @focusin="captureInlineMenu('ns', item.arcid)"
+              @update:menu="(open) => onInlineMenuToggle('ns', item.arcid, open)"
               @update:model-value="onInlineNamespaceChange"
             />
             <v-text-field
@@ -247,6 +255,8 @@ import {
 import { useDashboardStore } from "../../stores/dashboardStore";
 import { useLayoutStore } from "../../stores/layoutStore";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { useOcclusionDock } from "../../composables/useOcclusionDock";
+import { screenBounds, screenForRect } from "../../utils/dualPaneLayout";
 import { getCategoryLabel } from "../../utils/categoryPresets";
 import {
   BUILTIN_NAMESPACE_DEFS,
@@ -262,6 +272,72 @@ const dashboardStore = useDashboardStore();
 const layoutStore = useLayoutStore();
 const settingsStore = useSettingsStore();
 const router = useRouter();
+const { occluded: dockOccluded, geometry: dockGeometry } = useOcclusionDock({ defaultSide: "right" });
+// ZING-49 AB: row-inline category / tag-namespace selects are teleported outside
+// the horizontally scrolling table, so the sibling scroll container cannot
+// constrain their menus. Capture the trigger rect before opening and use the
+// shared occlusion geometry to choose the trigger's screen, align the menu away
+// from the seam, and cap its width to the space that remains on that screen.
+const inlineMenuRefs = new Map();
+const inlineMenu = ref({ kind: "", key: "", side: "", location: "bottom start", maxWidth: "" });
+function setInlineMenuRef(kind, key, el) {
+  const id = `${kind}:${key}`;
+  if (el) inlineMenuRefs.set(id, el);
+  else inlineMenuRefs.delete(id);
+}
+function captureInlineMenu(kind, key) {
+  const host = inlineMenuRefs.get(`${kind}:${key}`);
+  const root = host?.$el || host;
+  const field = root?.querySelector?.(".v-field") || root;
+  if (!field) return;
+  const raw = field.getBoundingClientRect();
+  if (!(raw.width > 0 && raw.height > 0)) return;
+  const geo = dockGeometry.value;
+  if (!dockOccluded.value || !(geo.gap > 0 && geo.viewport > 0)) {
+    inlineMenu.value = { kind, key, side: "", location: "bottom start", maxWidth: "" };
+    return;
+  }
+  // The table wrapper clips the row horizontally: classify and align from the
+  // part of the trigger the user can actually see.
+  let rect = raw;
+  const clip = root?.closest?.(".v-table__wrapper");
+  if (clip) {
+    const cr = clip.getBoundingClientRect();
+    const left = Math.max(raw.left, cr.left);
+    const right = Math.min(raw.right, cr.right);
+    const top = Math.max(raw.top, cr.top);
+    const bottom = Math.min(raw.bottom, cr.bottom);
+    if (right > left && bottom > top) rect = { left, right, top, bottom, width: right - left, height: bottom - top };
+  }
+  const side = screenForRect(rect, geo);
+  const bounds = screenBounds(geo, side);
+  const alignEnd = rect.left + rect.width / 2 > bounds.left + bounds.width / 2;
+  const margin = 12;
+  const available = alignEnd
+    ? Math.floor(rect.right - bounds.left - margin)
+    : Math.floor(bounds.right - margin - rect.left);
+  inlineMenu.value = {
+    kind,
+    key,
+    side,
+    location: alignEnd ? "bottom end" : "bottom start",
+    maxWidth: `${Math.max(80, available)}px`,
+  };
+}
+function onInlineMenuToggle(kind, key, open) {
+  if (open) captureInlineMenu(kind, key);
+}
+function inlineMenuProps(kind, key) {
+  const m = inlineMenu.value;
+  if (!dockOccluded.value || !m || m.kind !== kind || m.key !== key || !m.side) {
+    return { contentClass: "inline-row-menu" };
+  }
+  return {
+    contentClass: `inline-row-menu inline-row-menu--${m.side}`,
+    location: m.location,
+    maxWidth: m.maxWidth,
+  };
+}
 
 // The tag column now lists every tag a work carries -- hand-picked ones are no
 // longer a separate pool from the ComicInfo-sourced ones, so there is nothing

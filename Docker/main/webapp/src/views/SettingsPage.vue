@@ -1,19 +1,27 @@
 <template>
-  <v-tabs class="mb-4" color="primary">
-    <v-tab value="general" :to="{ name: 'settings-general' }">{{ t("settings.tab.general") }}</v-tab>
-    <template v-if="!appStore.isRecoveryMode">
-      <!-- Local library first: it is the screen that owns the library itself, so
-           it sits directly after the general options rather than at the end. -->
-      <v-tab value="local_lib" :to="{ name: 'settings-local-lib' }">{{ t("settings.tab.local_lib") }}</v-tab>
-      <v-tab value="reader" :to="{ name: 'settings-reader' }">{{ t("settings.tab.reader") }}</v-tab>
-      <v-tab value="data_clean" :to="{ name: 'settings-data-clean' }">{{ t("settings.tab.data_clean") }}</v-tab>
-      <v-tab value="search" :to="{ name: 'settings-search' }">{{ t("settings.tab.search") }}</v-tab>
-      <v-tab value="api_keys" :to="{ name: 'settings-api-keys' }">{{ t("settings.tab.api_keys") }}</v-tab>
-      <v-tab value="other" :to="{ name: 'settings-other' }">{{ t("settings.tab.other") }}</v-tab>
-    </template>
-  </v-tabs>
+  <!-- ZING-48: the strip and the body get their own wrappers so the occlusion
+       safe area can size them: under a hinge band the strip folds into
+       horizontal scrolling inside the left screen (every tab still lands whole
+       on one screen), and the form rows stay inside that same screen. -->
+  <div class="settings-tabs">
+    <v-tabs class="mb-4" color="primary">
+      <v-tab value="general" :to="{ name: 'settings-general' }">{{ t("settings.tab.general") }}</v-tab>
+      <template v-if="!appStore.isRecoveryMode">
+        <!-- Local library first: it is the screen that owns the library itself, so
+             it sits directly after the general options rather than at the end. -->
+        <v-tab value="local_lib" :to="{ name: 'settings-local-lib' }">{{ t("settings.tab.local_lib") }}</v-tab>
+        <v-tab value="reader" :to="{ name: 'settings-reader' }">{{ t("settings.tab.reader") }}</v-tab>
+        <v-tab value="data_clean" :to="{ name: 'settings-data-clean' }">{{ t("settings.tab.data_clean") }}</v-tab>
+        <v-tab value="search" :to="{ name: 'settings-search' }">{{ t("settings.tab.search") }}</v-tab>
+        <v-tab value="api_keys" :to="{ name: 'settings-api-keys' }">{{ t("settings.tab.api_keys") }}</v-tab>
+        <v-tab value="other" :to="{ name: 'settings-other' }">{{ t("settings.tab.other") }}</v-tab>
+      </template>
+    </v-tabs>
+  </div>
 
-  <RouterView />
+  <div class="settings-body">
+    <RouterView />
+  </div>
 
   <!-- There is no save button any more: every change on these tabs is written
        through the store's auto-saver, so all this row has to do is say what it is

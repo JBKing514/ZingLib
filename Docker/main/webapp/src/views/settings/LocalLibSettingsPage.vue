@@ -1,4 +1,7 @@
 <template>
+  <!-- ZING-48 review round: the per-page safe area -- under a hinge
+       band the whole column lives in the left screen with symmetric margins. -->
+  <div class="settings-safe">
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-2">{{ t("settings.local_lib.title") }}</div>
     <div class="text-body-2 text-medium-emphasis mb-3">{{ t("settings.local_lib.hint_local") }}</div>
@@ -626,6 +629,7 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
+  </div>
 </template>
 
 <script setup>

@@ -60,6 +60,107 @@ export function normalizeUiMode(raw) {
 }
 
 /**
+ * ZING-48: the handedness -> screen rule shared by every occluded surface.
+ * The left hand works the LEFT screen, the right hand the RIGHT screen; an
+ * unknown value falls back to the right (the same default the preview
+ * layouts use), so a missing preference never parks a panel on neither.
+ */
+export function handednessSide(hand) {
+  return String(hand ?? "").trim().toLowerCase() === "left" ? "left" : "right";
+}
+
+/**
+ * ZING-50 review: the ONE geometry conversion shared by screenBounds /
+ * screenForRect / placeSidePane. Input may be a hand-built probe carrying the
+ * split fields (`gap / leftWidth / rightWidth / viewport`), the composable
+ * state, OR the resolver result (which carries BOTH the split preview fields
+ * and the independent `occlusionGap / occlusionLeftWidth / occlusionRightWidth`
+ * fields). Whenever a real occlusion band is present the occlusion fields
+ * win; when no occlusion is confirmed (including a zero-gap foldable seam)
+ * the split preview fields are kept, so the gallery / preview semantics do
+ * not collapse to 0-wide screens.
+ */
+export function screenGeometryFor(geometry = {}) {
+  const g = geometry || {};
+  const viewport = Math.max(0, Number(g.viewport) || 0);
+  const band = Math.max(0, Number(g.occlusionGap) || 0);
+  const occLeft = Math.max(0, Number(g.occlusionLeftWidth) || 0);
+  const occRight = Math.max(0, Number(g.occlusionRightWidth) || 0);
+  if (band > 0 && occLeft > 0 && occRight > 0) {
+    return { gap: band, leftWidth: occLeft, rightWidth: occRight, viewport };
+  }
+  return {
+    gap: Math.max(0, Number(g.gap) || 0),
+    leftWidth: Math.max(0, Number(g.leftWidth) || 0),
+    rightWidth: Math.max(0, Number(g.rightWidth) || 0),
+    viewport,
+  };
+}
+
+/**
+ * ZING-48: one screen's usable zone in viewport coordinates.
+ *
+ * `geometry` is anything screenGeometryFor accepts (resolver output, the
+ * composable state, or a hand-built probe). The left zone starts at the
+ * viewport's left edge; the right zone starts after the hinge band and ends
+ * at the layout viewport -- the two zones plus the band tile the viewport
+ * exactly, so a control placed inside a zone can never land on the physical
+ * hinge.
+ */
+export function screenBounds(geometry = {}, side = "left") {
+  const { gap, leftWidth, viewport } = screenGeometryFor(geometry);
+  if (handednessSide(side) === "right") {
+    const left = Math.min(leftWidth + gap, viewport);
+    return { side: "right", left, right: viewport, width: Math.max(0, viewport - left) };
+  }
+  const right = Math.min(leftWidth, viewport);
+  return { side: "left", left: 0, right, width: right };
+}
+
+/**
+ * ZING-48: which screen a rectangle belongs to -- the screen its horizontal
+ * centre falls on. A trigger that straddles the seam is still ONE surface:
+ * the centre rule keeps the answer deterministic (and a rect wholly inside
+ * one screen always answers that screen). `rect` accepts `{left, width}`
+ * or `{left, right}`.
+ */
+export function screenForRect(rect = {}, geometry = {}) {
+  const left = Number(rect.left);
+  const span = Number(rect.right) - Number(rect.left);
+  const width = Number.isFinite(span) ? span : Number(rect.width);
+  if (!Number.isFinite(left) || !Number.isFinite(width)) return "left";
+  const centre = left + width / 2;
+  const geo = screenGeometryFor(geometry);
+  const seam = geo.leftWidth + geo.gap / 2;
+  return centre < seam ? "left" : "right";
+}
+
+/**
+ * ZING-48: place a side-pane popover (filter / sort sheet, display menu,
+ * side dialog) inside ONE screen, anchored to its trigger horizontally but
+ * clamped to the trigger's screen so the seam never cuts it.
+ *
+ * Returns `{ side, left, maxWidth, bounds }`: `left` is the viewport x the
+ * content must use, `maxWidth` the widest it may be inside that screen
+ * (margins included). The vertical position stays with the caller (Vuetify
+ * overlays own it); this is the horizontal contract only, so the Node tests
+ * can pin the arithmetic.
+ */
+export function placeSidePane({ triggerRect = {}, size = {}, geometry = {}, preferredSide = "", margin = 16 } = {}) {
+  const side = preferredSide ? handednessSide(preferredSide) : screenForRect(triggerRect, geometry);
+  const bounds = screenBounds(geometry, side);
+  const want = Math.max(0, Number(size.width) || 0);
+  const avail = Math.max(0, bounds.width - Math.max(0, Number(margin) || 0) * 2);
+  const width = Math.min(want || avail, avail);
+  let left = Number(triggerRect.left);
+  if (!Number.isFinite(left)) left = bounds.left + (Number(margin) || 0);
+  const lo = bounds.left + (Number(margin) || 0);
+  const hi = Math.max(lo, bounds.right - (Number(margin) || 0) - width);
+  left = Math.min(Math.max(left, lo), hi);
+  return { side, left, width, maxWidth: avail, bounds };
+}
+
+/**
  * The panel split as a pure function, so the contract tests can exercise the
  * exact arithmetic the browser runs instead of asserting source strings.
  *
@@ -132,6 +233,18 @@ export function isFoldableGeometry({ screenWidth = 0, screenHeight = 0, touch = 
  *   tooNarrow        a candidate existed but the viewport is below its minimum
  *   reason           the debug marker's explanation
  *   gap / leftWidth / rightWidth / measured / viewport  the split geometry
+ *
+ * ZING-48 -- occlusion is a SECOND, independent question:
+ *   occluded          the current window really crosses a non-zero hinge band
+ *   occlusionGap      the band width in viewport coordinates (0 when not)
+ *   occlusionLeftWidth / occlusionRightWidth  the real usable widths of the
+ *                     two screens (measured segments win over the constant)
+ *
+ * The dual pane can be OFF while the hinge is still there (a manual tablet
+ * pick on a Surface Duo), and the hinge can be ABSENT while the pane paints
+ * (a foldable's seam is not a hinge band). Settings, menus and popups read
+ * `occluded`; the gallery/preview split keeps reading `active`. The layout's
+ * fallback 27px with no confirmed geometry is never an occlusion claim.
  */
 export function resolveDualPaneLayout(input = {}) {
   const uiMode = normalizeUiMode(input.uiMode);
@@ -238,6 +351,44 @@ export function resolveDualPaneLayout(input = {}) {
     measured = widths.measured;
   }
 
+  // --- ZING-48: the physical occlusion, computed INDEPENDENT of `active`.
+  // Confirmed geometry: measured window segments (the OS splits the window
+  // for real), a recognised Surface Duo / dev-forced calibration, or an
+  // explicit hinge override (> 0). A folded posture is one screen; a window
+  // below the confirmed device's own minimum is treated as single-screen
+  // (conservative: no avoidance, never a phantom seam).
+  const measuredSegments = segments.length >= 2;
+  const overrideConfirms = override !== null && override > 0;
+  const geometryConfirmed = measuredSegments || isDuo || forced || overrideConfirms;
+  const crossingFloor = candidate
+    ? candidate.min
+    : isDuo || forced
+      ? MIN_DUAL_WIDTH_DUO
+      : MIN_DUAL_WIDTH_FOLDABLE;
+  let occluded = false;
+  let occlusionGap = 0;
+  let occlusionLeftWidth = 0;
+  let occlusionRightWidth = 0;
+  if (geometryConfirmed && !folded && viewport > 0 && viewport >= crossingFloor) {
+    // Measured segments restate the band; otherwise the override, then the
+    // candidate's calibrated gap, then the Duo constant. The no-candidate
+    // fallback 27px only counts once the geometry is confirmed above.
+    occlusionGap = measuredSegments
+      ? Math.max(0, Math.round(segments[1].left - segments[0].right))
+      : Math.max(0, override !== null ? override : candidate ? candidate.gap : DEFAULT_HINGE_CSS);
+    occluded = occlusionGap > 0;
+    if (occluded) {
+      if (measuredSegments) {
+        occlusionLeftWidth = Math.round(segments[0].width);
+        occlusionRightWidth = Math.round(segments[1].width);
+      } else {
+        const content = Math.max(0, viewport - occlusionGap);
+        occlusionLeftWidth = Math.floor(content / 2);
+        occlusionRightWidth = content - occlusionLeftWidth;
+      }
+    }
+  }
+
   return {
     effectiveUiMode: active ? "duo" : singlePanelMode(),
     active,
@@ -249,5 +400,9 @@ export function resolveDualPaneLayout(input = {}) {
     rightWidth,
     measured,
     viewport,
+    occluded,
+    occlusionGap,
+    occlusionLeftWidth,
+    occlusionRightWidth,
   };
 }

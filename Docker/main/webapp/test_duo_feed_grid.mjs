@@ -332,17 +332,32 @@ test("the duo header, reader spread and filter dialogs keep explicit geometry", 
     /html\.duo-active \.paged-spread\.double > \.reader-image\s*\{[^}]*min-width:\s*0/,
     "the reader pages may shrink into their halves",
   );
+  // ZING-48: the filter / sort sheets follow the HAND, not a fixed panel:
+  // under a band every dialog parks in the left screen by default and the
+  // `--right` modifier moves it to the right screen; the fixed left-screen
+  // pin is gone.
   assert.match(
     css,
-    /html\.duo-active \.home-filter-overlay > \.home-filter-content[^{]*\{[^}]*width:\s*calc\(var\(--duo-left-width\) - 32px\)/,
-    "the filter dialog still belongs to the left panel",
+    /html\.duo-occluded \.v-dialog > \.v-overlay__content \{[^}]*width:\s*calc\(var\(--hinge-left-width, 50%\) - 32px\)/,
+    "dialogs park inside one screen under a band",
+  );
+  assert.match(
+    css,
+    /html\.duo-occluded \.v-dialog > \.home-filter-content--right,[\s\S]{0,400}?width:\s*calc\(var\(--hinge-right-width, 50%\) - 32px\)/,
+    "the hand picks the sheet's screen",
+  );
+  assert.doesNotMatch(
+    css,
+    /html\.duo-active \.home-filter-overlay > \.home-filter-content/,
+    "no fixed left-screen pin left",
   );
 });
 
 test("ZING-47: the quick-fab dock is store-driven, the fixed left override is gone", () => {
   const css = read("./src/styles/app.css");
   assert.doesNotMatch(css, /html\.duo-active \.quick-fab-wrap \{\s*\n\s*left: 24px !important;/, "no fixed left override");
-  assert.match(css, /html\.duo-active:has\(\.v-overlay--active\) \.quick-fab-wrap \{/, "the overlay hide stays");
+  assert.match(css, /html\.duo-active:has\(\.v-overlay--active:not\(\.v-snackbar\)\) \.quick-fab-wrap \{/, "the overlay hide stays but excludes snackbar toasts");
+  assert.match(css, /html\.duo-occluded:has\(\.v-overlay--active:not\(\.v-snackbar\)\) \.quick-fab-wrap \{/, "the occluded overlay hide also excludes snackbar toasts");
   const store = read("./src/stores/dashboardStore.js");
   assert.match(store, /const quickFabDock = ref\(null\);/);
   assert.match(store, /dock\.side === "right"[\s\S]{0,200}right: `\$\{Number\(dock\.offsetPx\) \|\| 24\}px`/, "the mirrored dock wins");

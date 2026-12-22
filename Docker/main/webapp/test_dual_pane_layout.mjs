@@ -19,9 +19,14 @@ import {
   EFFECTIVE_UI_MODES,
   UI_TEMPLATE_MODES,
   dualPanelWidths,
+  handednessSide,
   isFoldableGeometry,
   normalizeUiMode,
+  placeSidePane,
   resolveDualPaneLayout,
+  screenBounds,
+  screenGeometryFor,
+  screenForRect,
 } from "./src/utils/dualPaneLayout.js";
 
 /** The foldable the acceptance run simulates: 2076 x 2152, touch. */
@@ -303,4 +308,144 @@ test("AB #1: an explicit template wins over the legacy key -- no rewrite", () =>
   assert.equal(autoOn.active, true);
   assert.equal(autoOn.effectiveUiMode, "duo");
   assert.equal(autoOn.reason, "legacy-on");
+});
+
+// ---------------------------------------------------------------------------
+// 9. ZING-48: occlusion -- the physical band is its OWN question
+// ---------------------------------------------------------------------------
+
+test("a recognised Duo occludes even with the dual pane OFF", () => {
+  // The manual tablet pick on a Duo: the layout refuses to paint, the hinge
+  // is still there -- settings, menus and sheets must avoid it anyway.
+  const tablet = resolveDualPaneLayout(base({ uiMode: "tablet", isDuoModel: true, viewport: 1101 }));
+  assert.equal(tablet.active, false);
+  assert.equal(tablet.effectiveUiMode, "tablet");
+  assert.equal(tablet.occluded, true);
+  assert.equal(tablet.occlusionGap, 27);
+  assert.deepEqual([tablet.occlusionLeftWidth, tablet.occlusionRightWidth], [537, 537]);
+  // Below the duo minimum the window counts as one screen: no phantom band.
+  const narrow = resolveDualPaneLayout(base({ uiMode: "tablet", isDuoModel: true, viewport: 899 }));
+  assert.equal(narrow.occluded, false);
+  // A folded Duo is a single screen.
+  const folded = resolveDualPaneLayout(base({ isDuoModel: true, viewport: 1101, posture: "folded" }));
+  assert.equal(folded.occluded, false);
+});
+
+test("a foldable's gap-0 seam never occludes; the override does, zero closes it", () => {
+  const fold = resolveDualPaneLayout(base());
+  assert.equal(fold.active, true);
+  assert.equal(fold.occluded, false, "the foldable seam is not a hinge band");
+  const overridden = resolveDualPaneLayout(base({ hingeOverride: 54 }));
+  assert.equal(overridden.occluded, true);
+  assert.equal(overridden.occlusionGap, 54);
+  assert.deepEqual([overridden.occlusionLeftWidth, overridden.occlusionRightWidth], [1011, 1011]);
+  const zeroed = resolveDualPaneLayout(base({ isDuoModel: true, viewport: 1101, hingeOverride: 0 }));
+  assert.equal(zeroed.occluded, false, "?duo_hinge=0 closes the band");
+  assert.equal(zeroed.gap, 0);
+});
+
+test("measured segments own the band -- unequal widths included", () => {
+  // The 450 + 27 + 624 stress test: the layout is OFF (tablet pick) and the
+  // band geometry still comes from the measured segments, not the constant.
+  const seg = resolveDualPaneLayout(base({
+    uiMode: "tablet",
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+  }));
+  assert.equal(seg.active, false);
+  assert.equal(seg.occluded, true);
+  assert.equal(seg.occlusionGap, 27);
+  assert.deepEqual([seg.occlusionLeftWidth, seg.occlusionRightWidth], [450, 624]);
+  // Two flush segments are one continuous surface: no band.
+  const flush = resolveDualPaneLayout(base({
+    segments: [{ left: 0, right: 550, width: 550 }, { left: 550, right: 1100, width: 550 }],
+  }));
+  assert.equal(flush.occluded, false);
+  assert.equal(flush.occlusionGap, 0);
+});
+
+test("the fallback 27px without confirmed geometry is not a band", () => {
+  // A plain desktop window: no model, no segments, no override -- the
+  // resolver still ships the constant, but nothing avoids a seam.
+  const desk = resolveDualPaneLayout(base({
+    uiMode: "desktop", touch: false, coarsePointer: false,
+    screenWidth: 1920, screenHeight: 1080, viewport: 1440,
+  }));
+  assert.equal(desk.gap, 27, "the fallback constant still ships");
+  assert.equal(desk.occluded, false);
+});
+
+test("the screen helpers tile the viewport and clamp popovers per screen", () => {
+  const geo = { gap: 27, leftWidth: 450, rightWidth: 624, viewport: 1101 };
+  assert.deepEqual(screenBounds(geo, "left"), { side: "left", left: 0, right: 450, width: 450 });
+  const right = screenBounds(geo, "right");
+  assert.equal(right.left, 477);
+  assert.equal(right.right, 1101);
+  assert.equal(right.width, 624);
+  assert.equal(screenForRect({ left: 100, width: 80 }, geo), "left");
+  assert.equal(screenForRect({ left: 600, width: 80 }, geo), "right");
+  // A trigger straddling the seam resolves by its centre, deterministically.
+  assert.equal(screenForRect({ left: 440, width: 80 }, geo), "right", "centre 480 sits past the seam");
+  // The popover clamps into the trigger's screen, margins included.
+  const placedRight = placeSidePane({ triggerRect: { left: 900, width: 40 }, size: { width: 420 }, geometry: geo, margin: 16 });
+  assert.equal(placedRight.side, "right");
+  assert.ok(placedRight.left >= 477 + 16);
+  assert.ok(placedRight.left + placedRight.width <= 1101 - 16);
+  const placedLeft = placeSidePane({ triggerRect: { left: 20, width: 40 }, size: { width: 420 }, geometry: geo, margin: 16 });
+  assert.equal(placedLeft.side, "left");
+  assert.ok(placedLeft.left >= 16);
+  assert.ok(placedLeft.left + placedLeft.width <= 450 - 16);
+  // Handedness: the left hand works the left screen, unknown falls right.
+  assert.equal(handednessSide("left"), "left");
+  assert.equal(handednessSide("right"), "right");
+  assert.equal(handednessSide(""), "right");
+});
+
+test("screen helpers consume resolver output directly (occlusion fields; preview split kept at zero gap)", () => {
+  // A manual tablet pick on a Duo: the resolver's split preview fields are
+  // 0-wide, but occlusionLeftWidth/RightWidth are the real measured 537 each.
+  const tablet = resolveDualPaneLayout(base({ uiMode: "tablet", isDuoModel: true, viewport: 1101 }));
+  assert.equal(tablet.active, false);
+  assert.equal(tablet.occluded, true);
+  assert.deepEqual([tablet.gap, tablet.leftWidth, tablet.rightWidth], [27, 0, 0], "preview split stays off");
+  assert.deepEqual(screenGeometryFor(tablet), { gap: 27, leftWidth: 537, rightWidth: 537, viewport: 1101 });
+  assert.deepEqual(screenBounds(tablet, "left"), { side: "left", left: 0, right: 537, width: 537 });
+  assert.deepEqual(screenBounds(tablet, "right"), { side: "right", left: 564, right: 1101, width: 537 });
+  const placed = placeSidePane({ triggerRect: { left: 300, width: 40 }, size: { width: 420 }, geometry: tablet, margin: 16 });
+  assert.equal(placed.side, "left");
+  assert.equal(placed.left, 101);
+  assert.equal(placed.width, 420);
+  assert.equal(placed.left + placed.width, 521);
+  assert.equal(screenForRect({ left: 300, width: 40 }, tablet), "left");
+
+  // Measured unequal segments resolve straight into screenBounds/placeSidePane.
+  const wide = resolveDualPaneLayout(base({
+    uiMode: "tablet", viewport: 1101,
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+  }));
+  assert.equal(wide.occluded, true);
+  assert.deepEqual(screenBounds(wide, "left"), { side: "left", left: 0, right: 450, width: 450 });
+  assert.deepEqual(screenBounds(wide, "right"), { side: "right", left: 477, right: 1101, width: 624 });
+  const paneRight = placeSidePane({ triggerRect: { left: 900, width: 40 }, size: { width: 420 }, geometry: wide, margin: 16 });
+  assert.equal(paneRight.side, "right");
+  assert.equal(paneRight.left, 665);
+  assert.equal(paneRight.left + paneRight.width, 1085);
+  assert.equal(screenForRect({ left: 430, width: 100 }, wide), "right", "centre 480 sits right of the 463.5 seam");
+});
+
+test("zero-gap foldable resolver keeps the split preview semantics (not zero-wide screens)", () => {
+  const fold = resolveDualPaneLayout(base());
+  assert.equal(fold.active, true);
+  assert.equal(fold.occluded, false);
+  assert.equal(fold.gap, 0);
+  assert.equal(fold.occlusionGap, 0);
+  assert.deepEqual(screenGeometryFor(fold), { gap: 0, leftWidth: fold.leftWidth, rightWidth: fold.rightWidth, viewport: fold.viewport });
+  const left = screenBounds(fold, "left");
+  const right = screenBounds(fold, "right");
+  assert.equal(left.width, fold.leftWidth);
+  assert.ok(left.width > 0, "zero-gap left screen keeps its preview split width");
+  assert.equal(right.left, fold.leftWidth);
+  assert.equal(right.right, fold.viewport);
+  assert.equal(right.width, fold.rightWidth);
+  assert.equal(screenForRect({ left: 100, width: 40 }, fold), "left");
+  assert.equal(screenForRect({ left: fold.leftWidth + 40, width: 40 }, fold), "right");
 });

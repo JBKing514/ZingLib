@@ -105,3 +105,6 @@ NUL
 CON
 AUX
 PRN
+
+# CDP hinge-matrix screenshots (regression run artifacts)
+Docker/main/webapp/shots-cdp/

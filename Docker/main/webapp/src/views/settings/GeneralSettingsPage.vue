@@ -1,4 +1,7 @@
 <template>
+  <!-- ZING-48 review round: the per-page safe area -- under a hinge
+       band the whole column lives in the left screen with symmetric margins. -->
+  <div class="settings-safe">
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('dashboard.health') }}</div>
     <v-row>
@@ -220,11 +223,12 @@
          (dual pane) joins the row, and under Auto a live caption states what
          the resolution actually is -- the cards' sub-labels cannot say that. -->
     <div class="text-body-2 font-weight-medium mb-2">{{ t('settings.interaction.preview_ui_mode') }}</div>
-    <!-- ZING-47 user round 3: this row carries its own modifier -- under a
-         dual pane the five cards stay on ONE line (the hinge band becomes the
-         grid track between card three and four) instead of wrapping 3+2
-         inside the half-width rule. Every other setting row keeps it. -->
-    <div class="vo-card-row vo-card-row--template" role="radiogroup" :aria-label="t('settings.interaction.preview_ui_mode')">
+    <!-- ZING-47 user round 3 / ZING-48: this row carries its own modifier --
+         under an occluding band the five cards stay on ONE line (the hinge band
+         becomes the grid track between card three and four), and with NO band
+         they shrink-to-fit on one line instead of stacking. Every other
+         setting row keeps the plain compact row. -->
+    <div class="vo-card-row vo-card-row--five vo-card-row--template" role="radiogroup" :aria-label="t('settings.interaction.preview_ui_mode')">
       <VisualOptionCard
         v-for="opt in uiTemplateCards"
         :key="opt.value"
@@ -277,7 +281,7 @@
          scheme -- and the open state is DERIVED from the linked preference
          record, never from the popover's session flag (which a panel close
          resets), so a restored custom config never shows a collapsed zone. -->
-    <div class="vo-card-row" role="radiogroup" :aria-label="t('settings.feed_grid.preset')">
+    <div class="vo-card-row vo-card-row--five" role="radiogroup" :aria-label="t('settings.feed_grid.preset')">
       <VisualOptionCard
         v-for="opt in feedGridPresetCards"
         :key="opt.value"
@@ -516,6 +520,7 @@
       </v-col>
     </v-row>
   </v-card>
+  </div>
 </template>
 
 <script>

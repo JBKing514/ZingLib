@@ -53,7 +53,7 @@
               <div v-if="isMobile" class="mobile-action-row">
                 <v-btn
                   v-if="homeTab === 'local_gallery' && !isLocalFolderMode()"
-                  class="home-tool-btn mobile-action-btn"
+                  class="home-tool-btn mobile-action-btn home-sort-btn"
                   color="secondary"
                   variant="tonal"
                   icon="mdi-sort"
@@ -61,7 +61,7 @@
                   @click="openLocalSortDialog"
                 />
                 <v-btn
-                  class="home-tool-btn mobile-action-btn"
+                  class="home-tool-btn mobile-action-btn home-filter-btn"
                   color="primary"
                   variant="tonal"
                   icon="mdi-filter-variant"
@@ -120,7 +120,7 @@
               <div class="home-action-slot">
                 <v-menu
                   v-model="displaySettingsOpen"
-                  location="bottom end"
+                  :content-class="displayMenuContentClass"
                   :close-on-content-click="false"
                 >
                   <template #activator="{ props: displayMenuProps }">
@@ -766,7 +766,7 @@
             </div>
           </transition>
 
-          <v-dialog v-model="deleteDialogOpen" max-width="560" :z-index="3200">
+          <v-dialog v-model="deleteDialogOpen" :content-class="paneClass('home-delete-content')" max-width="560" :z-index="3200">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.local.delete.title') }}</div>
               <div class="text-body-2 mb-2">{{ t('home.local.delete.hint') }}</div>
@@ -794,7 +794,7 @@
             </v-card>
           </v-dialog>
 
-          <v-dialog v-model="imageSearchDialog" max-width="560">
+          <v-dialog v-model="imageSearchDialog" :content-class="paneClass('home-image-search-content')" max-width="560">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.image_upload.title') }}</div>
               <div
@@ -826,7 +826,7 @@
             </v-card>
           </v-dialog>
 
-          <v-dialog v-model="homeFiltersOpen" class="home-filter-overlay" content-class="home-filter-content" max-width="680" :z-index="3200">
+          <v-dialog v-model="homeFiltersOpen" class="home-filter-overlay" :content-class="paneClass('home-filter-content')" max-width="680" :z-index="3200">
             <v-card class="pa-4 home-filter-sheet" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.filter.title') }}</div>
               <div class="text-caption text-medium-emphasis mb-3">{{ t('home.filter.hint') }}</div>
@@ -858,7 +858,7 @@
                 v-model="homeFilters.tags"
                 v-model:search="filterTagInput"
                 :items="filterTagSuggestions"
-                :menu-props="{ contentClass: 'home-filter-tag-menu' }"
+                :menu-props="{ contentClass: tagMenuContentClass, location: tagMenuLocation }"
                 multiple
                 chips
                 closable-chips
@@ -906,7 +906,7 @@
             </v-card>
           </v-dialog>
 
-          <v-dialog v-model="quickSearchOpen" max-width="560">
+          <v-dialog v-model="quickSearchOpen" :content-class="paneClass('home-quick-search-content')" max-width="560">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.search.quick_title') }}</div>
               <v-text-field
@@ -932,6 +932,7 @@
             :is-mobile="isMobile"
             :preview-ui-mode="effectivePreviewUiMode"
             :preview-drawer-side="effectiveHandedness"
+            :occluded-side="occludedPaneSide"
             :desktop-anchor-x="desktopHoverPreviewX"
             :desktop-anchor-y="desktopHoverPreviewY"
             :category-defs="localCategoryDefs"
@@ -956,7 +957,7 @@
             @meta-updated="onPreviewMetaUpdated"
           />
 
-          <v-dialog v-model="localSortOpen" class="home-sort-overlay" content-class="home-sort-content" max-width="520" :z-index="3200">
+          <v-dialog v-model="localSortOpen" class="home-sort-overlay" :content-class="paneClass('home-sort-content')" max-width="520" :z-index="3200">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('home.local.sort.title') }}</div>
               <v-radio-group v-model="localSortBy" color="primary" hide-details>
@@ -997,6 +998,7 @@ import CardProgressBadge from "../components/dashboard/CardProgressBadge.vue";
 import CardRatingBadge from "../components/dashboard/CardRatingBadge.vue";
 import FeedCard from "../components/dashboard/FeedCard.vue";
 import { resolveEffectiveHandedness } from "../utils/previewHandedness";
+import { handednessSide, screenForRect } from "../utils/dualPaneLayout";
 import {
   FEED_SCROLL_SAME,
   FEED_SCROLL_STALE,
@@ -1343,6 +1345,10 @@ export default {
       // page's density card edits the same state and both entries stay in
       // sync without a refresh.
       displaySettingsOpen: false,
+      // ZING-48: the screen the display menu's trigger lives on, captured when
+      // the menu opens. The app.css `--left` / `--right` rules pin the panel to
+      // that screen (Vuetify's inline anchor cannot respect the band alone).
+      displayMenuSide: "",
     };
   },
   computed: {
@@ -1409,6 +1415,54 @@ export default {
     // rewritten (the settings card still shows the user's raw pick).
     effectiveHandedness() {
       return resolveEffectiveHandedness(this.effectivePreviewUiMode, this.previewDrawerSide);
+    },
+    // --- ZING-48: the occlusion safe area -----------------------------------
+    // The band state and its real screen widths, read from the shared probe.
+    // `occluded` is INDEPENDENT of the dual pane: a manual tablet pick on a
+    // Duo still crosses the hinge, and the gallery sheets / menus below must
+    // avoid it exactly when the settings do.
+    occluded() {
+      return Boolean(dualScreen.state.occluded);
+    },
+    occlusionGeometry() {
+      return {
+        gap: dualScreen.state.occlusionGap,
+        leftWidth: dualScreen.state.occlusionLeftWidth,
+        rightWidth: dualScreen.state.occlusionRightWidth,
+        viewport: dualScreen.state.viewport,
+      };
+    },
+    // ZING-48 review round: under a band the sheet side comes from the user's
+    // RAW handedness preference. `effectiveHandedness` forces "right" for the
+    // desktop template (the hover ghost keeps the standard layout), which
+    // parked a left-handed user's filter / sort / tag menus on the right
+    // screen whenever the desktop template was picked -- the preference, not
+    // the resolved template, owns the occluded screen side.
+    occludedPaneSide() {
+      return handednessSide(this.config?.REC_PREVIEW_DRAWER_SIDE);
+    },
+    // Teleported sheet / dialog content classes: the base class carries the
+    // app.css occlusion rule, the `--left` / `--right` modifier picks the
+    // screen. Without a band the modifier is absent and Vuetify centers.
+    // ZING-48: top toolbar and floating entries open the SAME overlay, so
+    // both entries land on the same side.
+    displayMenuContentClass() {
+      // ZING-48: the display menu follows its TRIGGER's screen (captured on
+      // open), not the hand -- the audit measured the menu clipping at the
+      // seam from a right-edge button on a left-handed window.
+      return this.occluded && this.displayMenuSide
+        ? `feed-display-menu-content feed-display-menu--${this.displayMenuSide}`
+        : "feed-display-menu-content";
+    },
+    // The tag-candidate menu inside the filter sheet: anchored to the field
+    // (which already lives inside the sheet's screen) and capped to that
+    // screen's width, so the nested teleport never presses onto the seam.
+    tagMenuContentClass() {
+      return this.occluded ? `home-filter-tag-menu home-filter-tag-menu--${this.occludedPaneSide}` : "home-filter-tag-menu";
+    },
+    tagMenuLocation() {
+      if (!this.occluded) return undefined;
+      return this.occludedPaneSide === "right" ? "bottom end" : "bottom start";
     },
     // ZING-21: the layout context PreviewCard's action row mirrors against.
     // The phone sheet, the tablet drawer and the duo right panel are
@@ -1884,6 +1938,16 @@ export default {
     // expanded while the linked preset is no longer custom.
     displaySettingsOpen(open) {
       if (!open) this.feedGridCustomOpen = false;
+      // ZING-48: capture the trigger's screen BEFORE the menu's first paint.
+      if (open) this.syncDisplayMenuPlacement();
+      else this.displayMenuSide = "";
+    },
+    // ZING-48: re-derive the trigger's screen when the band moves under an
+    // open menu -- the class is reactive, so the CSS re-pins at once.
+    occlusionGeometry(next, prev) {
+      if (!this.displaySettingsOpen) return;
+      if (next.gap === prev.gap && next.leftWidth === prev.leftWidth && next.rightWidth === prev.rightWidth) return;
+      this.syncDisplayMenuPlacement();
     },
 
     // Mirror the picker's lifetime into the store so the shell's sidebar gesture
@@ -2573,6 +2637,25 @@ export default {
         const el = (entry && entry.$el) || entry;
         if (el && typeof el.focus === "function") el.focus();
       });
+    },
+    // ZING-48: the shared side-modifier helper for teleported sheet content.
+    paneClass(base) {
+      return this.occluded ? [base, `${base}--${this.occludedPaneSide}`] : base;
+    },
+    // ZING-48: capture the display menu's trigger rect while it is open and
+    // remember which screen it lives on; the app.css side rules pin the panel
+    // there. Re-run on every geometry change so a resize / fold / template
+    // switch re-pins an already-open menu.
+    syncDisplayMenuPlacement() {
+      if (!this.occluded) {
+        this.displayMenuSide = "";
+        return;
+      }
+      const entry = this.$refs.displaySettingsEntry;
+      const el = (entry && entry.$el) || entry;
+      if (!el || typeof el.getBoundingClientRect !== "function") return;
+      const rect = el.getBoundingClientRect();
+      this.displayMenuSide = screenForRect(rect, this.occlusionGeometry);
     },
     // The rail narrows the shell only on a PERMANENT drawer (desktop,
     // non-duo): mobile and duo force the overlay, where the rail flag moves
@@ -5392,6 +5475,14 @@ export default {
   display: contents !important;
 }
 
+/* ZING-48: the mobile branch's action row dissolves the same way, so the sort
+   and filter buttons carry their duo grid placement into the 900-959px window
+   (the audit measured them ON the seam there: the row's `margin-left: auto`
+   pushed them to the right edge, which under a band IS the seam). */
+.duo-header .mobile-action-row {
+  display: contents !important;
+}
+
 .duo-header .home-search-input {
   grid-column: 1 / 3;
   grid-row: 1;
@@ -5635,6 +5726,9 @@ export default {
 
 .feed-display-menu {
   width: min(92vw, 420px);
+  /* ZING-48: the teleported content wrapper carries the screen cap under a
+     band; without this the card would overflow its own capped wrapper. */
+  max-width: 100%;
 }
 
 .feed-display-title {

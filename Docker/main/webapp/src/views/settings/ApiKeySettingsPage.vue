@@ -1,4 +1,7 @@
 <template>
+  <!-- ZING-48 review round: the per-page safe area -- under a hinge
+       band the whole column lives in the left screen with symmetric margins. -->
+  <div class="settings-safe">
   <v-card class="pa-4 mb-4">
     <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
       <div class="text-subtitle-1 font-weight-medium">{{ t('settings.api_keys.title') }}</div>
@@ -195,6 +198,7 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
+  </div>
 </template>
 
 <script>

@@ -5,12 +5,12 @@
     look at the device with a marked band and compare it with the physical
     hinge. Enabled with `?duo=1`, removed once the number is settled.
   -->
-  <div v-if="dual.state.active && debugOn" class="duo-marker" aria-hidden="true">
-    <div class="duo-marker__band" :style="{ left: `${dual.state.leftWidth}px`, width: `${dual.state.gap}px` }" />
-    <div class="duo-marker__edge" :style="{ left: `${dual.state.leftWidth}px` }" />
+  <div v-if="(dual.state.active || dual.state.occluded) && debugOn" class="duo-marker" aria-hidden="true">
+    <div class="duo-marker__band" :style="{ left: `${band.left}px`, width: `${band.width}px` }" />
+    <div class="duo-marker__edge" :style="{ left: `${band.left}px` }" />
     <div
       class="duo-marker__edge"
-      :style="{ left: `${dual.state.leftWidth + dual.state.gap}px` }"
+      :style="{ left: `${band.left + band.width}px` }"
     />
     <div class="duo-marker__label">
       {{ label }}
@@ -29,6 +29,17 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useDualScreen } from "../composables/useDualScreen";
 
 const dual = useDualScreen();
+
+// ZING-48: the marked band follows the OCCLUSION geometry when the window
+// really crosses the hinge (the dual pane can be off -- a manual tablet pick
+// on a Duo -- and the band is still there), and the active split otherwise.
+const band = computed(() => {
+  const s = dual.state;
+  if (s.occluded) {
+    return { left: s.occlusionLeftWidth, width: s.occlusionGap };
+  }
+  return { left: s.leftWidth, width: s.gap };
+});
 
 // `?duo_debug=1` prints what the browser actually computed for the feed grid.
 // Reading pixels off a screenshot has cost more time than this will.
@@ -110,6 +121,10 @@ const label = computed(() => {
   return [
     // ZING-47: the debug readout uses the generalised terminology.
     `双面板 ${s.reason || "-"}`,
+    // ZING-48: the occlusion readout -- the band the settings/menus avoid.
+    s.occluded
+      ? `遮挡 ${s.occlusionGap}px 左 ${s.occlusionLeftWidth} 右 ${s.occlusionRightWidth}`
+      : "遮挡 -",
     s.model ? `型号 ${s.model}` : (s.secure ? "型号未知" : "非安全上下文"),
     // The split basis is the layout content width (clientWidth), not the
     // window width -- a classic scrollbar would otherwise skew the readout.

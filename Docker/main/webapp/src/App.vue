@@ -39,6 +39,7 @@ import { useAppStore } from "./stores/appStore";
 import { useToastStore } from "./stores/useToastStore";
 import { useChangelogDialogStore } from "./stores/changelogDialogStore";
 import { useThemeManager } from "./composables/useThemeManager";
+import { useDualScreen } from "./composables/useDualScreen";
 import { formatDateMinute, formatDateTime } from "./utils/helpers";
 import { pathSettingsMap, settingsPathMap } from "./settingsTabs";
 import { cancelTagReapply, getTagReapplyStatus, getTasks, getVisualTaskStatus, stopTask, stopVisualTask } from "./api";
@@ -72,6 +73,13 @@ const xpStore = useXpStore();
 const settingsStore = useSettingsStore();
 const appStore = useAppStore();
 const toastStore = useToastStore();
+
+// ZING-48: the dual-pane / hinge probe starts at the APP root, not behind the
+// auth gate -- the login screen and the setup wizard sit on the same physical
+// hinge and need the geometry (and the `duo-occluded` class) before any
+// layout mounts. The composable is a singleton: MainLayout's call later only
+// re-reads this state.
+useDualScreen();
 
 const {
   updateViewportFlags,

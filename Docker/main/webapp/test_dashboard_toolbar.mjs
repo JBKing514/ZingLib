@@ -109,10 +109,18 @@ test("ZING-32: the four toolbar buttons share ONE geometry contract", () => {
   assert.match(dash, /class="home-tool-btn home-filter-btn"/);
   assert.match(dash, /class="home-tool-btn home-display-btn flex-shrink-0"/);
   assert.match(dash, /class="home-tool-btn home-upload-btn flex-shrink-0"/);
+  // ZING-48: the phone branch's buttons ALSO carry the duo grid placement
+  // classes, so the 900-959px window (mobile branch + active band) puts them
+  // in the left-screen tracks instead of pushing them onto the seam.
   assert.equal(
-    dash.split('class="home-tool-btn mobile-action-btn"').length - 1,
-    2,
-    "the phone sort / filter buttons carry the contract too",
+    dash.split('class="home-tool-btn mobile-action-btn home-sort-btn"').length - 1,
+    1,
+    "the phone sort button carries the contract and the duo placement",
+  );
+  assert.equal(
+    dash.split('class="home-tool-btn mobile-action-btn home-filter-btn"').length - 1,
+    1,
+    "the phone filter button carries the contract and the duo placement",
   );
   // One height, 8px small-radius rectangle, 18px primary glyph ...
   // ... carried by ONE size variable so the icon-only upload key stays a true

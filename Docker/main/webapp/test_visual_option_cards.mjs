@@ -113,37 +113,109 @@ test("the dual-pane book projects the entire gallery and preview onto opposite p
   assert.match(book, /stroke-dasharray=/, "dashed fold");
 });
 
-test("ZING-47 user round 3: the template row stays on ONE line under a dual pane", () => {
+test("ZING-48: the five-card rows shrink to ONE line without a band, hinge-grid with one", () => {
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
   const css = read("./src/styles/app.css");
-  assert.match(page, /class="vo-card-row vo-card-row--template" role="radiogroup"/);
-  // The hinge band becomes the grid track BETWEEN card three and four; the
-  // card tracks scale down on narrow panes instead of wrapping or pressing
-  // onto the seam; a 1fr spacer track hugs the two segments to their panels
-  // at every width.
+  // Both five-card rows (UI template AND grid density) carry the shared
+  // modifier: without an occluding band they are a shrink-to-fit auto-fill
+  // grid (five on one line at 700px; full 132px cards left-packed at 1101px
+  // zero-gap -- the old dual-pane grid left a 331px hole there), and under a
+  // band the hinge becomes the grid track between card three and four.
+  assert.match(page, /class="vo-card-row vo-card-row--five vo-card-row--template" role="radiogroup"/);
+  assert.match(page, /class="vo-card-row vo-card-row--five" role="radiogroup" :aria-label="t\('settings\.feed_grid\.preset'\)"/);
+  // Five exact tracks capped at the 132px card: five on ONE line at 700px
+  // zero-gap (shrunk), full-size cards left-packed at 1101px with no hole.
+  // auto-fill is forbidden here -- Chrome mis-resolves a percentage inside
+  // min()/max() while counting repetitions and wraps the fifth card.
   assert.match(
     css,
-    /html\.duo-active \.vo-card-row--template:not\(\.vo-card-row--pocket\) \{[\s\S]{0,600}?grid-template-columns:[\s\S]*?repeat\(3, min\(132px, calc\(\(var\(--duo-left-width, 50%\) - 68px\) \/ 3\)\)[\s\S]*?var\(--duo-hinge, 27px\)[\s\S]*?minmax\(0, 1fr\)[\s\S]*?repeat\(2, min\(132px,[\s\S]*?align-items: stretch;/,
+    /\.vo-card-row--five \{\s*\n\s*display: grid;\s*\n\s*grid-template-columns: repeat\(5, minmax\(0, 132px\)\);/,
+  );
+  // Below the phone breakpoint the row keeps the plain wrapping flex language.
+  assert.match(
+    css,
+    /@media \(max-width: 599px\) \{\s*\n\s*\.vo-card-row--five \{\s*\n\s*display: flex;/,
   );
   assert.match(
     css,
-    /html\.duo-active \.vo-card-row--template:not\(\.vo-card-row--pocket\) \.vo-card--full \{[\s\S]{0,200}?max-width: 132px;[\s\S]{0,120}?justify-self: stretch;/,
+    /\.vo-card-row--five \.vo-card--full \{\s*\n\s*width: auto;\s*\n\s*max-width: 132px;\s*\n\s*justify-self: stretch;/,
+  );
+  // Under a band: three cards on the left screen, the band as a grid track,
+  // two on the right screen; the card tracks scale down on narrow panes
+  // instead of wrapping or pressing onto the seam, and a 1fr spacer track
+  // hugs the two segments to their panels at every width. The gate is the
+  // OCCLUSION class, not the dual-pane one: a manual tablet pick on a Duo
+  // still avoids the band.
+  assert.match(
+    css,
+    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) \{[\s\S]{0,500}?grid-template-columns:\s*\n\s*repeat\(3, min\(132px, calc\(\(var\(--hinge-left-width, 50%\) - var\(--v-layout-left, 0px\) - 88px\) \/ 3\)\)\)[\s\S]*?var\(--hinge-gap, 27px\)[\s\S]*?minmax\(0, 1fr\)[\s\S]*?repeat\(2, min\(132px, calc\(\(var\(--hinge-right-width, 50%\) - 88px\) \/ 2\)\)\)/,
   );
   // Auto-placement would drop card four into the hinge track: the right
   // segment's columns are placed explicitly.
   assert.match(
     css,
-    /html\.duo-active \.vo-card-row--template:not\(\.vo-card-row--pocket\) > :nth-child\(4\) \{\s*\n\s*grid-column: 6;\s*\n\}/,
+    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) > :nth-child\(4\) \{\s*\n\s*grid-column: 6;\s*\n\}/,
   );
   assert.match(
     css,
-    /html\.duo-active \.vo-card-row--template:not\(\.vo-card-row--pocket\) > :nth-child\(5\) \{\s*\n\s*grid-column: 7;\s*\n\}/,
+    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) > :nth-child\(5\) \{\s*\n\s*grid-column: 7;\s*\n\}/,
   );
-  // Every other row keeps the half-width wrap rule untouched.
+  // Review round: the per-page safe area is a CONTAINER cap (`.settings-safe`
+  // on every settings page), symmetric 40px margins; the five-card row is the
+  // one element escaping it with a negative inline margin so it still spans
+  // both screens.
   assert.match(
     css,
-    /html\.duo-active \.vo-card-row:not\(\.vo-card-row--pocket\) \{\s*\n\s*max-width: calc\(50% - 48px\);\s*\n\}/,
+    /html\.duo-occluded \.settings-safe \{\s*\n(?:\s*\/\*[\s\S]*?\*\/\s*\n)?\s*max-width: calc\(var\(--hinge-left-width, 50%\) - var\(--v-layout-left, 0px\) - 48px\);\s*\n\}/,
   );
+  assert.match(
+    css,
+    /html\.duo-occluded \.settings-tabs \{\s*\n(?:\s*\/\*[\s\S]*?\*\/\s*\n)?\s*max-width: calc\(var\(--hinge-left-width, 50%\) - var\(--v-layout-left, 0px\) - 48px\);/,
+  );
+  assert.match(
+    css,
+    /html\.duo-occluded \.v-main \{\s*\n(?:\s*\/\*[\s\S]*?\*\/\s*\n)?\s*transition: none !important;\s*\n\}/,
+  );
+  assert.match(
+    css,
+    /html\.duo-occluded \.settings-safe \.v-card:has\(\.vo-card-row--five\) \{\s*\n\s*margin-right: calc\(-1 \* \(var\(--hinge-gap, 27px\) \+ var\(--hinge-right-width, 50%\)\)\);\s*\n\}/,
+  );
+  // The internal overflow fixes: nowrap slider labels wrap, floating labels
+  // and chips ellipsize / wrap inside their column.
+  // AB round: the horizontal input's GRID AREAS allocate the label column at
+  // max-content (that is what starves the track); under a band they collapse
+  // to one column and the label takes its own line above the track.
+  assert.match(
+    css,
+    /html\.duo-occluded \.settings-body \.v-slider\.v-input--horizontal \{[\s\S]{0,300}?grid-template-areas: "prepend" "control" "messages";[\s\S]*?grid-template-columns: 1fr;/,
+  );
+  assert.match(
+    css,
+    /html\.duo-occluded \.settings-body \.v-slider \.v-slider__label \{\s*\n\s*flex: 1 0 100%;[\s\S]{0,120}?white-space: normal;/,
+  );
+  // The escaped card's NON-five content stays on the left screen.
+  assert.match(
+    css,
+    /html\.duo-occluded \.settings-safe \.v-card:has\(\.vo-card-row--five\) > :not\(\.vo-card-row--five\):not\(:has\(\.vo-card-row--five\)\) \{\s*\n\s*max-width: calc\(var\(--hinge-left-width, 50%\) - var\(--v-layout-left, 0px\) - 80px\);/,
+  );
+  // The phone presentation of TagExplore keeps its content on the hand's screen.
+  assert.match(
+    css,
+    /html\.duo-occluded \.tag-explore-shell-phone--left > \* \{\s*\n\s*max-width: calc\(var\(--hinge-left-width, 50%\) - 32px\);/,
+  );
+  // ZING-50 review: fields stack their Vuetify columns full width in the
+  // single-screen card, labels are parked above the control and wrap without
+  // ellipsis, and option-card titles/subtitles wrap instead of truncating.
+  assert.match(css, /html\.duo-occluded \.settings-safe \.v-row \{\s*\n\s*margin-left: 0 !important;\s*\n\s*margin-right: 0 !important;\s*\n\s*row-gap: 14px;\s*\n\}/);
+  assert.match(css, /html\.duo-occluded \.settings-safe \.v-row > \.v-col \{\s*\n\s*flex: 0 0 100% !important;\s*\n\s*width: 100% !important;\s*\n\s*max-width: 100% !important;\s*\n\s*padding: 0 !important;\s*\n\}/);
+  assert.match(css, /html\.duo-occluded \.settings-safe \.v-field--variant-outlined \{\s*\n\s*margin-top: 26px !important;\s*\n\}/);
+  assert.match(css, /html\.duo-occluded \.settings-safe \.v-field--variant-outlined \.v-field__outline__notch \{\s*\n\s*position: static !important;\s*\n\}/);
+  assert.match(css, /html\.duo-occluded \.settings-safe \.v-field--variant-outlined \.v-field-label \{[\s\S]{0,500}?position: absolute !important;[\s\S]{0,500}?bottom: calc\(100% \+ 2px\) !important;[\s\S]{0,400}?white-space: normal !important;/);
+  assert.match(css, /html\.duo-occluded \.settings-body \.v-field-label \{\s*\n\s*max-width: 100% !important;[\s\S]{0,200}?white-space: normal !important;/);
+  assert.match(css, /html\.duo-occluded \.settings-safe \.vo-card:not\(\.vo-card--pocket\) \.vo-card-title,[\s\S]{0,200}?\.vo-card-sub \{[\s\S]{0,200}?white-space: normal;/);
+  assert.doesNotMatch(css, /html\.duo-active \.vo-card-row:not\(\.vo-card-row--pocket\) \{/, "no half-width wrap left on the dual-pane class");
+  // The base row language is untouched for every other row.
+  assert.match(css, /\.vo-card-row \{\s*\n\s*display: flex;/, "the base row language is untouched");
 });
 
 test("the handedness schematic is a COMPLETE hand, mirrored for the left card", () => {
@@ -196,14 +268,12 @@ test("the shared card geometry is an 8px rectangle with theme-tinted selection",
   );
   const rowBlock = css.slice(css.indexOf(".vo-card-row {"), css.indexOf(".vo-card-row--pocket"));
   assert.doesNotMatch(rowBlock, /grid-template-columns/, "no full-row stretch");
-  // AB round 3: the duo wrap guard must NOT leak onto the Dashboard popover's
-  // pocket row (it carries the base class too); the unguarded form is gone.
-  assert.match(
-    css,
-    /html\.duo-active \.vo-card-row:not\(\.vo-card-row--pocket\) \{\s*\n\s*max-width: calc\(50% - 48px\);\s*\n\}/,
-    "duo rows wrap before the hinge",
-  );
-  assert.doesNotMatch(css, /html\.duo-active \.vo-card-row \{/, "no unguarded duo max-width on the shared base class");
+  // AB round 3 / ZING-48 review: the screen cap lives on the per-page
+  // `.settings-safe` container (pinned in the five-card test), NOT on the
+  // shared base class -- the Dashboard popover's pocket row must stay
+  // uncapped either way.
+  assert.doesNotMatch(css, /html\.duo-occluded \.vo-card-row \{/, "no unguarded occluded max-width on the shared base class");
+  assert.doesNotMatch(css, /html\.duo-occluded \.vo-card-row:not\(\.vo-card-row--pocket\):not\(\.vo-card-row--five\),/, "the row-level cap is gone with the wrapper");
   // One uniform compact card per group: 132px wide (116-132px band; the
   // theme-mode group runs 148px), 12px
   // padding around illustration AND labels, >=44x44 touch area.
@@ -238,7 +308,7 @@ test("the settings Interaction card binds the five UI templates and the two hand
   // UI template row: radiogroup + one card per config value + the explainer.
   // ZING-47 user round 3: the row carries its own modifier (one line under a
   // dual pane) -- the other rows keep the bare class.
-  assert.match(page, /class="vo-card-row vo-card-row--template" role="radiogroup" :aria-label="t\('settings\.interaction\.preview_ui_mode'\)"/);
+  assert.match(page, /class="vo-card-row vo-card-row--five vo-card-row--template" role="radiogroup" :aria-label="t\('settings\.interaction\.preview_ui_mode'\)"/);
   // Review round 1: the comparison values are normalized (trim + lowercase),
   // so a legacy config carrying case or whitespace still highlights a card.
   assert.match(
@@ -283,7 +353,8 @@ test("the settings Interaction card binds the five UI templates and the two hand
 test("the settings density card renders five cards off the shared art table", () => {
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
   assert.match(page, /import \{ DRAWER_SIDE_ART, FEED_GRID_DENSITY_ART, THEME_MODE_ART, UI_TEMPLATE_ART \} from "\.\.\/\.\.\/utils\/visualOptionArt"/);
-  assert.match(page, /class="vo-card-row" role="radiogroup" :aria-label="t\('settings\.feed_grid\.preset'\)"/);
+  // ZING-48: the density row joins the five-card shrink-to-fit modifier.
+  assert.match(page, /class="vo-card-row vo-card-row--five" role="radiogroup" :aria-label="t\('settings\.feed_grid\.preset'\)"/);
   assert.doesNotMatch(page, /vo-card-row--density/);
   assert.match(page, /Object\.entries\(FEED_GRID_DENSITY_ART\)\.map/, "one card per preset, in preset order");
   // The card titles are the short labels; the descriptive preset keys survive

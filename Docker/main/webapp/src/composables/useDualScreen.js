@@ -80,6 +80,15 @@ const state = reactive({
   viewport: 0,
   /** False when the numbers came from the constant instead of an API. */
   measured: false,
+  /** ZING-48: the current window really crosses a non-zero hinge band.
+   *  Independent of `active`: a manual tablet pick on a Duo still crosses,
+   *  a foldable's gap-0 seam never does. */
+  occluded: false,
+  /** The band width in viewport coordinates when `occluded`, else 0. */
+  occlusionGap: 0,
+  /** The real usable width of each screen under the band (0 when not). */
+  occlusionLeftWidth: 0,
+  occlusionRightWidth: 0,
 });
 
 let started = false;
@@ -282,6 +291,10 @@ function apply() {
     rightWidth: result.rightWidth,
     viewport,
     measured: result.measured,
+    occluded: result.occluded,
+    occlusionGap: result.occlusionGap,
+    occlusionLeftWidth: result.occlusionLeftWidth,
+    occlusionRightWidth: result.occlusionRightWidth,
   });
 
   const root = document.documentElement;
@@ -295,6 +308,19 @@ function apply() {
     root.style.removeProperty("--duo-hinge");
     root.style.removeProperty("--duo-left-width");
     root.style.removeProperty("--duo-right-width");
+  }
+  // ZING-48: the occlusion band gets its OWN class and variables -- the band
+  // exists (and must be avoided) even while the dual pane paints off, and the
+  // dual pane paints even with no band at all.
+  root.classList.toggle("duo-occluded", result.occluded);
+  if (result.occluded) {
+    root.style.setProperty("--hinge-gap", `${result.occlusionGap}px`);
+    root.style.setProperty("--hinge-left-width", `${result.occlusionLeftWidth}px`);
+    root.style.setProperty("--hinge-right-width", `${result.occlusionRightWidth}px`);
+  } else {
+    root.style.removeProperty("--hinge-gap");
+    root.style.removeProperty("--hinge-left-width");
+    root.style.removeProperty("--hinge-right-width");
   }
 }
 
@@ -343,6 +369,11 @@ export function useDualScreen() {
     rightWidth: computed(() => state.rightWidth),
     isMeasured: computed(() => state.measured),
     effectiveUiMode: computed(() => state.effectiveUiMode),
+    // ZING-48: the occlusion reads for settings, menus and popups.
+    isOccluded: computed(() => state.occluded),
+    occlusionGap: computed(() => state.occlusionGap),
+    occlusionLeftWidth: computed(() => state.occlusionLeftWidth),
+    occlusionRightWidth: computed(() => state.occlusionRightWidth),
     setMode: setDualScreenMode,
     setDebug: setDualScreenDebug,
     clearLegacyMode: clearLegacyDuoMode,

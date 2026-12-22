@@ -1678,6 +1678,14 @@ export default {
     feedVirtualColumns() {
       return this.homeViewMode === "list" ? 1 : this.homeGridColumns();
     },
+    // ZING-51: the effective hinge width the duo grid actually paints. The
+    // physical band is 0 when an explicit `duo_hinge=0` / gap-0 foldable seam is
+    // active, and it is read raw (never defaulted back to 27) by the grid and
+    // the row-height cache.
+    duoEffectiveHingePx() {
+      if (!this.dualScreenActive) return 0;
+      return Math.max(0, Number(dualScreen.state.gap || 0));
+    },
     // The row-height cache key: anything that changes the row geometry must
     // produce a new key -- view mode, column count, duo/preview state, the
     // tablet drawer's side and a coarse CONTENT-width bucket (card heights
@@ -1713,7 +1721,14 @@ export default {
       const coverMode = this.feedGridDensity?.auto ? "c0" : "c1";
       const dense = this.feedGridDense ? "d1" : "d0";
       const rail = this._feedSidebarRailOn() ? "r1" : "r0";
-      return `${mode}|${cols}|g${gap}|${duo}${preview}${side}|w${widthBucket}|${coverMode}|${dense}|${rail}`;
+      // ZING-51: the hinge width is a synchronous row-height dimension too --
+      // the centre gutter changes the card tracks (hence card heights) and a
+      // same-window 0 -> 27 -> 54 -> 0 switch must not reuse an old stride.
+      // Only the active duo carries it so ordinary single-panel keys stay
+      // byte-identical.
+      const hinge = this.dualScreenActive ? Math.round(this.duoEffectiveHingePx || 0) : null;
+      const hingeKey = hinge === null ? "" : `|h${hinge}`;
+      return `${mode}|${cols}|g${gap}|${duo}${preview}${side}|w${widthBucket}|${coverMode}|${dense}|${rail}${hingeKey}`;
     },
     // One engine call per dependency change. The scalar accessors below are
     // what the template binds: when a scroll lands inside the same row

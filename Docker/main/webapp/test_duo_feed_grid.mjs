@@ -1,12 +1,16 @@
-// ZING-11: the dual-screen feed grid contract. Vuetify 4 gave `.v-row` a CSS
-// gap and dropped the negative-margin gutter, so the old per-cell flex
+// ZING-11 / ZING-51: the dual-screen feed grid contract. Vuetify 4 gave `.v-row`
+// a CSS gap and dropped the negative-margin gutter, so the old per-cell flex
 // arithmetic ("4 x (100% - hinge) / 4" + one hinge margin) overflowed every
 // row and the fourth card wrapped. The fix is an explicit CSS Grid whose
 // geometry lives in `src/utils/duoFeedGrid.js` and whose panel widths come
-// from `dualPanelWidths` in `useDualScreen.js`. These tests lock that
-// geometry -- tracks, hinge clearance, row/column mapping, preview two-across
-// and the layout-viewport basis -- so the next Vuetify upgrade cannot silently
-// regress it. No Vue runtime needed beyond the module's own imports.
+// from `dualPanelWidths` in `useDualScreen.js`. ZING-51 removed the uniform
+// column-gap + hinge-track model: explicit gutter tracks make the two centre
+// cards' edge gap exactly the ordinary card gap plus the effective hinge
+// (zero hinge is visually continuous, never a double gap). These tests lock
+// that geometry -- tracks, hinge clearance, row/column mapping, preview
+// two-across and the layout-viewport basis -- so the next Vuetify upgrade
+// cannot silently regress it. No Vue runtime needed beyond the module's own
+// imports.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -27,84 +31,143 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 /** Parse a `gridTemplateColumns` value back into track widths. */
 const tracksOf = (style) => style.gridTemplateColumns.split(" ").map((v) => parseFloat(v));
 
-/** Lay the tracks out left to right from the container inset; returns rects. */
-function layTracks(tracks, gap = DUO_FEED_GAP, inset = DUO_FEED_INSET) {
+/** Lay the explicit tracks out left to right from the container inset; the
+    style uses zero column-gap and explicit gutter tracks, so no implicit gap
+    is added between tracks. */
+function layTracks(tracks, inset = DUO_FEED_INSET) {
   let x = inset;
   return tracks.map((w) => {
     const rect = { left: x, right: x + w, width: w };
-    x += w + gap;
+    x += w;
     return rect;
   });
+}
+
+/** The card tracks are the odd columns: indices 0, 2, (4, 6) in the track list. */
+function cardRects(style, perPanel = DUO_FEED_DEFAULT_PER_PANEL) {
+  const pp = Number(perPanel) === 1 ? 1 : 2;
+  const rects = layTracks(tracksOf(style));
+  const idx = pp === 2 ? [0, 2, 4, 6] : [0, 2];
+  return idx.map((i) => rects[i]);
+}
+
+/** The ordinary card edge gap -- measured inside a panel when there is a
+    same-panel pair, otherwise the resolved gap (the rowGap value). */
+function normalGapOf(style, cards, perPanel = DUO_FEED_DEFAULT_PER_PANEL) {
+  if (Number(perPanel) === 2) {
+    return cards[1].left - cards[0].right;
+  }
+  return parseFloat(style.rowGap);
 }
 
 // ---------------------------------------------------------------------------
 // 1. Four-column geometry, preview closed (wide and compact share one row)
 // ---------------------------------------------------------------------------
 
-test("duo tracks give two cards per panel with zero hinge overlap (Duo 2, 1101px)", () => {
+test("ZING-51: one row's centre edge gap is the ordinary gap plus the effective hinge", () => {
   const style = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27 });
-  // The explicit gap is the module constant -- not Vuetify's --v-col-gap-x/y.
-  assert.equal(style.columnGap, "12px");
+  // Explicit gutter tracks, zero CSS column-gap, explicit row gap.
+  assert.equal(style.columnGap, "0px");
   assert.equal(style.rowGap, "12px");
   assert.equal(DUO_FEED_GAP, 12);
-  // (537 - 24 inset - 2*12 gaps) / 2 = 244.5 per card track, hinge slot 27.
-  assert.deepEqual(tracksOf(style), [244.5, 244.5, 27, 244.5, 244.5]);
-
-  const rects = layTracks(tracksOf(style));
-  // Track layout: card, card, HINGE, card, card -- the cards are tracks
-  // 0, 1, 3, 4; track 2 is the hinge slot itself.
-  const cards = [rects[0], rects[1], rects[3], rects[4]];
+  // leftTrack = (537 - 24 - 12 - 12/2) / 2 = 247.5; central gutter = 27 + 12.
+  assert.deepEqual(tracksOf(style), [247.5, 12, 247.5, 39, 247.5, 12, 247.5]);
+  const cards = cardRects(style, 2);
   // Card 0..1 fully on the left panel; card 2..3 fully on the right.
-  assert.ok(rects[1].right <= 537 + 0.5, `card1.right=${rects[1].right} must stay left of the hinge`);
-  assert.ok(rects[3].left >= 537 + 27 - 0.5, `card2.left=${rects[3].left} must start right of the hinge`);
-  // No card touches the hinge band at all.
+  assert.ok(cards[1].right <= 537 + 0.5, `card1.right=${cards[1].right} must stay left of the hinge`);
+  assert.ok(cards[2].left >= 537 + 27 - 0.5, `card2.left=${cards[2].left} must start right of the hinge`);
+  // No card touches the hinge band at all (h / 2 clearance each side).
   for (const r of cards) {
     assert.ok(!(r.left < 537 + 27 && r.right > 537), `track ${r.left}..${r.right} crosses the hinge band`);
   }
+  const normal = normalGapOf(style, cards, 2);
+  const centre = cards[2].left - cards[1].right;
+  assert.equal(Math.round(normal * 1000) / 1000, 12, "ordinary same-panel card gap");
+  assert.equal(Math.round(centre * 1000) / 1000, 39, "centre two-card edge gap");
+  assert.equal(Math.round((centre - normal) * 1000) / 1000, 27, "centre minus ordinary == effective hinge");
   // The row fills the container exactly: content starts at x=24 and ends at
   // clientWidth - 24 = 1077, so the grid never wraps and never leaves slack.
-  const last = rects[rects.length - 1];
+  const last = cards[3];
   assert.ok(Math.abs(last.right - (1101 - DUO_FEED_INSET)) < 0.5, `row ends at ${last.right}, expected 1077`);
 });
 
-test("the same geometry holds under a classic scrollbar (clientWidth 1009)", () => {
+test("ZING-51: zero effective hinge leaves a single continuous ordinary gap", () => {
+  // Explicit hinge 0 must stay 0 (never fall back to the 27px default); the
+  // centre cards part by exactly the ordinary gap -- no second gap around a
+  // zero-width hinge track.
+  const style = duoFeedGridStyle({ leftWidth: 550, rightWidth: 551, hinge: 0 });
+  assert.equal(style.columnGap, "0px");
+  // leftTrack = (550 - 24 - 12 - 6)/2 = 254; right = (551 - 24 - 12 - 6)/2 = 254.5.
+  assert.deepEqual(tracksOf(style), [254, 12, 254, 12, 254.5, 12, 254.5]);
+  const cards = cardRects(style, 2);
+  assert.equal(Math.round(cards[1].left - cards[0].right), 12, "ordinary gap stays 12");
+  assert.equal(Math.round(cards[2].left - cards[1].right), 12, "zero hinge centre gap stays exactly ordinary");
+  assert.equal(Math.round((cards[2].left - cards[1].right) - (cards[1].left - cards[0].right)), 0);
+  // Continuous across the zero-width seam: the centre gap equals the ordinary
+  // gap and the row still fills the container (1101 - 48 = 1053).
+  const last = cards[3];
+  assert.ok(Math.abs(last.right - (1101 - DUO_FEED_INSET)) < 0.5, `row ends at ${last.right}, expected 1077`);
+});
+
+test("ZING-51: 0 / 27 / 54 / 0 track widths, ordinary gap and centre gap stay exact in one viewport", () => {
+  const vw = 1101;
+  for (const hinge of [0, 27, 54, 0]) {
+    const widths = dualPanelWidths({ viewport: vw, gap: hinge });
+    assert.equal(widths.gap, hinge, `explicit hinge ${hinge} survives the split`);
+    const style = duoFeedGridStyle({ leftWidth: widths.leftWidth, rightWidth: widths.rightWidth, hinge: widths.gap });
+    const cards = cardRects(style, 2);
+    const normal = normalGapOf(style, cards, 2);
+    const centre = cards[2].left - cards[1].right;
+    assert.equal(Math.round(normal), DUO_FEED_GAP, `hinge ${hinge}: ordinary gap`);
+    assert.equal(Math.round(centre * 1000) / 1000, DUO_FEED_GAP + hinge, `hinge ${hinge}: centre gap = gap + hinge`);
+    assert.equal(Math.round((centre - normal) * 1000) / 1000, hinge, `hinge ${hinge}: delta is the effective hinge`);
+    // No card crosses the physical band and the row never overflows.
+    if (hinge > 0) {
+      assert.ok(cards[1].right <= widths.leftWidth + 0.5);
+      assert.ok(cards[2].left >= widths.leftWidth + hinge - 0.5);
+      for (const r of cards) assert.ok(!(r.left < widths.leftWidth + hinge && r.right > widths.leftWidth));
+    }
+    const last = cards[cards.length - 1];
+    assert.ok(Math.abs(last.right - (vw - DUO_FEED_INSET)) < 0.75, `hinge ${hinge}: row ends at viewport - inset`);
+    assert.ok(last.right <= vw - DUO_FEED_INSET + 0.75, `hinge ${hinge}: no horizontal overflow`);
+  }
+});
+
+test("ZING-51: the same geometry holds under a classic scrollbar (clientWidth 1009)", () => {
   // innerWidth 1024 with a ~15px classic scrollbar: the split must come from
   // clientWidth (1009), not innerWidth -- otherwise the old code handed out
   // 498/498 and the content midline drifted ~7.5px off the hinge.
   const widths = dualPanelWidths({ viewport: 1009, gap: 27 });
-  // NOTE: `widths.gap` is the hinge; the card gap stays the module constant.
   const style = duoFeedGridStyle({ leftWidth: widths.leftWidth, rightWidth: widths.rightWidth, hinge: widths.gap });
-  // (491 - 24 - 24) / 2 = 221.5 per card track.
-  assert.deepEqual(tracksOf(style), [221.5, 221.5, 27, 221.5, 221.5]);
-  const rects = layTracks(tracksOf(style));
-  assert.ok(rects[1].right <= 491 + 0.5);
-  assert.ok(rects[3].left >= 491 + 27 - 0.5);
-  const last = rects[rects.length - 1];
+  // (491 - 24 - 12 - 6) / 2 = 224.5 per card track; central gutter 39.
+  assert.deepEqual(tracksOf(style), [224.5, 12, 224.5, 39, 224.5, 12, 224.5]);
+  const cards = cardRects(style, 2);
+  assert.ok(cards[1].right <= 491 + 0.5);
+  assert.ok(cards[2].left >= 491 + 27 - 0.5);
+  const last = cards[3];
   assert.ok(Math.abs(last.right - (1009 - DUO_FEED_INSET)) < 0.5, `row ends at ${last.right}, expected 985`);
 });
 
 test("asymmetric measured panels still keep every card off the hinge", () => {
   const style = duoFeedGridStyle({ leftWidth: 490, rightWidth: 610, hinge: 30 });
-  // Left: (490 - 24 - 24)/2 = 221. Right: (610 - 24 - 24)/2 = 281.
-  assert.deepEqual(tracksOf(style), [221, 221, 30, 281, 281]);
-  const rects = layTracks(tracksOf(style), DUO_FEED_GAP, DUO_FEED_INSET);
-  const cards = [rects[0], rects[1], rects[3], rects[4]];
-  assert.ok(rects[1].right <= 490 + 0.5);
-  assert.ok(rects[3].left >= 490 + 30 - 0.5);
+  // Left: (490 - 24 - 12 - 6)/2 = 224. Right: (610 - 24 - 12 - 6)/2 = 284.
+  assert.deepEqual(tracksOf(style), [224, 12, 224, 42, 284, 12, 284]);
+  const cards = cardRects(style, 2);
+  assert.ok(cards[1].right <= 490 + 0.5);
+  assert.ok(cards[2].left >= 490 + 30 - 0.5);
   for (const r of cards) {
     assert.ok(!(r.left < 490 + 30 && r.right > 490), `track ${r.left}..${r.right} crosses the hinge band`);
   }
-  // The hinge slot itself lands exactly on the physical hinge band.
-  assert.ok(Math.abs(rects[2].left - 490) < 0.5 && Math.abs(rects[2].right - 520) < 0.5);
+  assert.ok(Math.abs((cards[2].left - cards[1].right) - (cards[1].left - cards[0].right) - 30) < 0.5, "asym centre - ordinary == hinge");
   // Row ends at clientWidth - inset: 490 + 610 + 30 - 24 = 1106.
-  const last = rects[rects.length - 1];
+  const last = cards[3];
   assert.ok(Math.abs(last.right - (490 + 610 + 30 - DUO_FEED_INSET)) < 0.5);
 });
 
-test("every card pins to an explicit column and row, four per row, period 4", () => {
-  // 4n+1 -> col 1, 4n+2 -> col 2, 4n+3 -> col 4 (past the hinge slot),
-  // 4n+4 -> col 5. Track 3 stays empty for the hinge.
-  const expected = [1, 2, 4, 5];
+test("every card pins to an explicit odd column and row, four per row, period 4", () => {
+  // Explicit gutter tracks: card columns 1, 3, 5, 7 (tracks 2, 4, 6 are gaps;
+  // track 4 is the hinge + ordinary gap gutter).
+  const expected = [1, 3, 5, 7];
   for (let i = 0; i < 12; i += 1) {
     const cell = duoFeedCellStyle(i, { dualScreen: true });
     assert.equal(cell.gridColumn, String(expected[i % 4]), `index ${i} column`);
@@ -116,7 +179,8 @@ test("every card pins to an explicit column and row, four per row, period 4", ()
     assert.equal(cell.marginLeft, undefined, "no hinge margin-left may survive");
   }
   assert.equal(duoFeedColumn(0), 1);
-  assert.equal(duoFeedColumn(2), 4);
+  assert.equal(duoFeedColumn(2), 5);
+  assert.equal(duoFeedColumn(3), 7);
   assert.equal(duoFeedColumn(4), 1, "the cycle repeats with period 4");
   assert.equal(duoFeedColumn(-3), 1, "negative indices clamp to the first card");
 });
@@ -131,20 +195,20 @@ test("non-dual rows keep Vuetify's responsive columns untouched", () => {
 //     preview-open column count. The defaults reproduce the geometry above.
 // ---------------------------------------------------------------------------
 
-test("one card per panel: three tracks (left, hinge, right), period 2", () => {
+test("one card per panel: explicit card/gutter/card tracks, period 2", () => {
   const style = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 1 });
-  // (537 - 24 inset - 1*12 gap) / 1 = 501 per card track.
-  assert.deepEqual(tracksOf(style), [501, 27, 501]);
-  assert.equal(style.columnGap, "12px");
-  const rects = layTracks(tracksOf(style));
+  // (537 - 24 - 6) = 507 per card track; central gutter 27 + 12 = 39.
+  assert.deepEqual(tracksOf(style), [507, 39, 507]);
+  assert.equal(style.columnGap, "0px");
+  const cards = cardRects(style, 1);
   // The card stays fully on its own panel; the hinge slot lands on the band.
-  assert.ok(rects[0].right <= 537 + 0.5);
-  assert.ok(rects[2].left >= 537 + 27 - 0.5);
-  assert.ok(Math.abs(rects[1].left - 537) < 0.5 && Math.abs(rects[1].right - 564) < 0.5);
-  // The row still fills the container exactly: 501 + 27 + 501 + 2*12 gaps
-  // ... the identity is  leftTrack + hinge + rightTrack + 2*gap ==
-  // leftWidth + rightWidth - 2*inset (the per-panel gap terms cancel).
-  const last = rects[rects.length - 1];
+  assert.ok(cards[0].right <= 537 + 0.5);
+  assert.ok(cards[1].left >= 537 + 27 - 0.5);
+  // Card edge gap is exactly the ordinary 12px gap plus the 27px hinge.
+  assert.equal(Math.round(cards[1].left - cards[0].right), 39);
+  assert.equal(Math.round(normalGapOf(style, cards, 1)), 12);
+  // The row still fills the container exactly: 507 + 39 + 507 = 1053.
+  const last = cards[1];
   assert.ok(Math.abs(last.right - (537 + 537 + 27 - DUO_FEED_INSET)) < 0.5, `row ends at ${last.right}`);
   // Cell mapping: left card track 1, right card track 3, two per row.
   for (let i = 0; i < 6; i += 1) {
@@ -159,9 +223,9 @@ test("one card per panel: three tracks (left, hinge, right), period 2", () => {
 });
 
 test("the per-panel default and out-of-range values keep the historic geometry", () => {
-  // No perPanel argument == the default two per panel: the five tracks above.
+  // No perPanel argument == the default two per panel: the explicit tracks above.
   const dflt = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27 });
-  assert.deepEqual(tracksOf(dflt), [244.5, 244.5, 27, 244.5, 244.5]);
+  assert.deepEqual(tracksOf(dflt), [247.5, 12, 247.5, 39, 247.5, 12, 247.5]);
   assert.deepEqual(tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: DUO_FEED_DEFAULT_PER_PANEL })),
     tracksOf(dflt));
   // Out-of-range values clamp into 1-2 instead of breaking the tracks.
@@ -169,6 +233,12 @@ test("the per-panel default and out-of-range values keep the historic geometry",
     tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 2 })));
   assert.deepEqual(tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 0 })),
     tracksOf(duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, perPanel: 1 })));
+  // Explicit zero hinge on one card per panel keeps the single ordinary gap too.
+  const zeroOne = duoFeedGridStyle({ leftWidth: 550, rightWidth: 551, hinge: 0, perPanel: 1 });
+  // (550 - 24 - 6) = 520, (551 - 24 - 6) = 521; centre gutter = 0 + 12.
+  assert.deepEqual(tracksOf(zeroOne), [520, 12, 521]);
+  const zeroCards = cardRects(zeroOne, 1);
+  assert.equal(Math.round(zeroCards[1].left - zeroCards[0].right), 12, "one-per-panel zero hinge centre gap is 12");
 });
 
 test("the preview-open row takes the resolved column count (1 or 2)", () => {
@@ -185,11 +255,15 @@ test("the preview-open row takes the resolved column count (1 or 2)", () => {
 // 2. Preview open: two columns side by side inside the left panel
 // ---------------------------------------------------------------------------
 
-test("preview-open row is two explicit columns, never implicit tracks", () => {
-  const style = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge: 27, preview: true });
-  assert.equal(style.gridTemplateColumns, "repeat(2, minmax(0, 1fr))");
-  assert.equal(style.columnGap, "12px");
-  assert.equal(style.rowGap, "12px");
+test("preview-open row is two explicit columns, ordinary gap, never implicit tracks", () => {
+  // Preview narrows to ONE screen: plain equal columns and the ordinary
+  // resolved gap, no hinge gutter (a zero or non-zero hinge is irrelevant).
+  for (const hinge of [0, 27, 54]) {
+    const style = duoFeedGridStyle({ leftWidth: 537, rightWidth: 537, hinge, preview: true });
+    assert.equal(style.gridTemplateColumns, "repeat(2, minmax(0, 1fr))");
+    assert.equal(style.columnGap, "12px");
+    assert.equal(style.rowGap, "12px");
+  }
   // The per-cell style must NOT name a column: emitting 4/5 would grow
   // implicit tracks and stack the cards again.
   const cell = duoFeedCellStyle(0, { dualScreen: true, preview: true });
@@ -216,6 +290,9 @@ test("dualPanelWidths splits the layout viewport, measured segments win", () => 
   // Surface Duo 2: overlay scrollbar, innerWidth == clientWidth == 1101.
   const duo = dualPanelWidths({ viewport: 1101, gap: 27 });
   assert.deepEqual(duo, { gap: 27, leftWidth: 537, rightWidth: 537, measured: false });
+  // An explicit zero hinge splits the viewport into two full halves / seams.
+  const zero = dualPanelWidths({ viewport: 1101, gap: 0 });
+  assert.deepEqual(zero, { gap: 0, leftWidth: 550, rightWidth: 551, measured: false });
   // A measured segment pair wins outright, hinge included, asymmetric.
   const seg = dualPanelWidths({
     viewport: 1101,

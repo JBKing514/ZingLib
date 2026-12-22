@@ -45,18 +45,18 @@ const duoPerPanelOf = (perPanel) => {
 export const DUO_FEED_MAX_PER_PANEL = 2;
 
 /**
- * Which grid column each card lands in. With the default two cards per panel
- * (`4n+1 -> 1, 4n+2 -> 2, 4n+3 -> 4, 4n+4 -> 5` -- track 3 is the hinge slot)
- * the mapping is the historic one, period 4. With ONE card per panel the row
- * is `left card, hinge, right card` (`2n+1 -> 1, 2n+2 -> 3`), period 2.
+ * Which grid column each card lands in. The track list alternates card and
+ * gutter tracks (`card, gap, card, central gap, card, gap, card`), so every
+ * card track is an odd column: `[1, 3, 5, 7]` for two per panel and `[1, 3]`
+ * for one per panel, period `2 * perPanel`. The gutters are explicit tracks
+ * (zero column-gap) so the central gap can be exactly the ordinary gap plus
+ * the effective hinge rather than twice the ordinary gap around a hinge track.
  */
 export function duoFeedColumn(index, perPanel = DUO_FEED_DEFAULT_PER_PANEL) {
   const n = Math.max(0, Math.floor(Number(index) || 0));
   const pp = duoPerPanelOf(perPanel);
   const k = n % (pp * 2);
-  // Positions before the hinge land on tracks 1..pp; positions after it skip
-  // the hinge track (pp + 1) and land on pp + 2 .. 2*pp + 1.
-  return k < pp ? k + 1 : k + 2;
+  return 2 * k + 1;
 }
 
 /** Which grid ROW each card lands in: one painted row per `2 * perPanel` cards. */
@@ -93,25 +93,28 @@ export function duoFeedCellStyle(index, { dualScreen = false, preview = false, p
 }
 
 /**
- * Row-level grid style: the five tracks (two left cards, hinge, two right
- * cards) plus the explicit gaps.
+ * Row-level grid style: card tracks with explicit gutter tracks on both sides
+ * of the seam (zero CSS column-gap), so the spacing between the two centre
+ * cards is exactly the ordinary card gap plus the effective hinge width.
  *
- * Track math: each panel's content width is `panelWidth - inset`, and the two
- * cards inside share it with two gaps (one between the cards, one at the
- * hinge edge), so a card track is `(panelWidth - inset - 2 * gap) / 2`.
- * Summed up the row is exact for symmetric and asymmetric panels alike:
+ * Track math: each panel gives `gap / 2` clearance at the hinge edge plus
+ * `gap` between its own cards. The left/right card tracks therefore are
+ * `(panelWidth - inset - (pp - 1) * gap - gap / 2) / pp`, and the central
+ * gutter track is `hinge + gap`. Summed up the row is exact for symmetric and
+ * asymmetric panels alike at every hinge width (including 0):
  *
- *     2*tL + 2*tR + hinge + 4*gap == clientWidth - 2 * inset
+ *   pp*tL + (pp-1)*g + (hinge + g) + pp*tR + (pp-1)*g
+ *     == panelLeft + panelRight + hinge - 2*inset
  *
  * so the grid always fills the container and never wraps. The inline style
  * this returns beats `.v-row`'s flex/gap regardless of Vuetify's defaults.
+ * Eliminating the old hinge-track-plus-uniform-gap model removes the two
+ * ordinary gaps flanking a zero-width hinge track (the historic extra gap).
  *
  * ZING-24 generalized it: `perPanel` (1-2) drives how many card tracks each
  * panel gets -- `pp` tracks per panel instead of two -- and `previewColumns`
- * (1-2) drives the preview-open single-panel row. The defaults reproduce the
- * historic five-track geometry exactly; the identity above becomes
- * `pp*tL + hinge + pp*tR + 2*pp*gap == panelLeft + panelRight - 2*inset`,
- * which the `pp = 2` case already proved.
+ * (1-2) drives the preview-open single-panel row. The preview row is one panel
+ * with a plain `gap`, no hinge gutter (the pane is one screen).
  */
 export function duoFeedGridStyle({
   leftWidth = 0, rightWidth = 0, hinge = 27,
@@ -132,13 +135,25 @@ export function duoFeedGridStyle({
     };
   }
   const pp = duoPerPanelOf(perPanel);
-  const leftTrack = Math.max(0, (Number(leftWidth) - inset - pp * g) / pp);
-  const rightTrack = Math.max(0, (Number(rightWidth) - inset - pp * g) / pp);
-  const left = Array.from({ length: pp }, () => `${leftTrack}px`).join(" ");
-  const right = Array.from({ length: pp }, () => `${rightTrack}px`).join(" ");
+  const h = Math.max(0, Number(hinge) || 0);
+  const insetN = Math.max(0, Number(inset) || 0);
+  const leftTrack = Math.max(0, (Number(leftWidth) - insetN - (pp - 1) * g - g / 2) / pp);
+  const rightTrack = Math.max(0, (Number(rightWidth) - insetN - (pp - 1) * g - g / 2) / pp);
+  const tracks = [];
+  for (let i = 0; i < pp; i += 1) {
+    if (i > 0) tracks.push(`${g}px`);
+    tracks.push(`${leftTrack}px`);
+  }
+  // One central gutter track spanning the physical hinge PLUS the ordinary
+  // card gap -- no CSS column-gap, so it is painted exactly once.
+  tracks.push(`${h + g}px`);
+  for (let i = 0; i < pp; i += 1) {
+    if (i > 0) tracks.push(`${g}px`);
+    tracks.push(`${rightTrack}px`);
+  }
   return {
-    gridTemplateColumns: `${left} ${Number(hinge)}px ${right}`,
-    columnGap: `${g}px`,
+    gridTemplateColumns: tracks.join(" "),
+    columnGap: "0px",
     rowGap: `${g}px`,
   };
 }

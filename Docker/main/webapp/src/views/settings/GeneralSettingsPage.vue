@@ -223,11 +223,12 @@
          (dual pane) joins the row, and under Auto a live caption states what
          the resolution actually is -- the cards' sub-labels cannot say that. -->
     <div class="text-body-2 font-weight-medium mb-2">{{ t('settings.interaction.preview_ui_mode') }}</div>
-    <!-- ZING-47 user round 3 / ZING-48: this row carries its own modifier --
-         under an occluding band the five cards stay on ONE line (the hinge band
-         becomes the grid track between card three and four), and with NO band
-         they shrink-to-fit on one line instead of stacking. Every other
-         setting row keeps the plain compact row. -->
+    <!-- ZING-47 user round 3 / ZING-48 / ZING-51: this row carries its own
+         modifier -- with NO non-zero effective hinge the five cards stay in the
+         continuous responsive layout; under a band all five options stay on
+         the settings side and wrap / shrink by the available width (never
+         splitting card three/four across the gap). Every other setting row
+         keeps the plain compact row. -->
     <div class="vo-card-row vo-card-row--five vo-card-row--template" role="radiogroup" :aria-label="t('settings.interaction.preview_ui_mode')">
       <VisualOptionCard
         v-for="opt in uiTemplateCards"
@@ -276,7 +277,8 @@
     <div class="text-body-2 text-medium-emphasis mb-3">{{ t('settings.feed_grid.hint') }}</div>
     <!-- ZING-34: the preset select became five schematic density cards
          sharing the popover's illustration language (the popover renders the
-         SAME cards in its pocket variant). The columns / gap fine-tune
+         SAME cards in its pocket variant); under a band all five stay on the
+         settings side too (ZING-51). The columns / gap fine-tune
          selects collapse into a smooth zone that opens ONLY under a custom
          scheme -- and the open state is DERIVED from the linked preference
          record, never from the popover's session flag (which a panel close

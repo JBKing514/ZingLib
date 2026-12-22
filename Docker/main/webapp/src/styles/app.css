@@ -893,25 +893,9 @@ html.duo-occluded .settings-safe .v-row > .v-col {
   padding: 0 !important;
 }
 
-/* The five-card rows are the ONE content that must still span both screens
-   under a band (left-3 + right-2): the CARD carrying one escapes the wrapper
-   with a negative inline margin of exactly the right screen plus the band, so
-   the card spans [24, vw-24] like every other page-level block and the row
-   fills its content box [40, vw-40] with the 40px margins on both sides.
-   (Escaping on the row alone did not paint: the card's own box clips its
-   overflow, so the right segment vanished outside the capped card.) */
-html.duo-occluded .settings-safe .v-card:has(.vo-card-row--five) {
-  margin-right: calc(-1 * (var(--hinge-gap, 27px) + var(--hinge-right-width, 50%)));
-}
-
-/* AB round: the escaped card spans both screens for the five-card row, but
-   its OTHER content (section hints, the handedness row, the density hint, the
-   custom zone) must not ride along to the right screen -- every direct child
-   that does not contain the five-card row is capped back to the left screen's
-   content width [40, L-40], the same 40px margins as the wrapper. */
-html.duo-occluded .settings-safe .v-card:has(.vo-card-row--five) > :not(.vo-card-row--five):not(:has(.vo-card-row--five)) {
-  max-width: calc(var(--hinge-left-width, 50%) - var(--v-layout-left, 0px) - 80px);
-}
+/* ZING-51: no five-card escape lives on the card any more -- every option
+   card stays inside `.settings-safe` on the same side as the rest of the
+   settings content (the row wraps / shrinks within that side's width). */
 
 /* Vuetify internals the wrapper alone cannot tame: nowrap labels and chips
    overflow their own column, so under a band they wrap / ellipsize inside
@@ -1127,8 +1111,9 @@ html.duo-occluded .tag-explore-shell-phone--right > * {
    repetitions, which collapsed every track back to 132px and wrapped the fifth
    card. Below the phone breakpoint the row goes back to the plain wrapping
    flex language (two cards per line, no horizontal overflow -- the ZING-34
-   contract), and under an occluding band the hinged 3+2 grid below replaces
-   these columns outright. */
+   contract); with a non-zero effective hinge the rules below wrap/shrink the
+   same options inside the settings side instead of splitting them across the
+   band (ZING-51). */
 .vo-card-row--five {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 132px));
@@ -1154,38 +1139,29 @@ html.duo-occluded .tag-explore-shell-phone--right > * {
   justify-self: stretch;
 }
 
-/* Under a band the five-card rows keep their single line AND put the seam
-    into a gap: three cards on the left screen, the band as a grid track, then
-    two on the right screen (ZING-47 user round 3, re-based on the occlusion
-    geometry so a manual tablet pick on a Duo avoids it too). The card tracks
-   are min(132px, the segment fit): narrow panes scale the cards down instead
-   of wrapping or pressing them onto the hinge. Review round: the free space
-   is split by a single `1fr` slack between the band and the right segment so
-   the right pair hugs the right content edge; the outer margins stay 40px on
-   both sides while the two seam gaps need not be equal (issue acceptance).
-   The -88 constant leaves 40px content inset + 28px seam clearance per side
-   when the segment fit shrinks the tracks below 132px (900/27: 8px -> 28px),
-   so narrow panes never press the cards onto the band. */
+/* ZING-51: under a non-zero band the five-card rows (UI template and grid
+    density) no longer span both screens. Every option stays on the settings
+    side -- the same side as all other settings content -- and lays out by the
+    available width with compact flex wrapping: full 132px cards wrap onto
+    multiple lines, and a narrower side shrinks them (max-width 100%) so they
+    never overflow or press onto the hinge. The pocket popover row keeps its
+    own five-across grid (the :not guard). With a zero effective hinge this
+    rule is inactive and the base continuous responsive row owns the layout. */
 html.duo-occluded .vo-card-row--five:not(.vo-card-row--pocket) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: stretch;
   max-width: none;
-  grid-template-columns:
-    repeat(3, min(132px, calc((var(--hinge-left-width, 50%) - var(--v-layout-left, 0px) - 88px) / 3)))
-    var(--hinge-gap, 27px)
-    minmax(0, 1fr)
-    repeat(2, min(132px, calc((var(--hinge-right-width, 50%) - 88px) / 2)))
+  gap: 10px;
 }
 
-/* Cards 1-3 auto-place into tracks 1-3; the band is track 4; the 1fr slack
-   track (5) sits BETWEEN the band and the right segment so cards 4-5 -- placed
-   explicitly into tracks 6-7 -- hug the right screen's edge and the outer
-   margins stay at 40px on both sides (review round: the slack used to sit
-   after the right segment and left the 40/16 margin asymmetry). */
-html.duo-occluded .vo-card-row--five:not(.vo-card-row--pocket) > :nth-child(4) {
-  grid-column: 6;
-}
-
-html.duo-occluded .vo-card-row--five:not(.vo-card-row--pocket) > :nth-child(5) {
-  grid-column: 7;
+html.duo-occluded .vo-card-row--five:not(.vo-card-row--pocket) .vo-card--full {
+  flex: 0 1 auto;
+  width: 132px;
+  max-width: 100%;
+  justify-self: auto;
+  box-sizing: border-box;
 }
 
 /* Rows of four or fewer cards (handedness, theme modes) and the palette grid

@@ -234,14 +234,15 @@ test("the duo folds to at most two cards per panel, preview halves the count", (
   assert.equal(presetDuo.columns, 4, "the compact preset still folds to 2 per panel on the duo");
 });
 
-test("the duo cell style pins cards to the per-panel tracks the resolver chose", () => {
-  // Two per panel (the historic mapping): tracks 1, 2, [hinge], 4, 5.
+test("the duo cell style pins cards to the explicit odd card tracks the resolver chose", () => {
+  // ZING-51: the grid uses explicit card/gutter tracks (zero column-gap), so
+  // cards land on columns 1, 3, 5, 7 -- period 4, four cards per row.
   for (let i = 0; i < 8; i += 1) {
     const cell = duoFeedCellStyle(i, { dualScreen: true, perPanel: 2 });
-    assert.equal(cell.gridColumn, String([1, 2, 4, 5][i % 4]));
+    assert.equal(cell.gridColumn, String([1, 3, 5, 7][i % 4]));
     assert.equal(cell.gridRow, String(Math.floor(i / 4) + 1));
   }
-  // One per panel: left card, hinge, right card -- tracks 1 and 3, period 2.
+  // One per panel: left card, gutter, right card -- tracks 1 and 3, period 2.
   for (let i = 0; i < 6; i += 1) {
     const cell = duoFeedCellStyle(i, { dualScreen: true, perPanel: 1 });
     assert.equal(cell.gridColumn, String(i % 2 === 0 ? 1 : 3), `index ${i} column`);
@@ -436,6 +437,19 @@ test("the row-gap estimate and the layout key follow the resolved gap", () => {
   assert.notEqual(keyAutoCover, keyAdaptiveCover, "the cover mode separates same cols/gap signatures");
   assert.notEqual(runKey({ feedGridDense: true }), keyAutoCover, "the dense flip separates signatures");
   assert.notEqual(runKey({ _feedSidebarRailOn: () => true }), keyAutoCover, "the rail collapse separates signatures");
+  // ZING-51: the effective hinge width is a synchronous duo row-height
+  // dimension -- a same-window 0 -> 27 -> 54 -> 0 switch must change the key
+  // so the measured row-height cache never reuses another hinge's stride.
+  const keyH0 = runKey({ dualScreenActive: true, duoEffectiveHingePx: 0 });
+  const keyH27 = runKey({ dualScreenActive: true, duoEffectiveHingePx: 27 });
+  const keyH54 = runKey({ dualScreenActive: true, duoEffectiveHingePx: 54 });
+  assert.match(keyH0, /\|h0$/, "zero hinge key carries h0");
+  assert.match(keyH27, /\|h27$/, "27 hinge key carries h27");
+  assert.match(keyH54, /\|h54$/, "54 hinge key carries h54");
+  assert.notEqual(keyH0, keyH27);
+  assert.notEqual(keyH27, keyH54);
+  assert.equal(runKey({ dualScreenActive: true, duoEffectiveHingePx: 0 }), keyH0, "back to zero restores the same signature");
+  assert.ok(!keyA.includes("|h"), "a non-duo signature carries no hinge token");
 });
 
 test("both grid branches render the CSS Grid container with the resolved style", () => {

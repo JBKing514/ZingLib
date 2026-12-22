@@ -110,6 +110,7 @@ window.__z48 = {
     const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
     return {
       vw: de.clientWidth,
+      vh: de.clientHeight,
       iw: window.innerWidth,
       gap: num(cs.getPropertyValue("--hinge-gap")),
       L: num(cs.getPropertyValue("--hinge-left-width")),
@@ -125,10 +126,16 @@ window.__z48 = {
   rects(sel) {
     return Array.from(document.querySelectorAll(sel)).map((el) => {
       const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const row = el.closest ? el.closest(".vo-card-row--five") : null;
       return {
         txt: (el.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 16),
         l: +r.left.toFixed(1), r: +r.right.toFixed(1),
         t: +r.top.toFixed(1), b: +r.bottom.toFixed(1),
+        // ZING-51 AB: group + visibility metadata for the five-card rows so a
+        // hidden option or a missing group cannot silently pass a measurement.
+        rowGroup: row ? (row.classList.contains("vo-card-row--template") ? "template" : "density") : "",
+        hidden: cs.display === "none" || cs.visibility === "hidden",
       };
     }).filter((r) => r.r > r.l || r.b > r.t);
   },
@@ -289,6 +296,36 @@ window.__z48 = {
       snack: [...document.querySelectorAll(".v-snackbar")]
         .map((el) => (el.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 140))
         .filter(Boolean),
+    };
+  },
+  // ZING-51: measured gallery grid geometry -- grid box + computed gaps plus
+  // every cell rect so the centre-card edge gap can be checked against the
+  // ordinary gap plus the effective hinge.
+  feedGrid() {
+    const grid = document.querySelector(".feed-grid");
+    if (!grid) return null;
+    const cs = getComputedStyle(grid);
+    const gr = grid.getBoundingClientRect();
+    // ZING-51 AB: a hidden or zero-size grid is a missing measurement, never a
+    // silent skip (display none / visibility hidden / collapsed box).
+    if (grid.hidden || cs.display === "none" || cs.visibility === "hidden" || gr.width < 1 || gr.height < 1) return null;
+    const cells = [];
+    for (const el of grid.querySelectorAll(".feed-grid-cell")) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 0.5 || r.height < 0.5) continue;
+      cells.push({
+        txt: (el.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 16),
+        l: +r.left.toFixed(1), r: +r.right.toFixed(1), t: +r.top.toFixed(1), b: +r.bottom.toFixed(1),
+        col: el.style.gridColumn || "", row: el.style.gridRow || "",
+      });
+    }
+    return {
+      grid: {
+        l: +gr.left.toFixed(1), r: +gr.right.toFixed(1), w: +gr.width.toFixed(1),
+        clientW: grid.clientWidth, scrollW: grid.scrollWidth,
+        columnGap: cs.columnGap, rowGap: cs.rowGap, template: cs.gridTemplateColumns,
+      },
+      cells,
     };
   },
 };
@@ -553,7 +590,8 @@ const pagesFor = (name, query, lang, opts = {}) => ({
   name,
   vw: opts.vw || 1101, vh: opts.vh || 588, dpr: 2.5, touch: true,
   query, lang, segments: opts.segments || null,
-  steps: SETTINGS_PAGES.flatMap((p) => {
+  steps: [
+    ...SETTINGS_PAGES.flatMap((p) => {
     const steps = [
       { nav: `/#/settings/${p}`, settle: 400 },
       {
@@ -563,6 +601,7 @@ const pagesFor = (name, query, lang, opts = {}) => ({
           fieldValues: "__values__",
           tabs: ".settings-tabs .v-tab",
           tabsWrapper: ".settings-tabs",
+          ...(p === "general" ? { five: ".vo-card-row--five .vo-card" } : {}),
         },
         label: p,
       },
@@ -576,7 +615,9 @@ const pagesFor = (name, query, lang, opts = {}) => ({
     }
     if (opts.shot && p === "general") steps.push({ shot: "general" });
     return steps;
-  }),
+    }),
+    ...(opts.fiveHits ? fiveHitSteps(name, true, Boolean(opts.fiveShots)) : []),
+  ],
 });
 
 // ZING-50 AB round: desktop (>Vuetify mobile breakpoint) with a PERMANENT
@@ -593,6 +634,37 @@ const SIDEBAR_TOGGLE_RAIL = `(() => {
   const btn = [...document.querySelectorAll(".app-sidebar-drawer .v-btn")]
     .find((b) => b.querySelector(".mdi-chevron-left, .mdi-chevron-right"));
   btn?.click();
+})(); void 0;`;
+// ZING-51: change the hinge calibration override in the SAME window and let the
+// existing resize listener re-run the shared probe (0 -> 27 -> 54 -> 0).
+const SET_HINGE = (value) => `(() => {
+  const u = new URL(location.href);
+  u.searchParams.set("duo_hinge", ${JSON.stringify(String(value))});
+  history.replaceState(null, "", u.toString());
+  window.dispatchEvent(new Event("resize"));
+})(); void 0;`;
+// ZING-51: hit-check the first and last option card of both five-card rows.
+const fiveHitSteps = (label, navGeneral = false, shots = false) => [
+  ...(navGeneral ? [{ nav: "/#/settings/general", settle: 400 }] : []),
+  { eval: SIDEBAR_SCROLL_TO(".vo-card-row--template"), settle: 250 },
+  { measure: { five: ".vo-card-row--template .vo-card" },
+    hit: {
+      firstTemplate: ".vo-card-row--template .vo-card:first-child",
+      lastTemplate: ".vo-card-row--template .vo-card:last-child",
+    }, label: `${label}-template` },
+  ...(shots ? [{ shot: "five-template-row" }] : []),
+  { eval: SIDEBAR_SCROLL_TO(".vo-card-row--five:not(.vo-card-row--template)"), settle: 250 },
+  { measure: { five: ".vo-card-row--five:not(.vo-card-row--template) .vo-card" },
+    hit: {
+      firstDensity: ".vo-card-row--five:not(.vo-card-row--template) .vo-card:first-child",
+      lastDensity: ".vo-card-row--five:not(.vo-card-row--template) .vo-card:last-child",
+    }, label: `${label}-density` },
+  ...(shots ? [{ shot: "five-density-row" }] : []),
+];
+const SIDEBAR_HOME_SELECT = (text) => `(() => {
+  const item = [...document.querySelectorAll(".app-sidebar-drawer .v-list-item")]
+    .find((el) => (el.textContent || "").includes(${JSON.stringify(text)}));
+  item?.click();
 })(); void 0;`;
 const sidebarMeasureSteps = (label, layoutLeft, shotTemplate = null, shotDensity = null) => {
   const steps = [
@@ -644,15 +716,15 @@ const SCENARIOS = [
     combos: [[1, "left"], [2, "left"], [3, "left"], [4, "left"], [1, "right"], [2, "right"], [3, "right"], [4, "right"]],
     steps: [],
   },
-  pagesFor("pages-1101-27-zh", "?duo_hinge=27", "zh", { shot: true, deepSearch: true }),
+  pagesFor("pages-1101-27-zh", "?duo_hinge=27", "zh", { shot: true, deepSearch: true, fiveHits: true, fiveShots: true }),
   pagesFor("pages-1101-27-en", "?duo_hinge=27", "en", { deepSearch: true }),
   pagesFor("pages-1101-54-zh", "?duo_hinge=54", "zh"),
   pagesFor("pages-1101-54-en", "?duo_hinge=54", "en"),
-  pagesFor("pages-900-27-zh", "?duo_hinge=27", "zh", { vw: 900, vh: 588 }),
+  pagesFor("pages-900-27-zh", "?duo_hinge=27", "zh", { vw: 900, vh: 588, fiveHits: true }),
   pagesFor("pages-900-27-en", "?duo_hinge=27", "en", { vw: 900, vh: 588 }),
-  pagesFor("pages-asym-zh", "", "zh", { segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }], shot: true, deepSearch: true }),
+  pagesFor("pages-asym-zh", "", "zh", { segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }], shot: true, deepSearch: true, fiveHits: true, fiveShots: true }),
   pagesFor("pages-asym-en", "", "en", { segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }] }),
-  pagesFor("pages-900-54-zh", "?duo_hinge=54", "zh", { vw: 900, vh: 588 }),
+  pagesFor("pages-900-54-zh", "?duo_hinge=54", "zh", { vw: 900, vh: 588, fiveHits: true }),
   pagesFor("pages-normal-tablet-1101-zh", "", "zh"),
   {
     // AB round: desktop above Vuetify's mobile breakpoint with a permanent
@@ -717,8 +789,165 @@ const SCENARIOS = [
     query: "?duo_hinge=27", route: "/#/settings/general", lang: "zh", tmpl: 2, hand: "left",
     steps: [
       { measure: { tabs: ".settings-tabs .v-tab", tabsWrapper: ".settings-tabs", five: ".vo-card-row--five .vo-card", palette: ".palette-card", controls: ".settings-body .v-field, .settings-body button, .settings-body .v-slider" }, label: "general" },
-      { eval: `document.querySelector(".vo-card-row--five")?.scrollIntoView({ block: "center" }); void 0;`, settle: 500 },
-      { shot: "general" },
+      ...fiveHitSteps("settings-1101-27", false, true),
+    ],
+  },
+  // ZING-51: long-press card picker geometry stays on the pressed card's panel
+  // at the non-zero hinge (pressed left card opens on left screen, pressed right
+  // card on right screen; the picker row still covers the same four cards).
+  {
+    name: "dashboard-longpress-hinge",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo=1&duo_hinge=27", route: "/#/dashboard", lang: "zh", mockFeed: 16,
+    expectActive: true, rootOverflowCheck: true,
+    steps: [
+      { waitFor: ".feed-grid-cell", label: "feed" },
+      { touchHold: ".feed-grid-cell:nth-child(2) .home-card", holdMs: 635 },
+      { waitFor: ".longpress-picker-host", label: "longpress-picker-left" },
+      { measure: { lpCard: ".longpress-picker-card", lpItems: ".longpress-picker-item" },
+        hitAll: { lpItemsHit: ".longpress-picker-item" }, label: "longpress-picker-left", side: "left" },
+      { shot: "longpress-picker-left" },
+      { touchCancel: true, settle: 200 },
+      { click: ".longpress-picker-backdrop", settle: 550 },
+      { assertEval: `!document.querySelector(".longpress-picker-host")`, label: "longpress-left-closed" },
+      { touchHold: ".feed-grid-cell:nth-child(4) .home-card", holdMs: 635 },
+      { waitFor: ".longpress-picker-host", label: "longpress-picker-right" },
+      { measure: { lpCard: ".longpress-picker-card", lpItems: ".longpress-picker-item" },
+        hitAll: { lpItemsHit: ".longpress-picker-item" }, label: "longpress-picker-right", side: "right" },
+      { touchCancel: true, settle: 200 },
+      { click: ".longpress-picker-backdrop", settle: 550 },
+      { assertEval: `!document.querySelector(".longpress-picker-host")`, label: "longpress-right-closed" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "after-longpress" },
+    ],
+  },
+  // ZING-51: gallery grid centre spacing in ONE window across dynamic hinge
+  // changes 0 -> 27 -> 54 -> 0, a density switch (compact gap 8), and the
+  // preview-open/close ordinary gap. Deterministic mock fixtures sized for
+  // multiple full rows; PUT config intercepted, GET only.
+  {
+    name: "dashboard-feed-hinge-dynamic",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo=1&duo_hinge=0", route: "/#/dashboard", lang: "zh", mockFeed: 16,
+    expectActive: true, dynamicHinge: true, rootOverflowCheck: true,
+    steps: [
+      { waitFor: ".feed-grid-cell", label: "feed" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "hinge-0" },
+      { shot: "feed-h0" },
+      { eval: SET_HINGE(27), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, label: "hinge-27" },
+      { shot: "feed-h27" },
+      { eval: SET_HINGE(54), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, label: "hinge-54" },
+      { shot: "feed-h54" },
+      { eval: SET_HINGE(0), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, label: "hinge-0-return" },
+      { eval: SET_HINGE(27), settle: 550 },
+      { mouse: ".home-card", settle: 950 },
+      { waitFor: ".mobile-preview-fullscreen", label: "preview-open-default" },
+      { waitFor: ".feed-grid.duo-feed-left", label: "preview-grid-single-panel-default" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "preview-h27-default" },
+      { shot: "feed-preview-h27-default" },
+      { click: ".mobile-preview-toolbar .v-btn", settle: 1100 },
+      { assertEval: `!document.querySelector(".mobile-preview-fullscreen")`, label: "preview-default-closed" },
+      { click: ".home-display-btn", settle: 700 },
+      { click: ".vo-card-row--pocket .vo-card:nth-child(4)", settle: 700 },
+      { click: ".home-display-btn", settle: 600 },
+      { checkOverlays: 0, label: "display-closed" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "hinge-27-compact" },
+      { shot: "feed-h27-compact" },
+      { mouse: ".home-card", settle: 950 },
+      { waitFor: ".mobile-preview-fullscreen", label: "preview-open" },
+      { waitFor: ".feed-grid.duo-feed-left", label: "preview-grid-single-panel" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "preview-h27-compact" },
+      { shot: "feed-preview-h27-compact" },
+      { click: ".mobile-preview-toolbar .v-btn", settle: 1100 },
+      { assertEval: `!document.querySelector(".mobile-preview-fullscreen")`, label: "preview-closed" },
+      { eval: SET_HINGE(0), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, label: "closed-h0" },
+    ],
+  },
+  // ZING-51 AB: the virtual-grid one-card-per-panel positive case (explicit
+  // columns=2 folds to 1 card per panel: tracks 507 / 39 / 507 at hinge 27;
+  // the ordinary baseline is the resolved gap 12, never the centre gap). Two
+  // cards per row against the active virtual branch, then hinge 54 and 0 stay
+  // exact without any extra centre gutter.
+  {
+    name: "dashboard-feed-one-per-panel",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo=1&duo_hinge=27", route: "/#/dashboard", lang: "zh", mockFeed: 16,
+    expectActive: true, dynamicHinge: true, rootOverflowCheck: true,
+    steps: [
+      { waitFor: ".feed-grid-cell", label: "feed" },
+      { assertEval: `!!document.querySelector(".feed-virtual-window") && !!document.querySelector(".feed-grid .feed-grid-cell")`, label: "virtual-branch-active" },
+      { click: ".home-display-btn", settle: 700 },
+      { click: ".vo-card-row--pocket .vo-card:nth-child(5)", settle: 650 },
+      { click: ".feed-display-seg-row-six .feed-display-seg:nth-child(3)", settle: 650 },
+      { click: ".home-display-btn", settle: 500 },
+      { checkOverlays: 0, label: "display-closed" },
+      { waitFor: ".feed-grid-cell", label: "one-per-panel-feed" },
+      { measure: { feedGrid: "__feedGrid__" }, feedRowCards: 2, label: "one-per-panel-h27" },
+      { shot: "one-per-panel-h27" },
+      { eval: SET_HINGE(54), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, feedRowCards: 2, label: "one-per-panel-h54" },
+      { eval: SET_HINGE(0), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, feedRowCards: 2, label: "one-per-panel-h0" },
+      { assertEval: `!!document.querySelector(".feed-virtual-window") && !!document.querySelector(".feed-grid .feed-grid-cell")`, label: "virtual-branch-still-active" },
+    ],
+  },
+  // ZING-51: the paged feed branch uses the same inline grid geometry and has
+  // no hinge residue across 27 -> 0 -> 54 (non-virtual window).
+  {
+    name: "dashboard-feed-paged-hinge",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo=1&duo_hinge=27", route: "/#/dashboard", lang: "zh", mockFeed: 16,
+    expectActive: true, dynamicHinge: true, rootOverflowCheck: true,
+    steps: [
+      { patchConfig: { LOCAL_LIB_FEED_MODE: "paged" }, settle: 900 },
+      { nav: "/#/dashboard", settle: 800 },
+      { waitFor: ".feed-grid-cell", label: "paged-feed" },
+      { assertEval: `!document.querySelector(".feed-virtual-window")`, label: "paged-branch" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "paged-h27" },
+      { shot: "paged-h27" },
+      { eval: SET_HINGE(0), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, label: "paged-h0" },
+      { eval: SET_HINGE(54), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, label: "paged-h54" },
+    ],
+  },
+  // ZING-51: local favourite / history scopes reuse the same gallery grid --
+  // both keep every option card on track with the centre gap = gap + hinge.
+  {
+    name: "dashboard-scope-feed-hinge",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo=1&duo_hinge=27", route: "/#/dashboard", lang: "zh", mockFeed: 16,
+    expectActive: true, rootOverflowCheck: true,
+    steps: [
+      { waitFor: ".feed-grid-cell", label: "feed" },
+      { click: ".v-app-bar-nav-icon", settle: 500 },
+      { eval: SIDEBAR_HOME_SELECT("收藏"), settle: 950 },
+      { waitFor: ".feed-grid-cell", label: "favorite-feed" },
+      { assertEval: `[...document.querySelectorAll(".feed-grid-cell")].some((el) => (el.textContent || "").includes("Mock Favorite Gallery"))`, label: "favorite-tab" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "favorite-h27" },
+      { click: ".v-app-bar-nav-icon", settle: 500 },
+      { eval: SIDEBAR_HOME_SELECT("历史"), settle: 950 },
+      { waitFor: ".feed-grid-cell", label: "history-feed" },
+      { assertEval: `[...document.querySelectorAll(".feed-grid-cell")].some((el) => (el.textContent || "").includes("Mock History Gallery"))`, label: "history-tab" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "history-h27" },
+    ],
+  },
+  // ZING-51: unequal measured panels (450 / 624, 27 band) keep each panel's
+  // card tracks and the centre gap = ordinary + measured band.
+  {
+    name: "dashboard-feed-asym-hinge",
+    vw: 1101, vh: 588, dpr: 2.5, touch: true,
+    query: "?duo=1", route: "/#/dashboard", lang: "zh", mockFeed: 16,
+    segments: [{ left: 0, right: 450, width: 450 }, { left: 477, right: 1101, width: 624 }],
+    expectActive: true, rootOverflowCheck: true,
+    steps: [
+      { waitFor: ".feed-grid-cell", label: "feed" },
+      { measure: { feedGrid: "__feedGrid__" }, label: "asym-h27" },
+      { eval: SET_HINGE(0), settle: 550 },
+      { measure: { feedGrid: "__feedGrid__" }, label: "asym-measured-wins" },
     ],
   },
   {
@@ -2245,6 +2474,32 @@ function rowsOf(rects) {
   return Object.values(rows).map((rs) => [...rs].sort((a, b) => a.l - b.l));
 }
 
+// ZING-51: deterministic gallery fixtures for the geometry scenarios (the
+// shared DB fixture is never written; only GET responses are fulfilled).
+function mockFeedItems(count = 16, scope = "local") {
+  const label = scope === "favorite" ? "Favorite" : scope === "history" ? "History" : "Local";
+  return Array.from({ length: count }, (_, i) => ({
+    id: `work:mock-feed-${scope}-${i + 1}`,
+    source: "works",
+    source_kind: "local",
+    arcid: `mock-feed-${scope}-${i + 1}`,
+    title: `Mock ${label} Gallery ${String(i + 1).padStart(2, "0")}`,
+    official_title: `Mock ${label} Gallery ${String(i + 1).padStart(2, "0")}`,
+    user_title: "",
+    subtitle: "",
+    tags: ["category:manga"],
+    tags_translated: [],
+    link_url: "",
+    category: "manga",
+    thumb_url: "",
+    reader_url: "",
+    score: 0,
+    page_count: 12,
+    meta: { read_time: null, eh_posted: null, date_added: null, lastreadtime: null, rating: null },
+    raw: { rating: "", bookmark: 0 },
+  }));
+}
+
 // ---------------------------------------------------------------------------
 async function runScenario(sc, ctxId) {
   const log = { name: sc.name, checks: [], shots: [], failures: [] };
@@ -2325,6 +2580,19 @@ async function runScenario(sc, ctxId) {
       return;
     }
     const method = String(req.method || "GET").toUpperCase();
+    // ZING-51: deterministic read-only gallery fixtures (local / favorite /
+    // history all reuse the grid); no write reaches the database.
+    if (sc.mockFeed && method === "GET" && /\/api\/home\/(?:local|favorite|history)(?:\?|$)/.test(url.split("#")[0])) {
+      const scope = /\/favorite(?:\?|$)/.test(url) ? "favorite" : /\/history(?:\?|$)/.test(url) ? "history" : "local";
+      const items = mockFeedItems(Number(sc.mockFeed) || 16, scope);
+      await send("Fetch.fulfillRequest", {
+        requestId: params.requestId,
+        responseCode: 200,
+        responseHeaders: jsonHeaders,
+        body: Buffer.from(JSON.stringify({ items, total: items.length, has_more: false })).toString("base64"),
+      }, sid);
+      return;
+    }
     if (sc.setupWizard) {
       // ZING-49 wizard regression: simulate a first-run instance and the three
       // setup writes locally (nothing reaches the DB), so every wizard step --
@@ -2532,7 +2800,10 @@ async function runScenario(sc, ctxId) {
     if (sc.expectActive !== undefined && g.active !== Boolean(sc.expectActive)) {
       log.failures.push(`${sc.name}/${at}: active=${g.active} expected=${Boolean(sc.expectActive)}`);
     }
-    const hingeMatch = (sc.query || "").match(/duo_hinge=(\d+)/);
+    // ZING-51: the dynamic-hinge scenario rewrites the query in-place, so its
+    // expectation follows the live address rather than the initial sc.query.
+    const liveQuery = sc.dynamicHinge ? await evaluate(`location.search || ""`) : (sc.query || "");
+    const hingeMatch = liveQuery.match(/duo_hinge=(\d+)/);
     const override = hingeMatch ? Number(hingeMatch[1]) : null;
     const seg = sc.segments;
     const expectedOccluded = (seg || (override !== null && override > 0)) && !foldedState;
@@ -2676,8 +2947,15 @@ async function runScenario(sc, ctxId) {
     for (const [key, sel] of Object.entries(step.measure || {})) {
       if (sel === "__sliders__") out[key] = await evaluate(`window.__z48.sliders()`);
       else if (sel === "__values__") out[key] = await evaluate(`window.__z48.fieldValues()`);
-      else out[key] = await rects(sel);
+      else if (sel === "__feedGrid__") out[key] = await evaluate(`window.__z48.feedGrid()`);
+      else {
+        out[key] = await rects(sel);
+        // ZING-51 AB: declare the expected group shape / row width alongside
+        // the measurement so missing/hidden cards cannot pass.
+        if (key === "five") out.__fiveSelector = sel;
+      }
     }
+    if (step.feedRowCards !== undefined) out.__feedRowCards = Number(step.feedRowCards);
     for (const [key, sel] of Object.entries(step.hit || {})) out[`hit_${key}`] = await evaluate(`window.__z48.hit(${JSON.stringify(sel)})`);
     for (const [key, sel] of Object.entries(step.hitAll || {})) out[`hit_${key}`] = await evaluate(`window.__z48.hitAll(${JSON.stringify(sel)})`);
     for (const [key, sel] of Object.entries(step.hitScrollAll || {})) out[`hit_${key}`] = await evaluate(`window.__z48.hitAllScrolled(${JSON.stringify(sel)})`);
@@ -2885,6 +3163,25 @@ async function runScenario(sc, ctxId) {
     if (step.eval) { await evaluate(step.eval); await sleep(step.settle ?? 350); continue; }
     if (step.click) { await click(step.click, step.settle ?? 600); continue; }
     if (step.mouse) { await mouseClick(step.mouse, step.settle ?? 700); continue; }
+    if (step.touchHold) {
+      const centre = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(step.touchHold)});
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2];
+      })()`);
+      if (!Array.isArray(centre)) log.failures.push(`${sc.name}/${step.label || "touchHold"}: target missing`);
+      else {
+        await S("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: centre[0], y: centre[1], id: 1 }] });
+      }
+      await sleep(step.holdMs ?? 620);
+      continue;
+    }
+    if (step.touchCancel) {
+      await S("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+      await sleep(step.settle ?? 450);
+      continue;
+    }
     if (step.waitFor) {
       await waitFor(step.waitFor, `${sc.name}/${step.label || "waitFor"}`);
       continue;
@@ -3122,8 +3419,15 @@ async function runScenario(sc, ctxId) {
       await S("Input.dispatchMouseEvent", { type: "mouseMoved", x: (x0 + x1) / 2, y, button: "left", buttons: 1 });
       await S("Input.dispatchMouseEvent", { type: "mouseMoved", x: x1, y, button: "left", buttons: 1 });
       await S("Input.dispatchMouseEvent", { type: "mouseReleased", x: x1, y, button: "left", buttons: 0, clickCount: 1 });
-      await sleep(220);
-      const after = await evaluate(read);
+      // ZING-51 AB: the thumb's CSS transition (0.3s) and any responsive layout
+      // settle must finish before judging its endpoint; poll until it reaches
+      // the track edge (same assertion below) instead of a fixed 220ms sleep.
+      let after = null;
+      for (let wait = 0; wait < 20; wait += 1) {
+        after = await evaluate(read);
+        if (after?.thumb && after?.track && Math.abs(after.thumb.cx - after.track.r) <= 2.5) break;
+        await sleep(100);
+      }
       log.checks.push({
         at: `${sc.name}/${step.label}`,
         geom: await geom(),
@@ -3180,7 +3484,8 @@ function assertScenario(log, sc) {
     const wrapClips = Boolean(wrap && wrap.r <= seamL + 0.5);
     for (const [key, list] of Object.entries(c)) {
       if (!Array.isArray(list) || key === "geom" || key.startsWith("hit_") || key === "sliders" ||
-          key === "sliderSuite" || key === "sliderDeep" || key === "side" || key === "fieldValues") continue;
+          key === "sliderSuite" || key === "sliderDeep" || key === "side" || key === "fieldValues" ||
+          key === "feedGrid" || key === "five") continue;
       if (list.length === 0) {
         log.failures.push(`${log.name}/${c.at}: ${key} returned an EMPTY measurement`);
         continue;
@@ -3210,7 +3515,7 @@ function assertScenario(log, sc) {
       "leftDoublePage", "rightDoublePage",
       "endHint", "endBtn", "endRecs", "endRail", "endTitle", "endInline", "inlineHint", "inlineRecs", "inlineBtn",
       "continuousRetry",
-      "lpSheet", "lpReturn", "lpField", "lpButtons", "lpResults",
+      "lpSheet", "lpReturn", "lpField", "lpButtons", "lpResults", "lpCard", "lpItems",
       "previewModal", "previewCard", "previewActions", "previewButtons", "previewFields",
       "loginCard", "loginFields", "loginButtons", "loginAlerts", "loginLabels", "loginText",
       "wizardSafe", "wizardArrow", "wizardWelcome", "wizardTexts", "wizardFields", "wizardLabels", "wizardButtons", "wizardSwitches", "recoveryCodes",
@@ -3328,24 +3633,167 @@ function assertScenario(log, sc) {
         if (!(after.cx > before.cx)) log.failures.push(`${log.name}/${c.at}: wheel slider drag did not move thumb (${before.cx} -> ${after.cx})`);
       }
     }
-    // Five-card row shape + margins.
-    if (c.five && c.five.length) {
-      const lines = rowsOf(c.five);
-      if (g.occluded) {
-        for (const line of lines) {
-          const mid = seamL + g.gap / 2;
-          const left = line.filter((r) => (r.l + r.r) / 2 < mid);
-          const right = line.filter((r) => (r.l + r.r) / 2 >= mid);
-          if (left.length !== 3 || right.length !== 2) {
-            log.failures.push(`${log.name}/${c.at}: occluded line ${line.length} cards (${left.length}+${right.length}) expected 3+2`);
-            continue;
+    // ZING-51 AB: a declared feedGrid measurement must exist; missing, hidden
+    // or card-less grids all fail instead of being silently skipped (the
+    // previous `if (c.feedGrid)` guard dropped an explicit null measurement).
+    if (Object.prototype.hasOwnProperty.call(c, "feedGrid")) {
+      const fg = c.feedGrid;
+      const grid = fg && fg.grid;
+      const cells = fg && fg.cells;
+      if (!fg || !grid || !Array.isArray(cells) || cells.length === 0) {
+        log.failures.push(`${log.name}/${c.at}: feedGrid returned EMPTY/missing (grid hidden or no cards)`);
+      } else {
+        if (grid.scrollW > grid.clientW + 1) log.failures.push(`${log.name}/${c.at}: feed grid horizontal overflow scrollW=${grid.scrollW} > clientW=${grid.clientW}`);
+        for (const r of cells) {
+          if (r.l < grid.l - 0.75 || r.r > grid.r + 0.75) {
+            log.failures.push(`${log.name}/${c.at}: feed cell [${r.l},${r.r}] outside grid [${grid.l},${grid.r}]`);
           }
-          const g1 = seamL - left[2].r;
-          const g2 = right[0].l - seamR;
-          if (g1 < 20 || g2 < 20) log.failures.push(`${log.name}/${c.at}: seam gaps cramped ${g1}/${g2}`);
-          const expectedLeftMargin = 40 + Math.round(g.layoutLeft || 0);
-          if (Math.abs(left[0].l - expectedLeftMargin) > 2) log.failures.push(`${log.name}/${c.at}: left margin ${left[0].l} != ${expectedLeftMargin}`);
-          if (Math.abs(right[1].r - (g.vw - 40)) > 2) log.failures.push(`${log.name}/${c.at}: right margin ${right[1].r} != ${g.vw - 40}`);
+        }
+        const byTop = new Map();
+        for (const r of cells) {
+          const key = Math.round(r.t);
+          if (!byTop.has(key)) byTop.set(key, []);
+          byTop.get(key).push(r);
+        }
+        const rows = [...byTop.values()].map((rs) => [...rs].sort((a, b) => a.l - b.l));
+        const h = g.occluded ? g.gap : 0;
+        const normalGap = parseFloat(grid.rowGap);
+        if (process.env.MATRIX_DEBUG && rows[0]) {
+          const row = rows[0];
+          const pp = row.length / 2;
+          const ordinary = pp === 2 ? (row[1].l - row[0].r) : normalGap;
+          const centre = pp >= 1 ? (row[pp].l - row[pp - 1].r) : NaN;
+          console.log(`  [feed] ${log.name}/${c.at} hinge=${h} normal=${normalGap} perPanel=${pp} ordinary=${ordinary} centre=${centre} delta=${centre - ordinary} cards=${row.length} template=${grid.template}`);
+        }
+        if (!(normalGap >= 0 && normalGap <= 32)) {
+          log.failures.push(`${log.name}/${c.at}: feed grid row gap ${grid.rowGap} out of range`);
+        }
+        // ZING-51 AB: an explicitly declared row width (e.g. one-per-panel
+        // positive fixture) must hold for every rendered row.
+        const expectedRowCards = Number(c.__feedRowCards || 0);
+        if (expectedRowCards > 0) {
+          for (const row of rows) {
+            if (row.length !== expectedRowCards) {
+              log.failures.push(`${log.name}/${c.at}: feed row of ${row.length} cards expected ${expectedRowCards}`);
+            }
+          }
+        }
+        if (g.active && grid.columnGap === "0px" && h >= 0) {
+          // Multi-panel duo grid: explicit card/gutter tracks, zero column-gap.
+          for (const row of rows) {
+            if (row.length !== 4 && row.length !== 2) {
+              log.failures.push(`${log.name}/${c.at}: duo feed row of ${row.length} cards expected 4 (or 2) -- card count drifted`);
+              continue;
+            }
+            const pp = row.length / 2;
+            if (Math.abs(row[0].l - grid.l) > 1 || Math.abs(row[row.length - 1].r - grid.r) > 1) {
+              log.failures.push(`${log.name}/${c.at}: duo row does not fill the grid content box [${row[0].l},${row[row.length - 1].r}] vs [${grid.l},${grid.r}]`);
+            }
+            // ZING-51 AB: with ONE card per panel there is no same-panel pair
+            // to measure; the resolved ordinary gap (rowGap = 12) is the
+            // baseline, never the sole centre gap. Two per panel measure the
+            // real same-panel card gap instead.
+            const ordinary = pp === 2 ? (row[1].l - row[0].r) : normalGap;
+            const withinRight = pp === 2 ? (row[3].l - row[2].r) : normalGap;
+            const centre = row[pp].l - row[pp - 1].r;
+            if (pp === 2 && Math.abs(ordinary - normalGap) > 1) {
+              log.failures.push(`${log.name}/${c.at}: ordinary card gap ${ordinary} != resolved ${normalGap}`);
+            }
+            if (pp === 2 && Math.abs(withinRight - normalGap) > 1) {
+              log.failures.push(`${log.name}/${c.at}: ordinary right card gap ${withinRight} != resolved ${normalGap}`);
+            }
+            if (Math.abs(centre - (normalGap + h)) > 1) {
+              log.failures.push(`${log.name}/${c.at}: centre edge gap ${centre} != ordinary ${normalGap} + effective hinge ${h}`);
+            }
+            const delta = centre - ordinary;
+            if (Math.abs(delta - h) > 1) {
+              log.failures.push(`${log.name}/${c.at}: centre ${centre} - ordinary ${ordinary} = ${delta} != effective hinge ${h}`);
+            }
+            if (h === 0 && Math.abs(centre - ordinary) > 1) {
+              log.failures.push(`${log.name}/${c.at}: zero hinge has extra centre gap ${centre} vs ordinary ${ordinary}`);
+            }
+            if (h > 0) {
+              const splitL = g.L;
+              const splitR = g.L + h;
+              if (row[pp - 1].r > splitL + 0.75) log.failures.push(`${log.name}/${c.at}: left centre card right ${row[pp - 1].r} presses past left screen ${splitL}`);
+              if (row[pp].l < splitR - 0.75) log.failures.push(`${log.name}/${c.at}: right centre card left ${row[pp].l} presses past right screen ${splitR}`);
+            }
+          }
+        } else if (g.active && grid.columnGap !== "0px") {
+          // Preview open: one panel's plain equal columns, ordinary gap only.
+          // The browser resolves `repeat(N, minmax(0,1fr))` to explicit equal
+          // pixel tracks in computed style; count and equal-width check them.
+          const trackWidths = grid.template.split(" ").map((v) => parseFloat(v)).filter((v) => Number.isFinite(v));
+          const cols = trackWidths.length;
+          if (cols < 1 || cols > 2) {
+            log.failures.push(`${log.name}/${c.at}: preview grid columns ${cols} (${grid.template}) expected 1-2`);
+          }
+          if (cols > 1 && Math.max(...trackWidths) - Math.min(...trackWidths) > 1) {
+            log.failures.push(`${log.name}/${c.at}: preview tracks are not equal columns (${grid.template})`);
+          }
+          for (const row of rows) {
+            if (row.length < 1 || row.length > cols) {
+              log.failures.push(`${log.name}/${c.at}: preview row of ${row.length} cards exceeds ${cols} columns`);
+              continue;
+            }
+            for (let i = 1; i < row.length; i += 1) {
+              const gap = row[i].l - row[i - 1].r;
+              if (Math.abs(gap - normalGap) > 1) {
+                log.failures.push(`${log.name}/${c.at}: preview ordinary gap ${gap} != resolved ${normalGap}`);
+              }
+            }
+            if (h > 0 && g.occluded) {
+              // Preview feed sits wholly inside one panel; no card touches the band.
+              for (const r of row) {
+                const inside = (r.r <= seamL + 0.75) || (r.l >= seamR - 0.75);
+                if (!inside) log.failures.push(`${log.name}/${c.at}: preview card [${r.l},${r.r}] crosses band [${seamL},${seamR}]`);
+              }
+            }
+          }
+        }
+      }
+    }
+    // ZING-51: five-card settings rows (UI template + grid density). When a
+    // non-zero band occludes, ALL five options stay on the settings side
+    // (left screen) -- same side as every other setting -- wrapping/shrinking
+    // by the available width; nothing on the right screen, no overflow. With
+    // zero effective hinge the row keeps the original continuous responsive
+    // layout: one 5-card line with 10px gaps at desktop/tablet widths, compact
+    // <=2-per-line wrapping on phones. ZING-51 AB: an explicitly declared
+    // measurement must contain the full expected group(s): single-row
+    // measurements exactly 5 visible cards, the combined two-row selector
+    // exactly 5 template + 5 density cards; missing/hidden/cards-less all fail.
+    if (Object.prototype.hasOwnProperty.call(c, "five")) {
+      const sel = String(c.__fiveSelector || "");
+      const densityOnly = /:not\((?:\.vo-card-row--template|\.vo-card-row--pocket)\)/.test(sel);
+      const templateOnly = /vo-card-row--template/.test(sel) && !densityOnly;
+      const expectTemplate = !densityOnly;
+      const expectDensity = !templateOnly;
+      const allCards = Array.isArray(c.five) ? c.five : [];
+      const hiddenCount = allCards.filter((r) => r.hidden).length;
+      const cards = allCards.filter((r) => !r.hidden);
+      const tCount = cards.filter((r) => r.rowGroup === "template").length;
+      const dCount = cards.filter((r) => r.rowGroup === "density").length;
+      if (!Array.isArray(c.five) || allCards.length === 0) {
+        log.failures.push(`${log.name}/${c.at}: five returned an EMPTY/missing measurement`);
+      } else {
+        if (hiddenCount > 0) log.failures.push(`${log.name}/${c.at}: five-card measurement contains ${hiddenCount} hidden option(s)`);
+        if (expectTemplate && tCount !== 5) log.failures.push(`${log.name}/${c.at}: template five-card group has ${tCount} cards expected exactly 5`);
+        if (expectDensity && dCount !== 5) log.failures.push(`${log.name}/${c.at}: density five-card group has ${dCount} cards expected exactly 5`);
+        const unknown = cards.length - tCount - dCount;
+        if (unknown > 0) log.failures.push(`${log.name}/${c.at}: ${unknown} five-card option(s) outside template/density groups`);
+      }
+      const lines = rowsOf(cards);
+      if (g.occluded) {
+        for (const r of cards) {
+          if (r.r > seamL + 1) log.failures.push(`${log.name}/${c.at}: five-card option [${r.l},${r.r}] leaves settings side [0,${seamL}]`);
+          if (r.l < -0.5) log.failures.push(`${log.name}/${c.at}: five-card option [${r.l},${r.r}] has negative scroll overflow`);
+        }
+        if (g.scrollW > g.vw + 1) log.failures.push(`${log.name}/${c.at}: occluded settings overflow ${g.scrollW} > ${g.vw}`);
+        if (process.env.MATRIX_DEBUG) {
+          const minL = cards.length ? Math.min(...cards.map((r) => r.l)) : NaN;
+          const maxR = cards.length ? Math.max(...cards.map((r) => r.r)) : NaN;
+          console.log(`  [five] ${log.name}/${c.at} cards=${cards.length} groups=${tCount}+${dCount} hidden=${hiddenCount} lines=${lines.map((l) => l.length).join("+")} bounds=[${minL},${maxR}] settingsSide=[0,${seamL}] scrollW=${g.scrollW} clientW=${g.vw} layoutLeft=${g.layoutLeft}`);
         }
       } else if (g.vw < 600) {
         for (const line of lines) {

@@ -113,14 +113,15 @@ test("the dual-pane book projects the entire gallery and preview onto opposite p
   assert.match(book, /stroke-dasharray=/, "dashed fold");
 });
 
-test("ZING-48: the five-card rows shrink to ONE line without a band, hinge-grid with one", () => {
+test("ZING-48/ZING-51: the five-card rows stay continuous with no band and one-side wrapped under one", () => {
   const page = read("./src/views/settings/GeneralSettingsPage.vue");
   const css = read("./src/styles/app.css");
   // Both five-card rows (UI template AND grid density) carry the shared
-  // modifier: without an occluding band they are a shrink-to-fit auto-fill
-  // grid (five on one line at 700px; full 132px cards left-packed at 1101px
-  // zero-gap -- the old dual-pane grid left a 331px hole there), and under a
-  // band the hinge becomes the grid track between card three and four.
+  // modifier: without an occluding band the base continuous responsive grid
+  // owns the layout (five exact tracks capped at 132px, shrunk at 700px);
+  // with a non-zero effective hinge the row is NOT split across the seam and
+  // every option sits on the settings side, wrapping / shrinking by the
+  // available width instead.
   assert.match(page, /class="vo-card-row vo-card-row--five vo-card-row--template" role="radiogroup"/);
   assert.match(page, /class="vo-card-row vo-card-row--five" role="radiogroup" :aria-label="t\('settings\.feed_grid\.preset'\)"/);
   // Five exact tracks capped at the 132px card: five on ONE line at 700px
@@ -140,30 +141,30 @@ test("ZING-48: the five-card rows shrink to ONE line without a band, hinge-grid 
     css,
     /\.vo-card-row--five \.vo-card--full \{\s*\n\s*width: auto;\s*\n\s*max-width: 132px;\s*\n\s*justify-self: stretch;/,
   );
-  // Under a band: three cards on the left screen, the band as a grid track,
-  // two on the right screen; the card tracks scale down on narrow panes
-  // instead of wrapping or pressing onto the seam, and a 1fr spacer track
-  // hugs the two segments to their panels at every width. The gate is the
-  // OCCLUSION class, not the dual-pane one: a manual tablet pick on a Duo
-  // still avoids the band.
+  // ZING-51: under a non-zero band all five options stay on the settings side
+  // as a compact wrapping flex row -- no hinge grid track and no explicit
+  // right-segment columns. Narrow panes shrink a card below 132px (max-width
+  // 100%) instead of overflowing or crossing the seam; a pocket row is exempt.
   assert.match(
     css,
-    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) \{[\s\S]{0,500}?grid-template-columns:\s*\n\s*repeat\(3, min\(132px, calc\(\(var\(--hinge-left-width, 50%\) - var\(--v-layout-left, 0px\) - 88px\) \/ 3\)\)\)[\s\S]*?var\(--hinge-gap, 27px\)[\s\S]*?minmax\(0, 1fr\)[\s\S]*?repeat\(2, min\(132px, calc\(\(var\(--hinge-right-width, 50%\) - 88px\) \/ 2\)\)\)/,
-  );
-  // Auto-placement would drop card four into the hinge track: the right
-  // segment's columns are placed explicitly.
-  assert.match(
-    css,
-    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) > :nth-child\(4\) \{\s*\n\s*grid-column: 6;\s*\n\}/,
+    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) \{\s*\n\s*display: flex;\s*\n\s*flex-wrap: wrap;\s*\n\s*justify-content: flex-start;\s*\n\s*align-items: stretch;\s*\n\s*max-width: none;\s*\n\s*gap: 10px;\s*\n\}/,
   );
   assert.match(
     css,
-    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) > :nth-child\(5\) \{\s*\n\s*grid-column: 7;\s*\n\}/,
+    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) \.vo-card--full \{\s*\n\s*flex: 0 1 auto;\s*\n\s*width: 132px;\s*\n\s*max-width: 100%;/,
   );
-  // Review round: the per-page safe area is a CONTAINER cap (`.settings-safe`
-  // on every settings page), symmetric 40px margins; the five-card row is the
-  // one element escaping it with a negative inline margin so it still spans
-  // both screens.
+  assert.doesNotMatch(
+    css,
+    /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) \{[^}]*grid-template-columns/,
+    "no hinge grid track on the occluded five-card row",
+  );
+  assert.doesNotMatch(css, /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) > :nth-child\([45]\)/, "no explicit right-segment columns");
+  assert.doesNotMatch(css, /html\.duo-occluded \.vo-card-row--five:not\(\.vo-card-row--pocket\) \{[^}]*var\(--hinge-gap, 27px\)/, "no hinge track in the five-card row");
+  // Review round: the per-page safe area is a CONTAINER cap; ZING-51 removed
+  // the five-card card escape (the negative inline margin) and the child
+  // re-caps, so every option stays inside the same capped side as the rest of
+  // the settings content. No horizontal overflow on narrow sides or with the
+  // permanent sidebar.
   assert.match(
     css,
     /html\.duo-occluded \.settings-safe \{\s*\n(?:\s*\/\*[\s\S]*?\*\/\s*\n)?\s*max-width: calc\(var\(--hinge-left-width, 50%\) - var\(--v-layout-left, 0px\) - 48px\);\s*\n\}/,
@@ -176,10 +177,8 @@ test("ZING-48: the five-card rows shrink to ONE line without a band, hinge-grid 
     css,
     /html\.duo-occluded \.v-main \{\s*\n(?:\s*\/\*[\s\S]*?\*\/\s*\n)?\s*transition: none !important;\s*\n\}/,
   );
-  assert.match(
-    css,
-    /html\.duo-occluded \.settings-safe \.v-card:has\(\.vo-card-row--five\) \{\s*\n\s*margin-right: calc\(-1 \* \(var\(--hinge-gap, 27px\) \+ var\(--hinge-right-width, 50%\)\)\);\s*\n\}/,
-  );
+  assert.doesNotMatch(css, /html\.duo-occluded \.settings-safe \.v-card:has\(\.vo-card-row--five\)/, "the card no longer escapes the settings-safe cap");
+  assert.doesNotMatch(css, /html\.duo-occluded \.settings-safe \.v-card:has\(\.vo-card-row--five\) > :not\(/, "no child re-cap needed without an escaped card");
   // The internal overflow fixes: nowrap slider labels wrap, floating labels
   // and chips ellipsize / wrap inside their column.
   // AB round: the horizontal input's GRID AREAS allocate the label column at
@@ -192,11 +191,6 @@ test("ZING-48: the five-card rows shrink to ONE line without a band, hinge-grid 
   assert.match(
     css,
     /html\.duo-occluded \.settings-body \.v-slider \.v-slider__label \{\s*\n\s*flex: 1 0 100%;[\s\S]{0,120}?white-space: normal;/,
-  );
-  // The escaped card's NON-five content stays on the left screen.
-  assert.match(
-    css,
-    /html\.duo-occluded \.settings-safe \.v-card:has\(\.vo-card-row--five\) > :not\(\.vo-card-row--five\):not\(:has\(\.vo-card-row--five\)\) \{\s*\n\s*max-width: calc\(var\(--hinge-left-width, 50%\) - var\(--v-layout-left, 0px\) - 80px\);/,
   );
   // The phone presentation of TagExplore keeps its content on the hand's screen.
   assert.match(
@@ -213,6 +207,11 @@ test("ZING-48: the five-card rows shrink to ONE line without a band, hinge-grid 
   assert.match(css, /html\.duo-occluded \.settings-safe \.v-field--variant-outlined \.v-field-label \{[\s\S]{0,500}?position: absolute !important;[\s\S]{0,500}?bottom: calc\(100% \+ 2px\) !important;[\s\S]{0,400}?white-space: normal !important;/);
   assert.match(css, /html\.duo-occluded \.settings-body \.v-field-label \{\s*\n\s*max-width: 100% !important;[\s\S]{0,200}?white-space: normal !important;/);
   assert.match(css, /html\.duo-occluded \.settings-safe \.vo-card:not\(\.vo-card--pocket\) \.vo-card-title,[\s\S]{0,200}?\.vo-card-sub \{[\s\S]{0,200}?white-space: normal;/);
+  // ZING-51: zero effective hinge must not trigger any split/dock: the
+  // continuous base layout owns it (the avoidance rules are gated on the
+  // occlusion class, not the dual-pane interaction class).
+  assert.doesNotMatch(css, /html\.duo-active \.settings-safe \{\s*\n(?:\s*\/\*[\s\S]*?\*\/\s*\n)?\s*max-width:/, "no settings cap under duo-active without a band");
+  assert.doesNotMatch(css, /html\.duo-active \.occ-safe/, "no tools/XP dock split under duo-active without a band");
   assert.doesNotMatch(css, /html\.duo-active \.vo-card-row:not\(\.vo-card-row--pocket\) \{/, "no half-width wrap left on the dual-pane class");
   // The base row language is untouched for every other row.
   assert.match(css, /\.vo-card-row \{\s*\n\s*display: flex;/, "the base row language is untouched");

@@ -21,9 +21,13 @@ export const CHANGELOG_GROUP_KEYS = ["features", "improvements", "fixes"];
 export const CHANGELOG_RELEASES = [
   {
     version: "1.3.0-beta",
-    releasedAt: "2026-12-21",
+    releasedAt: "2026-12-23",
     groups: {
       features: [
+        {
+          zh: "通用双面板布局：新增「双面板」UI 模板，自动识别展开折叠屏并按真实左右屏宽排版，预览操作与快捷按钮随手性停靠，设置与弹窗避开物理铰链",
+          en: "Generalized dual-pane layout: new Dual-pane UI template with unfolded-foldable detection, real left/right panel widths, handedness-mirrored preview/quick actions and hinge-safe settings and overlays",
+        },
         {
           zh: "API Key 无状态访问体系：支持作用域权限、过期与吊销管理，OpenAPI 文档按稳定外部面与管理面分组并支持匿名访问开关",
           en: "Stateless API Key auth with scope gating, expiry and revocation; OpenAPI docs split into stable-external and management surfaces with an anonymous-access switch",
@@ -72,6 +76,10 @@ export const CHANGELOG_RELEASES = [
         },
       ],
       fixes: [
+        {
+          zh: "物理铰链遮挡避让：设置、阅读器、轮盘调校、工具箱、XP、登录/向导与全局弹层避开中缝；图库中央间距等于普通列距加实际铰链宽度（零宽连续），模板与网格密度选项收至设置同侧",
+          en: "Physical hinge avoidance across settings, reader/wheel tuning, tools, XP, login/wizard and global overlays; gallery centre spacing equals the ordinary gap plus the effective hinge (continuous at zero), with template/density options on the settings side",
+        },
         {
           zh: "API Key 与配置安全加固：API Key 哈希引入安装级随机盐，修复普通用户参数化自助路径误报 403、混合凭据身份隔离与密文解密失败清空回退配置",
           en: "Hardened API Key and config handling: per-installation key-hash salt, parameterised self-service routes no longer 403, mixed-credential isolation and intact fallback secrets",

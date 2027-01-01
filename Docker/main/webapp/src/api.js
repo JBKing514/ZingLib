@@ -629,3 +629,30 @@ export async function getProviderModels(baseUrl, apiKey = "") {
   const { data } = await api.post("/provider/models", { base_url: baseUrl || "", api_key: apiKey || "" });
   return data;
 }
+
+// --- ZING-9: API Keys -------------------------------------------------------
+// The plaintext key is returned by the create call exactly once; nothing else
+// in the app can recover it, so the panel keeps it only in a local ref until
+// the user dismisses it.
+
+export async function listApiKeys(params = {}) {
+  const { data } = await api.get("/api-keys", { params });
+  return data;
+}
+
+export async function createApiKey(payload = {}) {
+  const { data } = await api.post("/api-keys", payload);
+  return data;
+}
+
+export async function revokeApiKey(keyId, purge = false) {
+  const { data } = await api.delete(`/api-keys/${encodeURIComponent(keyId)}`, {
+    params: purge ? { purge: 1 } : {},
+  });
+  return data;
+}
+
+export async function getApiKeyScopes() {
+  const { data } = await api.get("/api-keys/scopes");
+  return data;
+}

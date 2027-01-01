@@ -69,6 +69,7 @@ BACKUP_TABLES = (
     "ui_meta",
     "user_interactions",
     "user_profiles",
+    "api_keys",
 )
 
 

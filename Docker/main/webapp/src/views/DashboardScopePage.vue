@@ -47,26 +47,24 @@
               </v-text-field>
 
                 <template v-if="!isMobile">
-                  <v-btn v-if="showsLocalSort" class="home-sort-btn" color="secondary" variant="tonal" icon="mdi-sort" rounded="lg" @click="openLocalSortDialog" />
-                  <v-btn class="home-filter-btn" :class="{ 'home-filter-wide': !showsLocalSort }" color="primary" variant="tonal" icon="mdi-filter-variant" rounded="lg" @click="homeFiltersOpen = true" />
+                  <v-btn v-if="showsLocalSort" class="home-tool-btn home-sort-btn" color="secondary" variant="tonal" icon="mdi-sort" @click="openLocalSortDialog" />
+                  <v-btn class="home-tool-btn home-filter-btn" :class="{ 'home-filter-wide': !showsLocalSort }" color="primary" variant="tonal" icon="mdi-filter-variant" @click="homeFiltersOpen = true" />
                 </template>
               <div v-if="isMobile" class="mobile-action-row">
                 <v-btn
                   v-if="homeTab === 'local_gallery' && !isLocalFolderMode()"
-                  class="mobile-action-btn"
+                  class="home-tool-btn mobile-action-btn home-sort-btn"
                   color="secondary"
                   variant="tonal"
                   icon="mdi-sort"
-                  rounded="lg"
                   :title="t('home.local.sort.open')"
                   @click="openLocalSortDialog"
                 />
                 <v-btn
-                  class="mobile-action-btn"
+                  class="home-tool-btn mobile-action-btn home-filter-btn"
                   color="primary"
                   variant="tonal"
                   icon="mdi-filter-variant"
-                  rounded="lg"
                   :title="t('home.filter.title')"
                   @click="homeFiltersOpen = true"
                 />
@@ -76,35 +74,29 @@
             </div>
 
             <!-- The library / favorites / history switch lives in the sidebar rail
-                 now; this row keeps only the view-mode control. -->
-            <div class="d-flex align-center justify-end flex-wrap ga-2 home-tab-row" :class="{ 'home-tab-row-mobile': isMobile }">
-              <v-btn-toggle
-                v-model="homeViewMode"
-                mandatory
-                variant="outlined"
-                density="compact"
-                rounded="lg"
-                color="primary"
-                class="home-view-toggle flex-shrink-0 bg-surface"
-              >
-                <v-btn value="wide" :title="t('home.view.wide')">
-                  <v-icon>mdi-view-grid-outline</v-icon>
-                </v-btn>
-                <v-btn value="compact" :title="t('home.view.compact')">
-                  <v-icon>mdi-view-module-outline</v-icon>
-                </v-btn>
-                <v-btn value="list" :title="t('home.view.list')">
-                  <v-icon>mdi-view-list-outline</v-icon>
-                </v-btn>
-              </v-btn-toggle>
-            </div>
+                 now. The row keeps the ONE merged display-settings entry
+                 (ZING-28): a grid-icon + chevron button opening a single panel
+                 with the three view-mode selection cards on top and the density
+                 segments below -- the old three-button toggle and the separate
+                 density menu merged into one surface. The entry stays visible
+                 in list view too; the panel hides the grid options there.
 
-            <!-- Folder mode and private mode share one row of switches: both
-                 change how the feed is presented/persisted, and neither needs
-                 an explanatory sentence ("按目录结构浏览本地库" was removed --
-                 the switch's own label already says it). -->
-            <div v-if="homeTab === 'local_gallery'" class="mt-2 duo-switch-row">
-              <div class="d-flex align-center flex-wrap ga-4">
+                 ZING-32: ONE toolbar row, space-between. The folder / privacy
+                 switches sit on the left; the view-settings entry and the new
+                 upload action on the right. Tabs without the switches
+                 (favorites / history) render no left slot and the action slot
+                 keeps its right alignment through margin-left:auto, so no
+                 blank row is left behind. The row is also a size container:
+                 the container query in the styles drops the upload label when
+                 the row ITSELF is narrow (phone portrait, duo half-panel) and
+                 keeps only the icon, with the localized title / aria-label on
+                 the button throughout. -->
+            <div class="home-toolbar-row">
+              <!-- Folder mode and private mode share this slot: both change
+                   how the feed is presented/persisted, and neither needs an
+                   explanatory sentence ("按目录结构浏览本地库" was removed --
+                   the switch's own label already says it). -->
+              <div v-if="homeTab === 'local_gallery'" class="home-switch-slot">
                 <v-switch
                   :model-value="isLocalFolderMode()"
                   density="compact"
@@ -124,6 +116,159 @@
                   :title="t('home.local.private_mode_hint')"
                   @update:model-value="setPrivateMode($event)"
                 />
+              </div>
+              <div class="home-action-slot">
+                <v-menu
+                  v-model="displaySettingsOpen"
+                  :content-class="displayMenuContentClass"
+                  :close-on-content-click="false"
+                >
+                  <template #activator="{ props: displayMenuProps }">
+                    <v-btn
+                      v-bind="displayMenuProps"
+                      ref="displaySettingsEntry"
+                    class="home-tool-btn home-display-btn flex-shrink-0"
+                    :class="{ 'home-display-btn-open': displaySettingsOpen }"
+                    color="primary"
+                    variant="tonal"
+                      :title="t('home.display_settings')"
+                      :aria-label="t('home.display_settings')"
+                    >
+                      <span class="home-display-btn-face">
+                        <v-icon size="18" aria-hidden="true">mdi-view-grid</v-icon>
+                        <v-icon class="home-display-btn-chevron" size="14" aria-hidden="true">mdi-menu-down</v-icon>
+                      </span>
+                    </v-btn>
+                  </template>
+                  <v-card class="feed-display-menu" @keydown.esc="closeDisplaySettings">
+                    <v-card-text class="pa-4">
+                      <div class="feed-display-title text-subtitle-2 font-weight-bold">{{ t('home.display_settings') }}</div>
+
+                      <div class="feed-display-label text-caption font-weight-medium">{{ t('home.view_mode') }}</div>
+                      <div class="feed-display-view-cards" role="group" :aria-label="t('home.view_mode')">
+                        <button
+                          v-for="card in feedViewModeCards"
+                          :key="card.value"
+                          type="button"
+                          class="feed-display-view-card"
+                          :class="{ 'is-selected': homeViewMode === card.value }"
+                          :aria-pressed="homeViewMode === card.value"
+                          @click="setFeedViewMode(card.value)"
+                        >
+                          <svg v-if="card.value === 'wide'" class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                            <g fill="currentColor">
+                              <rect x="2" y="2" width="20" height="10" rx="2" opacity="0.5"></rect>
+                              <rect x="4" y="14" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="26" y="2" width="20" height="10" rx="2" opacity="0.5"></rect>
+                              <rect x="28" y="14" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="2" y="19" width="20" height="10" rx="2" opacity="0.5"></rect>
+                              <rect x="4" y="31" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="26" y="19" width="20" height="10" rx="2" opacity="0.5"></rect>
+                              <rect x="28" y="31" width="12" height="2.4" rx="1.2" opacity="0.85"></rect>
+                            </g>
+                          </svg>
+                          <svg v-else-if="card.value === 'compact'" class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                            <g fill="currentColor">
+                              <rect x="2" y="2" width="20" height="13" rx="2" opacity="0.5"></rect>
+                              <rect x="4" y="11.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                              <rect x="26" y="2" width="20" height="13" rx="2" opacity="0.5"></rect>
+                              <rect x="28" y="11.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                              <rect x="2" y="19" width="20" height="13" rx="2" opacity="0.5"></rect>
+                              <rect x="4" y="28.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                              <rect x="26" y="19" width="20" height="13" rx="2" opacity="0.5"></rect>
+                              <rect x="28" y="28.4" width="16" height="2" rx="1" opacity="0.9"></rect>
+                            </g>
+                          </svg>
+                          <svg v-else class="feed-display-view-thumb" viewBox="0 0 48 34" aria-hidden="true" focusable="false">
+                            <g fill="currentColor">
+                              <rect x="2" y="3" width="9" height="9" rx="2" opacity="0.5"></rect>
+                              <rect x="15" y="3.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="15" y="8" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                              <rect x="2" y="14" width="9" height="9" rx="2" opacity="0.5"></rect>
+                              <rect x="15" y="14.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="15" y="19" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                              <rect x="2" y="25" width="9" height="9" rx="2" opacity="0.5"></rect>
+                              <rect x="15" y="25.5" width="29" height="2.4" rx="1.2" opacity="0.85"></rect>
+                              <rect x="15" y="30" width="18" height="2.4" rx="1.2" opacity="0.5"></rect>
+                            </g>
+                          </svg>
+                          <span class="feed-display-view-label">{{ card.title }}</span>
+                        </button>
+                      </div>
+
+                      <template v-if="homeViewMode !== 'list'">
+                        <v-divider class="feed-display-divider" />
+                        <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density') }}</div>
+                        <!-- ZING-34: the five preset segments became the SAME
+                             schematic cards the settings density card renders,
+                             in the pocket variant: five narrow cards that fit
+                             the ~300-340px popover at 390x844 without a single
+                             pixel of horizontal overflow, still writing the
+                             shared record through `setFeedGridPreset`. -->
+                        <div class="vo-card-row vo-card-row--pocket" role="radiogroup" :aria-label="t('home.grid_density.preset')">
+                          <VisualOptionCard
+                            v-for="opt in feedDensityPresetItems"
+                            :key="opt.value"
+                            variant="pocket"
+                            :art="opt.art"
+                            :label="opt.title"
+                            :selected="feedGridPresetValue === opt.value"
+                            @select="setFeedGridPreset(opt.value)"
+                          />
+                        </div>
+                        <div v-if="feedGridCustomOpen" class="feed-display-custom">
+                          <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.columns') }}</div>
+                          <div class="feed-display-seg-row feed-display-seg-row-six" role="group" :aria-label="t('home.grid_density.columns')">
+                            <button
+                              v-for="opt in feedDensityColumnItems"
+                              :key="opt.value"
+                              type="button"
+                              class="feed-display-seg"
+                              :class="{ 'is-selected': feedGridColumnValue === opt.value }"
+                              :aria-pressed="feedGridColumnValue === opt.value"
+                              @click="setFeedGridColumns(opt.value)"
+                            >{{ opt.title }}</button>
+                          </div>
+                          <div class="feed-display-label text-caption font-weight-medium">{{ t('home.grid_density.gap') }}</div>
+                          <div class="feed-display-seg-row" role="group" :aria-label="t('home.grid_density.gap')">
+                            <button
+                              v-for="opt in feedDensityGapItems"
+                              :key="opt.value"
+                              type="button"
+                              class="feed-display-seg"
+                              :class="{ 'is-selected': feedGridGapValue === opt.value }"
+                              :aria-pressed="feedGridGapValue === opt.value"
+                              @click="setFeedGridGap(opt.value)"
+                            >{{ opt.title }}</button>
+                          </div>
+                        </div>
+                        <div class="feed-display-readout text-caption text-medium-emphasis">{{ feedDensityEffectiveLabel }}</div>
+                      </template>
+                    </v-card-text>
+                  </v-card>
+                </v-menu>
+                <!-- ZING-32: the toolbar's primary action -- the SAME
+                     app-wide picker the toolbox file manager and the
+                     empty-library CTA open, never a second upload
+                     implementation. -->
+                <v-btn
+                  class="home-tool-btn home-upload-btn flex-shrink-0"
+                  color="primary"
+                  variant="flat"
+                  :title="t('home.toolbar.upload')"
+                  :aria-label="t('home.toolbar.upload')"
+                  @click="openHomeUploadDialog"
+                >
+                  <!-- ZING-32 AB round 1: the glyph lives in the DEFAULT slot
+                       inside a centring face. A residual `prepend-icon` keeps
+                       Vuetify's asymmetric `.v-btn__prepend` margins and the
+                       slot beside it, pushing the icon ~6px left of centre
+                       once the narrow-screen label drops. -->
+                  <span class="home-upload-btn-face">
+                    <v-icon aria-hidden="true">mdi-upload</v-icon>
+                    <span class="home-upload-label">{{ t('home.toolbar.upload') }}</span>
+                  </span>
+                </v-btn>
               </div>
             </div>
           </v-card>
@@ -179,7 +324,7 @@
                   class="d-flex align-center ga-1 list-rating-row"
                   :value="itemRatingValue(item)"
                 />
-                <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2">
+                <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2 list-meta-row">
                   <!-- List rows have no cover to overlay, so the capsule joins
                        the metadata line -- at its leftmost, before "Local". -->
                   <CardProgressBadge
@@ -188,7 +333,27 @@
                     :percent="itemProgressPercent(item)"
                     :title="t('home.progress.title', { percent: itemProgressPercent(item) })"
                   />
-                  <span class="text-truncate">{{ itemSubtitle(item) }}</span>
+                  <!-- ZING-23: the category capsule the grid card overlays on
+                       its cover joins the metadata line here too -- the same
+                       non-empty visibility rule and the same colour functions
+                       as FeedCard's cover badge, rendered as ONE lightweight
+                       inline span (no absolute positioning, no row-height
+                       change). The subtitle text drops its category segment
+                       (the badge spells it out), so time and page count keep
+                       the truncation budget on narrow screens. The reads stay
+                       in this render effect, so an in-place category edit
+                       still repaints the badge when the row is patched. -->
+                   <span
+                     v-if="categoryLabel(item)"
+                     class="cat-badge cat-badge-inline"
+                     :style="categoryBadgeStyle(item)"
+                    :title="categoryLabel(item)"
+                  >{{ categoryLabel(item) }}</span>
+                  <!-- ZING-30: the row subtitle drops the redundant "Local"
+                       source word and the category text (the inline badge
+                       spells the category out); time and the configured page
+                       count remain. -->
+                  <span class="text-truncate">{{ itemSubtitle(item, { omitCategory: true, omitSource: true }) }}</span>
                 </div>
               </template>
               <template #prepend>
@@ -214,19 +379,40 @@
             </v-list-item>
           </v-list>
 
-          <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
+          <!-- ZING-24: the gallery grid is an explicit CSS Grid now --
+               `grid-template-columns: repeat(N, minmax(0, 1fr))` with the
+               resolved gap -- so 1-5 columns divide the row EXACTLY (the old
+               `<v-col>` 12-span ladder could not split 5) and the card / cover
+               widths follow the track with no overflow. The duo classes and
+               the inline `duoFeedGridStyle` geometry take the container over
+               untouched when the dual screen is active; the cell styles keep
+               pinning duo cards to their tracks. -->
+          <div
+            v-else
+            class="feed-grid"
+            :class="{ 'feed-grid-dense': feedGridDense, 'feed-grid-ultra': feedGridUltraNarrow, 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }"
+            :style="feedGridStyle()"
+          >
               <!-- ZING-14 constrained render isolation: appending a feed page
                     re-runs this render function for the whole list, and without
                     a memo every existing card's subtree is patched again -- the
                     O(N^2) tail of the ZING-12 scroll storm. The memo carries
-                    exactly the `<v-col>`'s own props and loop locals: the row
+                    exactly the grid cell's own props and loop locals: the row
                     itself (a favourited / rated / hydrated patch replaces it),
                     its index and the view/duo/preview layout state feeding
                     `feedCellStyle`. ZING-15 narrowed the preview dependency:
                     `showMobilePreview` only feeds the cell style under duo
                     (`dualScreenActive && showMobilePreview`), so toggling the
                     preview pane on a plain phone/desktop no longer invalidates
-                    every column. Everything a card DISPLAYS beyond that --
+                    every column. ZING-24 review #1: `feedGridDensity.duoPerPanel`
+                    joins the deps because the DUO cell style pins `gridColumn`
+                    / `gridRow` to the per-panel track mapping -- a live density
+                    switch (2 columns <-> 5 columns on `?duo=1`) changes that
+                    mapping while every other dep stays equal, and a memo hit
+                    would freeze the stale pins on the old tracks. Off the duo
+                    the value is the constant 2, so the dep never invalidates
+                    and the non-duo whole-table render stays untouched.
+                    Everything a card DISPLAYS beyond that --
                     `lang`, `config.*` (timezone, JPN titles, page-count
                     toggle), `categoryMap`, the per-key `pageCountCache` entry
                     and the preview store's `pages`/`totals` keys -- lives in
@@ -235,15 +421,12 @@
                     stable `config` proxy container or a global progress
                     counter as deps would freeze or over-invalidate it (the
                     ZING-14 review regressions). -->
-              <v-col
+              <div
                 v-for="(item, itemIndex) in filteredHomeItems"
                 :key="item.id"
-                cols="12"
-                :sm="homeViewMode === 'wide' ? 6 : 4"
-                :md="homeViewMode === 'wide' ? 4 : 3"
-                :lg="homeViewMode === 'wide' ? 3 : 2"
+                class="feed-grid-cell"
                 :style="feedCellStyle(itemIndex)"
-                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview]"
+                v-memo="[item, itemIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview, feedGridDensity.duoPerPanel]"
               >
                 <!-- ZING-15: the card itself is a child component with its own
                     minimal memo -- only its own props and loop locals. When a
@@ -271,8 +454,8 @@
                   @cover-loaded="onFeedImageLoaded"
                   @cover-error="onFeedImageError"
                 />
-              </v-col>
-          </v-row>
+              </div>
+          </div>
           </template>
 
           <!-- ZING-16: the virtual window. The wrapper div's padding IS the
@@ -280,9 +463,9 @@
                below are pure spacers, so scrollHeight, the sentinel
                position and the row math all describe the FULL list while
                only the window's rows (~<=64 cards) exist in the DOM. The
-               v-list / v-row markup below mirrors the paged branch exactly
-               -- same row template, same FeedCard props and listeners --
-               so a card renders identically in either mode. -->
+               v-list / feed-grid markup below mirrors the paged branch
+               exactly -- same row template, same FeedCard props and
+               listeners -- so a card renders identically in either mode. -->
           <template v-else>
           <div
             ref="feedVirtualWindow"
@@ -305,14 +488,32 @@
                     class="d-flex align-center ga-1 list-rating-row"
                     :value="itemRatingValue(item)"
                   />
-                  <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2">
+                  <div class="text-caption text-medium-emphasis text-truncate d-flex align-center ga-2 list-meta-row">
                     <CardProgressBadge
                       v-if="itemProgressPercent(item) !== null"
                       class="progress-badge-inline"
                       :percent="itemProgressPercent(item)"
                       :title="t('home.progress.title', { percent: itemProgressPercent(item) })"
                     />
-                    <span class="text-truncate">{{ itemSubtitle(item) }}</span>
+                    <!-- ZING-23: the category capsule the grid card overlays on
+                         its cover joins the metadata line here too -- the same
+                         non-empty visibility rule and the same colour functions
+                         as FeedCard's cover badge, rendered as ONE lightweight
+                         inline span (no absolute positioning, no row-height
+                         change). The subtitle text drops its category segment
+                         (the badge spells it out), so time and page count keep
+                         the truncation budget on narrow screens. The reads stay
+                         in this render effect, so an in-place category edit
+                         still repaints the badge when the row is patched.
+                         This block mirrors the paged branch's subtitle
+                         exactly -- keep the two in sync. -->
+                    <span
+                      v-if="categoryLabel(item)"
+                      class="cat-badge cat-badge-inline"
+                      :style="categoryBadgeStyle(item)"
+                      :title="categoryLabel(item)"
+                    >{{ categoryLabel(item) }}</span>
+                    <span class="text-truncate">{{ itemSubtitle(item, { omitCategory: true, omitSource: true }) }}</span>
                   </div>
                 </template>
                 <template #prepend>
@@ -344,16 +545,23 @@
                  a row start (`visibleStartRow * columns`), so the column
                  mapping survives and `gridRow` stays a small relative row
                  number instead of a huge implicit row. -->
-            <v-row v-else :class="{ 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }" :style="duoFeedGridStyle()">
-              <v-col
+            <!-- ZING-24: the same CSS Grid container as the paged branch --
+                 identical classes, identical inline geometry, identical cell
+                 memo -- so a card renders identically in either mode and the
+                 window's row math reads the same column count the grid
+                 paints. -->
+            <div
+              v-else
+              class="feed-grid"
+              :class="{ 'feed-grid-dense': feedGridDense, 'feed-grid-ultra': feedGridUltraNarrow, 'duo-feed-grid': dualScreenActive, 'duo-feed-left': dualScreenActive && showMobilePreview }"
+              :style="feedGridStyle()"
+            >
+              <div
                 v-for="({ item, itemIndex }, localIndex) in feedVirtualCards"
                 :key="item.id"
-                cols="12"
-                :sm="homeViewMode === 'wide' ? 6 : 4"
-                :md="homeViewMode === 'wide' ? 4 : 3"
-                :lg="homeViewMode === 'wide' ? 3 : 2"
+                class="feed-grid-cell"
                 :style="feedCellStyle(itemIndex, localIndex)"
-                v-memo="[item, itemIndex, localIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview]"
+                v-memo="[item, itemIndex, localIndex, homeViewMode, dualScreenActive, dualScreenActive && showMobilePreview, feedGridDensity.duoPerPanel]"
               >
                 <FeedCard
                   v-memo="[item, itemIndex, homeViewMode, previewItemKey(item)]"
@@ -374,8 +582,8 @@
                   @cover-loaded="onFeedImageLoaded"
                   @cover-error="onFeedImageError"
                 />
-              </v-col>
-            </v-row>
+              </div>
+            </div>
           </div>
           </template>
 
@@ -478,6 +686,8 @@
               <PreviewCard
                 :item="desktopHoverPreviewItem"
                 :is-mobile="false"
+                presentation-mode="desktop-popover"
+                :popover-max-height-px="desktopHoverPreviewMaxHeightPx"
                 :hide-start-button="false"
                 :t="t"
                 :get-gallery-title="getGalleryTitle"
@@ -486,6 +696,8 @@
                 :is-favorited="isFavorited(desktopHoverPreviewItem)"
                 :item-rating-value="itemRatingValue"
                 :allow-delete-local="isLocalScope()"
+                :action-handedness="effectiveHandedness"
+                :action-layout-context="previewActionLayoutContext"
                 @start-reader="startReader"
                 @start-reader-at-page="startReaderAtPage"
                 @favorite-toggle="requestFavoriteToggle"
@@ -495,7 +707,8 @@
                 @set-rating="setItemRating"
                 @hydrated="onPreviewHydrated"
                 @image-error="onImageError"
-                @quick-add-tag="openQuickTagDialog"
+                @meta-updated="onPreviewMetaUpdated"
+                @edit-mode-changed="onGhostEditModeChange"
               />
             </v-card>
           </div>
@@ -510,7 +723,12 @@
               @touchend.stop="onMobilePreviewTouchEnd"
               @touchcancel.stop="onMobilePreviewTouchCancel"
             >
-              <div class="mobile-preview-toolbar">
+              <!-- ZING-21: left-handed users get the [←][⌂] control group
+                   mirrored to the right edge; right-handed keeps the historic
+                   arrangement. ZING-37 moved the phone sheet's ACTION row onto
+                   the tablet edge-docking rule -- this toolbar mirror is
+                   deliberately unchanged. -->
+              <div class="mobile-preview-toolbar" :class="{ 'mobile-preview-toolbar-mirror': effectiveHandedness === 'left' }">
                 <div class="d-flex ga-2 align-center">
                   <v-btn size="small" icon="mdi-arrow-left" color="primary" variant="tonal" @click="closeMobilePreview" />
                   <v-btn size="small" icon="mdi-home-variant-outline" color="secondary" variant="tonal" @click="closeAllOverlayPanels" />
@@ -521,6 +739,7 @@
                 <PreviewCard
                   :item="resolvedMobilePreviewItem"
                   :is-mobile="true"
+                  presentation-mode="mobile-panel"
                   :defer-thumb-load-ms="previewThumbDeferMs"
                   :hide-start-button="false"
                   :t="t"
@@ -530,6 +749,8 @@
                   :is-favorited="isFavorited(resolvedMobilePreviewItem)"
                   :item-rating-value="itemRatingValue"
                   :allow-delete-local="isLocalScope()"
+                  :action-handedness="effectiveHandedness"
+                  :action-layout-context="previewActionLayoutContext"
                   @start-reader="startReader"
                   @start-reader-at-page="startReaderAtPage"
                   @favorite-toggle="requestFavoriteToggle"
@@ -539,74 +760,13 @@
                   @set-rating="setItemRating"
                   @hydrated="onPreviewHydrated"
                   @image-error="onImageError"
-                  @quick-add-tag="openQuickTagDialog"
+                  @meta-updated="onPreviewMetaUpdated"
                 />
               </div>
             </div>
           </transition>
 
-          <v-dialog v-model="quickTagDialogOpen" max-width="560" :persistent="quickTagSaving" :z-index="3200">
-            <v-card class="pa-4" variant="flat">
-              <div class="text-subtitle-2 mb-2">{{ t('home.preview.quick_add_tag') }}</div>
-              <!-- Left: namespace. Right: value + suggestions. The namespace is a
-                   separate control, so the typed text is the tag value itself. -->
-              <div class="quick-tag-composer">
-                <v-select
-                  v-model="quickTagNs"
-                  :items="quickTagNamespaceOptions()"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  :label="t('tools.metadata_editor.tag_namespace')"
-                  class="quick-tag-ns"
-                  @update:model-value="onQuickTagNamespaceChange"
-                />
-                <v-text-field
-                  v-model="quickTagSearch"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  clearable
-                  :label="t('tools.metadata_editor.tag_input')"
-                  class="quick-tag-input"
-                  @keydown.enter.prevent="commitQuickTag"
-                  @update:model-value="onQuickTagSearch"
-                />
-                <v-btn class="quick-tag-add" size="small" variant="tonal" :disabled="!String(quickTagSearch || '').trim()" @click="commitQuickTag">{{ t('tools.metadata_editor.tag_add') }}</v-btn>
-              </div>
-              <div v-if="quickTagSuggest.length" class="d-flex flex-wrap ga-1 mt-2">
-                <v-chip
-                  v-for="label in quickTagSuggest"
-                  :key="`quick-sug-${label}`"
-                  size="x-small"
-                  variant="text"
-                  class="tag-suggest-chip"
-                  @mousedown.prevent
-                  @click.stop="pickQuickTagSuggestion(label)"
-                >{{ label }}</v-chip>
-              </div>
-              <div v-else-if="String(quickTagSearch || '').trim()" class="text-caption text-medium-emphasis mt-2">
-                {{ t('tools.metadata_editor.tag_no_candidate') }}
-              </div>
-              <div class="d-flex flex-wrap ga-1 mt-2 quick-tag-staged">
-                <v-chip
-                  v-for="tag in quickTagInput"
-                  :key="`quick-tmp-${tag}`"
-                  size="small"
-                  variant="tonal"
-                  closable
-                  @click:close="removeQuickTag(tag)"
-                >{{ displayQuickTag(tag) }}</v-chip>
-                <span v-if="!quickTagInput.length" class="text-caption text-medium-emphasis">{{ t('home.preview.quick_add_tag_hint') }}</span>
-              </div>
-              <div class="d-flex justify-end ga-2 mt-2">
-                <v-btn variant="text" :disabled="quickTagSaving" @click="closeQuickTagDialog">{{ t('home.favorite.dialog.cancel') }}</v-btn>
-                <v-btn color="primary" :loading="quickTagSaving" @click="applyQuickTagDialog">{{ t('home.favorite.dialog.confirm') }}</v-btn>
-              </div>
-            </v-card>
-          </v-dialog>
-
-          <v-dialog v-model="deleteDialogOpen" max-width="560" :z-index="3200">
+          <v-dialog v-model="deleteDialogOpen" :content-class="paneClass('home-delete-content')" max-width="560" :z-index="3200">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.local.delete.title') }}</div>
               <div class="text-body-2 mb-2">{{ t('home.local.delete.hint') }}</div>
@@ -634,7 +794,7 @@
             </v-card>
           </v-dialog>
 
-          <v-dialog v-model="imageSearchDialog" max-width="560">
+          <v-dialog v-model="imageSearchDialog" :content-class="paneClass('home-image-search-content')" max-width="560">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.image_upload.title') }}</div>
               <div
@@ -666,7 +826,7 @@
             </v-card>
           </v-dialog>
 
-          <v-dialog v-model="homeFiltersOpen" class="home-filter-overlay" content-class="home-filter-content" max-width="680" :z-index="3200">
+          <v-dialog v-model="homeFiltersOpen" class="home-filter-overlay" :content-class="paneClass('home-filter-content')" max-width="680" :z-index="3200">
             <v-card class="pa-4 home-filter-sheet" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.filter.title') }}</div>
               <div class="text-caption text-medium-emphasis mb-3">{{ t('home.filter.hint') }}</div>
@@ -698,7 +858,7 @@
                 v-model="homeFilters.tags"
                 v-model:search="filterTagInput"
                 :items="filterTagSuggestions"
-                :menu-props="{ contentClass: 'home-filter-tag-menu' }"
+                :menu-props="{ contentClass: tagMenuContentClass, location: tagMenuLocation }"
                 multiple
                 chips
                 closable-chips
@@ -746,7 +906,7 @@
             </v-card>
           </v-dialog>
 
-          <v-dialog v-model="quickSearchOpen" max-width="560">
+          <v-dialog v-model="quickSearchOpen" :content-class="paneClass('home-quick-search-content')" max-width="560">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.search.quick_title') }}</div>
               <v-text-field
@@ -771,7 +931,8 @@
             :seed-tag="tagExploreSeedTag"
             :is-mobile="isMobile"
             :preview-ui-mode="effectivePreviewUiMode"
-            :preview-drawer-side="previewDrawerSide"
+            :preview-drawer-side="effectiveHandedness"
+            :occluded-side="occludedPaneSide"
             :desktop-anchor-x="desktopHoverPreviewX"
             :desktop-anchor-y="desktopHoverPreviewY"
             :category-defs="localCategoryDefs"
@@ -793,10 +954,10 @@
             @set-rating="setItemRating"
             @hydrated="onPreviewHydrated"
             @image-error="onImageError"
-            @quick-add-tag="openQuickTagDialog"
+            @meta-updated="onPreviewMetaUpdated"
           />
 
-          <v-dialog v-model="localSortOpen" class="home-sort-overlay" content-class="home-sort-content" max-width="520" :z-index="3200">
+          <v-dialog v-model="localSortOpen" class="home-sort-overlay" :content-class="paneClass('home-sort-content')" max-width="520" :z-index="3200">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('home.local.sort.title') }}</div>
               <v-radio-group v-model="localSortBy" color="primary" hide-details>
@@ -826,8 +987,8 @@ import { markRaw, reactive } from "vue";
 import { useDashboardStore } from "../stores/dashboardStore";
 import { useLayoutStore } from "../stores/layoutStore";
 import { useReaderQueueStore } from "../stores/readerQueueStore";
-import { useSettingsStore } from "../stores/settingsStore";
 import { useToastStore } from "../stores/useToastStore";
+import { useUploadDialogStore } from "../stores/uploadDialogStore";
 import { useDualScreen } from "../composables/useDualScreen";
 import PreviewCard from "../components/dashboard/PreviewCard.vue";
 import TagExploreOverlay from "../components/dashboard/TagExploreOverlay.vue";
@@ -836,6 +997,8 @@ import FeedPullToPage from "../components/dashboard/FeedPullToPage.vue";
 import CardProgressBadge from "../components/dashboard/CardProgressBadge.vue";
 import CardRatingBadge from "../components/dashboard/CardRatingBadge.vue";
 import FeedCard from "../components/dashboard/FeedCard.vue";
+import { resolveEffectiveHandedness } from "../utils/previewHandedness";
+import { handednessSide, screenForRect } from "../utils/dualPaneLayout";
 import {
   FEED_SCROLL_SAME,
   FEED_SCROLL_STALE,
@@ -846,22 +1009,21 @@ import {
   writeFeedScroll,
 } from "../utils/feedScrollMemory";
 import {
-  batchUpdateLocalMeta,
   deleteLocalGallery,
-  getHomeTagSuggest,
 } from "../api";
-import {
-  BUILTIN_NAMESPACE_DEFS,
-  getNamespaceDisplayLabel,
-  normalizeNamespaceKey,
-  normalizeUserTagInput,
-  stripUserTagMarker,
-  tagSuggestLabels,
-} from "../utils/tagNamespaces";
 import { getCategoryLabel } from "../utils/categoryPresets";
 import { mergeMetaEditIntoItem } from "../utils/metaEditMerge";
 import { galleryPickerLayout } from "../utils/galleryPickerLayout";
 import { duoFeedCellStyle, duoFeedGridStyle as buildDuoFeedGridStyle } from "../utils/duoFeedGrid";
+import {
+  FEED_GRID_AUTO_GAP_PX,
+  FEED_GRID_GAP_KEYS,
+  FEED_GRID_PRESETS,
+  normalizeFeedGridColumns,
+  normalizeFeedGridGap,
+  normalizeFeedGridPreset,
+  resolveFeedGridDensity,
+} from "../utils/feedGridDensity";
 import {
   FEED_VIRTUAL_DEFAULT_OVERSCAN_ROWS,
   FEED_VIRTUAL_MAX_RENDERED_ITEMS,
@@ -874,6 +1036,8 @@ import {
 
 import { createFeedCoverWindow, FEED_THUMB_PLACEHOLDER } from "../utils/feedCoverWindow";
 import FeedCoverImage from "../components/FeedCoverImage.vue";
+import VisualOptionCard from "../components/VisualOptionCard.vue";
+import { FEED_GRID_DENSITY_ART } from "../utils/visualOptionArt";
 
 // ZING-16: measured row geometry per layout signature (the engine's
 // `rowHeightCache`). Module scope, like feedScrollMemory: the cache has to
@@ -896,12 +1060,16 @@ const FEED_VIRTUAL_OFFSET_BY_KEY = new Map();
 
 // First-frame estimates until the first real measurement lands (the cache
 // above overrides them per layout key). Grid rows are cover aspect plus the
-// text block below it; list rows are the dense two-line row. Gaps: Vuetify's
-// `.v-row` default (24px) off-duo, the duo grid's explicit 12px, none in
-// list view. These only seed the very first paint before any row exists.
-const FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES = { wide: 280, compact: 244, list: 72 };
-const FEED_VIRTUAL_GRID_ROW_GAP = 24;
-const FEED_VIRTUAL_DUO_ROW_GAP = 12;
+// text block below it; list rows are the dense two-line row. The row GAP is
+// NOT estimated here anymore (ZING-24): `_feedVirtualRowEstimate` reads it
+// from the resolved grid density, so the first frame already seeds the
+// configured gap instead of the hardcoded 24/12.
+// These only seed the very first paint before any row exists.
+// ZING-23 AB arbitration (B2): the list row's cold-start estimate matches the
+// measured gallery row height (title + rating row + the 20px metadata row the
+// `list-meta-row` rule locks), so the first frame is not seeded with a stride
+// 16px short of the real rows.
+const FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES = { wide: 280, compact: 244, list: 88 };
 
 // What a tap on the page is allowed to mean instead of "put the tablet preview
 // away". Galleries stay galleries, controls stay controls, and a panel that
@@ -977,12 +1145,50 @@ const AUTO_REFRESH_TOP_SLOP = 16;
 // result and offers the switch. Calling the composable again is free.
 const dualScreen = useDualScreen();
 
+/**
+ * ZING-27: the desktop hover ghost's placement AND its card's height budget
+ * from ONE computation -- the same source, so they can never disagree again
+ * (the historic 82vh placement vs 85vh card cap left the card's bottom edge
+ * ~20px below the viewport at 1440x900).
+ *
+ * The ghost docks beside the hovered card (right edge preferred, left edge
+ * fallback), clamped into the viewport's safe margin. The card's max-height
+ * is then everything left between the ghost's top and the viewport bottom
+ * minus the ghost's outer-card border (1px per side), capped at the
+ * placement height. max-height only LIMITS: short content keeps its natural
+ * height and shows no scrollbar, long content scrolls inside the card --
+ * the card is the only scroller and its bottom edge stays in the viewport
+ * at 950 / 960 / 961 / 1440px and at any window size.
+ */
+function resolveDesktopHoverPosition(rect, viewport) {
+  const vw = Math.max(0, Number(viewport?.width || 0));
+  const vh = Math.max(0, Number(viewport?.height || 0));
+  const PANEL_W = 480; // the ghost's outer card width (its template width prop)
+  const GAP = 6;
+  const MARGIN = 8; // viewport safe margin on every side
+  const GHOST_CHROME = 2; // the outer card's 1px border, top and bottom
+  const rightX = Number(rect?.right || 0) + GAP;
+  const leftX = Number(rect?.left || 0) - PANEL_W - GAP;
+  let x = rightX;
+  if (x + PANEL_W > vw - MARGIN) x = Math.max(MARGIN, leftX);
+  let y = Number(rect?.top || 0);
+  const panelH = Math.round(vh * 0.82); // the ghost's available height
+  if (y + panelH > vh - MARGIN) y = Math.max(MARGIN, vh - panelH - MARGIN);
+  x = Math.round(Math.max(MARGIN, x));
+  y = Math.round(Math.max(MARGIN, y));
+  // Same source: the card budget is the placement height -- or the real space
+  // left below the ghost when that is smaller -- minus the outer card border.
+  const spaceBelow = vh - MARGIN - y;
+  const maxHeightPx = Math.max(0, Math.min(panelH, spaceBelow) - GHOST_CHROME);
+  return { x, y, maxHeightPx, panelH };
+}
+
 export default {
   name: "DashboardScopePage",
   props: {
     scope: { type: String, default: "local" },
   },
-  components: { PreviewCard, TagExploreOverlay, FeedPager, FeedPullToPage, CardProgressBadge, CardRatingBadge, FeedCard, FeedCoverImage },
+  components: { PreviewCard, TagExploreOverlay, FeedPager, FeedPullToPage, CardProgressBadge, CardRatingBadge, FeedCard, FeedCoverImage, VisualOptionCard },
   data() {
     return {
       feedDeferredKeys: new Set(),
@@ -999,6 +1205,13 @@ export default {
       desktopHoverPreviewX: 0,
       desktopHoverPreviewY: 0,
       desktopHoverPreviewKey: 0,
+      // ZING-27: the card's height budget, bound from the SAME position
+      // computation that placed the ghost (resolveDesktopHoverPosition).
+      desktopHoverPreviewMaxHeightPx: 0,
+      // ZING-22: while the ghost's card is in its edit variant, the pointer
+      // legitimately leaves the ghost (the form's select menus teleport to the
+      // body) -- the ghost must not close out from under the form.
+      desktopGhostEditActive: false,
       _hoverLeaveTimer: null,
       _hoverOpenTimer: null,
       _hoverPendingItem: null,
@@ -1006,16 +1219,6 @@ export default {
       _hoverOpenDelayMs: 500,
       _hoverInsidePreview: false,
       _hoverTargetRect: null,
-      quickTagDialogOpen: false,
-      quickTagItem: null,
-      // Two-part composer, mirroring the metadata editor: the namespace comes
-      // from a dropdown and the text box only ever holds a tag value.
-      quickTagNs: "other",
-      quickTagSearch: "",
-      quickTagInput: [],
-      quickTagSuggest: [],
-      quickTagSaving: false,
-      quickTagSuggestSeq: 0,
       tempMobileItem: null,
       isTouchInteraction: false,
       viewportWidth: 0,
@@ -1023,6 +1226,16 @@ export default {
       // template reads only the derived scalar computeds below, so a scroll
       // pixel that lands inside the same row window patches nothing.
       feedVirtualScrollY: 0,
+      // ZING-24 review #1/#2: the feed zone's OWN content width in px, kept
+      // current by a ResizeObserver on `homeItemsZone` (and by
+      // `_measureFeedVirtualLayout` as the no-observer fallback). The
+      // sidebar rail, the tablet drawer and the duo split all move it WITHOUT
+      // a window resize, and both the dense threshold and the adaptive cover
+      // height read it -- the window innerWidth misses the ~260px rail and
+      // overestimated every card width.
+      feedContentWidthPx: 0,
+      // The zone's ResizeObserver handle. Bookkeeping only -- never rendered.
+      _feedZoneRo: null,
       feedVirtualViewportHeight: 0,
       feedVirtualListOffsetTop: 0,
       // Stamp of the last row-window the geometry measurement ran for, so
@@ -1125,6 +1338,17 @@ export default {
       _feedPreviewLandingActive: false,
       _longPressBodyPrevOverflow: "",
       _longPressBodyLocked: false,
+      // ZING-28: display-settings panel open state -- the ONLY piece of the
+      // panel that stays page-local. The custom-area open state, the custom
+      // pick memory and every density / view choice live in the shared
+      // browser-local record on `dashboardStore` (ZING-29), so the settings
+      // page's density card edits the same state and both entries stay in
+      // sync without a refresh.
+      displaySettingsOpen: false,
+      // ZING-48: the screen the display menu's trigger lives on, captured when
+      // the menu opens. The app.css `--left` / `--right` rules pin the panel to
+      // that screen (Vuetify's inline anchor cannot respect the band alone).
+      displayMenuSide: "",
     };
   },
   computed: {
@@ -1146,14 +1370,17 @@ export default {
       return this._feedScrollKeyFor(this.homeTab);
     },
     effectivePreviewUiMode() {
-      const raw = String(this.config?.REC_PREVIEW_UI_MODE || "auto").trim().toLowerCase();
-      const forced = ["auto", "phone", "tablet", "desktop"].includes(raw) ? raw : "auto";
+      // ZING-47: ONE resolution -- the shell's dual-pane probe publishes the
+      // effective template (phone / tablet / desktop / duo) from the stored
+      // preference, the layout viewport, touch and the device / posture
+      // detection, so the settings Auto hint and this page can never disagree.
+      // The width+touch ladder below is only the first-frame fallback (before
+      // the probe ran) -- the same ladder the resolver itself uses.
+      const resolved = String(dualScreen.state.effectiveUiMode || "").trim().toLowerCase();
+      if (["phone", "tablet", "desktop", "duo"].includes(resolved)) return resolved;
       const w = Number(this.viewportWidth || (typeof window !== "undefined" ? window.innerWidth : 0) || 0);
       if (w > 0 && w < 700) {
         return "phone";
-      }
-      if (forced !== "auto") {
-        return forced;
       }
       if (this.isTouchInteraction) {
         return w >= 768 ? "tablet" : "phone";
@@ -1166,19 +1393,98 @@ export default {
     isTabletDrawerPreview() {
       return this.effectivePreviewUiMode === "tablet" && Number(this.viewportWidth || 0) >= 768;
     },
+    // ZING-47: every side-docked preview pane -- the tablet drawer AND the
+    // dual-pane preview panel (auto Duo / foldable, or a manual dual-pane
+    // choice on any device). Pane classes, shell padding and the transition
+    // key off THIS, so a manual dual pane on a desktop docks like the tablet
+    // drawer instead of falling back to the phone sheet.
+    isSidePanePreview() {
+      return this.isTabletDrawerPreview || this.dualScreenActive;
+    },
     previewDrawerSide() {
       const side = String(this.config?.REC_PREVIEW_DRAWER_SIDE || "right").trim().toLowerCase();
       return side === "left" ? "left" : "right";
     },
+    // ZING-36 AB closing: ONE layout-level handedness resolution. The desktop
+    // hover ghost always renders the standard (right) layout -- mirroring a
+    // fixed full-width surface by the phone/tablet preference read wrong --
+    // while the phone sheet and the tablet drawer keep following the user's
+    // preference. `auto` is already resolved by `effectivePreviewUiMode`
+    // (width + touch), so resizing re-resolves the mode and this follows; no
+    // second window-size rule exists, and the saved preference is never
+    // rewritten (the settings card still shows the user's raw pick).
+    effectiveHandedness() {
+      return resolveEffectiveHandedness(this.effectivePreviewUiMode, this.previewDrawerSide);
+    },
+    // --- ZING-48: the occlusion safe area -----------------------------------
+    // The band state and its real screen widths, read from the shared probe.
+    // `occluded` is INDEPENDENT of the dual pane: a manual tablet pick on a
+    // Duo still crosses the hinge, and the gallery sheets / menus below must
+    // avoid it exactly when the settings do.
+    occluded() {
+      return Boolean(dualScreen.state.occluded);
+    },
+    occlusionGeometry() {
+      return {
+        gap: dualScreen.state.occlusionGap,
+        leftWidth: dualScreen.state.occlusionLeftWidth,
+        rightWidth: dualScreen.state.occlusionRightWidth,
+        viewport: dualScreen.state.viewport,
+      };
+    },
+    // ZING-48 review round: under a band the sheet side comes from the user's
+    // RAW handedness preference. `effectiveHandedness` forces "right" for the
+    // desktop template (the hover ghost keeps the standard layout), which
+    // parked a left-handed user's filter / sort / tag menus on the right
+    // screen whenever the desktop template was picked -- the preference, not
+    // the resolved template, owns the occluded screen side.
+    occludedPaneSide() {
+      return handednessSide(this.config?.REC_PREVIEW_DRAWER_SIDE);
+    },
+    // Teleported sheet / dialog content classes: the base class carries the
+    // app.css occlusion rule, the `--left` / `--right` modifier picks the
+    // screen. Without a band the modifier is absent and Vuetify centers.
+    // ZING-48: top toolbar and floating entries open the SAME overlay, so
+    // both entries land on the same side.
+    displayMenuContentClass() {
+      // ZING-48: the display menu follows its TRIGGER's screen (captured on
+      // open), not the hand -- the audit measured the menu clipping at the
+      // seam from a right-edge button on a left-handed window.
+      return this.occluded && this.displayMenuSide
+        ? `feed-display-menu-content feed-display-menu--${this.displayMenuSide}`
+        : "feed-display-menu-content";
+    },
+    // The tag-candidate menu inside the filter sheet: anchored to the field
+    // (which already lives inside the sheet's screen) and capped to that
+    // screen's width, so the nested teleport never presses onto the seam.
+    tagMenuContentClass() {
+      return this.occluded ? `home-filter-tag-menu home-filter-tag-menu--${this.occludedPaneSide}` : "home-filter-tag-menu";
+    },
+    tagMenuLocation() {
+      if (!this.occluded) return undefined;
+      return this.occludedPaneSide === "right" ? "bottom end" : "bottom start";
+    },
+    // ZING-21: the layout context PreviewCard's action row mirrors against.
+    // The phone sheet, the tablet drawer and the duo right panel are
+    // edge-docked panes (ZING-37: the phone sheet's action row follows the
+    // tablet's handedness rule); only the desktop hover ghost keeps the
+    // full-width standard row. Same order as the pane classes: duo wins over
+    // the drawer, the drawer over the phone sheet.
+    previewActionLayoutContext() {
+      if (this.dualScreenActive) return "duo";
+      if (this.isTabletDrawerPreview) return "tablet-drawer";
+      if (this.effectivePreviewUiMode === "desktop") return "desktop";
+      return "phone";
+    },
     mobilePreviewPaneClass() {
       return {
-        "tablet-preview-drawer": this.isTabletDrawerPreview,
-        "drawer-left": this.isTabletDrawerPreview && this.previewDrawerSide === "left",
-        "drawer-right": this.isTabletDrawerPreview && this.previewDrawerSide !== "left",
+        "tablet-preview-drawer": this.isSidePanePreview,
+        "drawer-left": this.isSidePanePreview && this.effectiveHandedness === "left",
+        "drawer-right": this.isSidePanePreview && this.effectiveHandedness !== "left",
       };
     },
     mobilePreviewTransitionName() {
-      return this.isTabletDrawerPreview ? "preview-slide-side" : "preview-slide-up";
+      return this.isSidePanePreview ? "preview-slide-side" : "preview-slide-up";
     },
     // ZING-17: every real preview pane (phone sheet, tablet drawer, duo right
     // panel) defers the thumbnail strip past the transition's first frame --
@@ -1186,12 +1492,12 @@ export default {
     // frame later. The desktop hover ghost keeps the immediate path (it never
     // passes the prop, so the component default of 0 stands).
     previewThumbDeferMs() {
-      return this.isTabletDrawerPreview || this.dualScreenActive ? 240 : 200;
+      return this.isSidePanePreview ? 240 : 200;
     },
     dashboardPageShellClass() {
       return {
-        "tablet-preview-open-right": this.isTabletDrawerPreview && this.showMobilePreview && this.previewDrawerSide !== "left",
-        "tablet-preview-open-left": this.isTabletDrawerPreview && this.showMobilePreview && this.previewDrawerSide === "left",
+        "tablet-preview-open-right": this.isSidePanePreview && this.showMobilePreview && this.effectiveHandedness !== "left",
+        "tablet-preview-open-left": this.isSidePanePreview && this.showMobilePreview && this.effectiveHandedness === "left",
       };
     },
     longPressPickerStyle() {
@@ -1232,6 +1538,137 @@ export default {
         || this.findPreviewItemByKey(pv, Array.isArray(this.activeHomeState?.items) ? this.activeHomeState.items : []);
       return hit || this.tempMobileItem || null;
     },
+    // --- ZING-24: gallery grid density ---------------------------------------
+    // The single resolution point: stored choice strings in, the EFFECTIVE
+    // painted geometry out. Every consumer -- the grid containers, the virtual
+    // window's row math (`feedVirtualColumns`), the row-gap estimate, the
+    // layout signature and the long-press picker -- reads this one result, so
+    // the painted grid and the window math can never disagree.
+    // ZING-29: the choices come from the browser-local preference record
+    // (`dashboardStore.feedGridPrefs`, shared with the settings card) instead
+    // of the server config -- only the USER'S choices are stored; the painted
+    // geometry below still resolves against the live viewport / duo / preview
+    // state, so a resize or a Duo fold never rewrites storage.
+    feedGridDensity() {
+      return resolveFeedGridDensity({
+        preset: this.feedGridPrefs?.preset,
+        columns: this.feedGridPrefs?.columns,
+        gap: this.feedGridPrefs?.gap,
+        viewMode: this.homeViewMode,
+        breakpointColumns: this.homeGridBreakpointColumns(),
+        duoActive: this.dualScreenActive,
+        duoPreview: this.showMobilePreview,
+      });
+    },
+    // High column counts on narrow screens tighten the card's text metrics
+    // (`.feed-grid-dense` below): the estimated card width follows the SAME
+    // content width the layout signature buckets on (drawer / duo preview
+    // narrow it), minus the container insets and the column gaps. Under 200px
+    // a card gets the dense rules; auto-mode breakpoints stay above the line
+    // (the compact view's lg tier at 1545px lands ~225px), so the upgrade is
+    // visually inert unless the user asks for density.
+    feedGridDense() {
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return false;
+      // ZING-24 review AB #3: pure auto NEVER densifies -- the breakpoint
+      // ladder keeps the pre-upgrade look at every viewport (the compact lg
+      // tier measured ~158px cards at 1440 with the rail expanded, which the
+      // threshold used to flip into dense and overpaint the 220px cover).
+      if (d.auto) return false;
+      const cardW = this._feedCardWidthEstimate();
+      return cardW > 0 && cardW < 200;
+    },
+    // ZING-24 review AB #1: the ultra-narrow tier (cards under 100px -- phone
+    // 4-5 columns) shows ONE star plus the compact numeric score, so the
+    // rating badge lands inside the card instead of overflowing its right
+    // edge. Pure auto keeps the full badge (its cards are never that narrow).
+    feedGridUltraNarrow() {
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return false;
+      if (d.auto) return false;
+      const cardW = this._feedCardWidthEstimate();
+      return cardW > 0 && cardW < 100;
+    },
+    // ZING-24 review #2: the cover box height in px, or null when the CSS
+    // baseline owns it (fixed 190/220px in pure auto mode, the aspect-driven
+    // dense rule, list rows and the duo -- its cards are inherently small and
+    // the reviewer's regression evidence was single-screen). Explicit / preset
+    // density scales the cover with the card width at a 4:3 landscape ratio
+    // between sane bounds: the library's covers and screenshot assets fill the
+    // box edge to edge (`object-fit: contain`, never cropped), portrait art
+    // keeps the same side-margin treatment the auto mode already uses at every
+    // breakpoint. A 1- or 2-column gallery gets a proportional cover instead
+    // of the old 190px letterbox; auto-mode breakpoints keep the exact old
+    // look.
+    feedCoverHeightPx() {
+      const mode = String(this.homeViewMode || "wide");
+      if (mode === "list") return null;
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return null;
+      if (this.feedGridDense) return null;
+      if (this.dualScreenActive) return null;
+      // Pure auto = the breakpoint ladder decides the columns AND the gap:
+      // the historic fixed boxes own the cover there, at every breakpoint.
+      if (d.auto) return null;
+      const cardW = this._feedCardWidthEstimate();
+      if (!(cardW > 0)) return null;
+      return Math.round(Math.min(1400, Math.max(150, cardW * 0.75)));
+    },
+    // The panel's chip state: normalized so a corrupt stored value still
+    // highlights its nearest legal option instead of none. ZING-29: the
+    // record is the browser-local preference (the settings card reads the
+    // same one), not the server config.
+    feedGridPresetValue() {
+      return normalizeFeedGridPreset(this.feedGridPrefs?.preset);
+    },
+    feedGridColumnValue() {
+      const v = normalizeFeedGridColumns(this.feedGridPrefs?.columns);
+      return v === "auto" ? "auto" : String(v);
+    },
+    feedGridGapValue() {
+      return normalizeFeedGridGap(this.feedGridPrefs?.gap);
+    },
+    feedDensityPresetItems() {
+      return FEED_GRID_PRESETS.map((value) => ({
+        value,
+        title: this.t(`home.grid_density.preset.${value}`),
+        art: FEED_GRID_DENSITY_ART[value],
+      }));
+    },
+    // ZING-28: the three view-mode selection cards of the merged display
+    // settings panel (the old toolbar's three-button toggle). The panel is
+    // a single surface; the cards write the same store ref the toggle did.
+    feedViewModeCards() {
+      return [
+        { value: "wide", title: this.t("home.view.wide") },
+        { value: "compact", title: this.t("home.view.compact") },
+        { value: "list", title: this.t("home.view.list") },
+      ];
+    },
+    // The panel's compact option labels -- five / six EQUAL-width segments
+    // must never wrap, so these are shorter than the settings page's
+    // descriptive ones ("{n} columns" -> "{n}"); the settings card keeps them.
+    feedDensityColumnItems() {
+      const items = [{ value: "auto", title: this.t("home.grid_density.columns.auto") }];
+      for (let n = 1; n <= 5; n += 1) {
+        items.push({ value: String(n), title: this.t("home.grid_density.columns.n", { n }) });
+      }
+      return items;
+    },
+    feedDensityGapItems() {
+      return FEED_GRID_GAP_KEYS.map((value) => ({
+        value,
+        title: this.t(`home.grid_density.gap_option.${value}`),
+      }));
+    },
+    // What the current combination actually paints -- the menu's one-line
+    // truth, so an explicit override over a preset is visible instead of
+    // silent.
+    feedDensityEffectiveLabel() {
+      const d = this.feedGridDensity;
+      if (!d) return "";
+      return this.t("home.grid_density.effective", { cols: d.columns, gap: d.gapPx });
+    },
     // --- ZING-16: row-based virtual grid (infinite mode only) ---------------
     // The virtualization only ever applies to the infinite feed; paged mode
     // keeps its full-list render and never enters the window math.
@@ -1241,6 +1678,14 @@ export default {
     feedVirtualColumns() {
       return this.homeViewMode === "list" ? 1 : this.homeGridColumns();
     },
+    // ZING-51: the effective hinge width the duo grid actually paints. The
+    // physical band is 0 when an explicit `duo_hinge=0` / gap-0 foldable seam is
+    // active, and it is read raw (never defaulted back to 27) by the grid and
+    // the row-height cache.
+    duoEffectiveHingePx() {
+      if (!this.dualScreenActive) return 0;
+      return Math.max(0, Number(dualScreen.state.gap || 0));
+    },
     // The row-height cache key: anything that changes the row geometry must
     // produce a new key -- view mode, column count, duo/preview state, the
     // tablet drawer's side and a coarse CONTENT-width bucket (card heights
@@ -1249,16 +1694,41 @@ export default {
     feedVirtualLayoutKey() {
       const mode = String(this.homeViewMode || "wide");
       const cols = Number(this.feedVirtualColumns || 1);
+      // ZING-24: the resolved gap is row geometry too -- a density switch must
+      // not reuse another gap's measured row stride.
+      const gap = Math.max(0, Number(this.feedGridDensity?.gapPx ?? 0));
       const duo = this.dualScreenActive ? "duo" : "single";
       // ZING-17: the tablet drawer re-lays the feed out too (the shell gives
       // up the pane width, cards narrow), so its rows must not share the base
       // key's height cache. The phone's fixed overlay does NOT reflow: it
       // keeps the base key and the open/close landings nothing.
-      const drawerPreview = this.isTabletDrawerPreview && this.showMobilePreview;
+      // ZING-47 review #2: the side dimension of the row-height key follows
+      // EVERY side-docked pane (tablet drawer AND the dual-pane panel) -- the
+      // old Duo resolved as `tablet` and got the L/R bucket for free.
+      const drawerPreview = this.isSidePanePreview && this.showMobilePreview;
       const preview = (this.dualScreenActive || drawerPreview) && this.showMobilePreview ? "-pv" : "";
-      const side = drawerPreview ? (this.previewDrawerSide === "left" ? "L" : "R") : "";
+      const side = drawerPreview ? (this.effectiveHandedness === "left" ? "L" : "R") : "";
       const widthBucket = Math.round(Math.max(0, this._feedVirtualContentWidth()) / 64);
-      return `${mode}|${cols}|${duo}${preview}${side}|w${widthBucket}`;
+      // ZING-24 review AB #4: three more SYNCHRONOUS row-height dimensions --
+      // (a) the cover-height mode (fixed auto box vs width-adaptive cover:
+      //     same columns + gap, rows 125px apart), (b) the dense flag (its
+      //     text/badge/cover rules move the row height), (c) the sidebar rail
+      //     state (collapsing it widens the zone by ~224px without moving the
+      //     viewport bucket). All three are plain ref/computed reads, so the
+      //     ZING-17 sync boundary holds: no ResizeObserver pixel enters the
+      //     key and the preview close's same-tick layoutKey comparison stays
+      //     exact.
+      const coverMode = this.feedGridDensity?.auto ? "c0" : "c1";
+      const dense = this.feedGridDense ? "d1" : "d0";
+      const rail = this._feedSidebarRailOn() ? "r1" : "r0";
+      // ZING-51: the hinge width is a synchronous row-height dimension too --
+      // the centre gutter changes the card tracks (hence card heights) and a
+      // same-window 0 -> 27 -> 54 -> 0 switch must not reuse an old stride.
+      // Only the active duo carries it so ordinary single-panel keys stay
+      // byte-identical.
+      const hinge = this.dualScreenActive ? Math.round(this.duoEffectiveHingePx || 0) : null;
+      const hingeKey = hinge === null ? "" : `|h${hinge}`;
+      return `${mode}|${cols}|g${gap}|${duo}${preview}${side}|w${widthBucket}|${coverMode}|${dense}|${rail}${hingeKey}`;
     },
     // One engine call per dependency change. The scalar accessors below are
     // what the template binds: when a scroll lands inside the same row
@@ -1307,6 +1777,11 @@ export default {
   mounted() {
     this.config.REC_SHOW_PAGE_COUNT = true;
     this.refreshTouchInteraction();
+    // ZING-47: the quick-action dock is MEASURED from the gallery zone and
+    // follows its ResizeObserver -- bind the observer here (it also publishes
+    // the first dock, because the dual pane may already be active on the
+    // first frame, before any watcher runs).
+    this._observeFeedZone();
     // Real-browser probe handle: the production build strips Vue's element
     // metadata (`__vueParentComponent` is dev-only), so a CDP probe has no
     // DOM route onto the feed bookkeeping. One assignment, no behaviour.
@@ -1350,6 +1825,9 @@ export default {
   },
   activated() {
     this._pageActive = true;
+    // ZING-47 user round 3: the stack re-docks on KeepAlive re-entry -- the
+    // sidebar geometry may have moved while the page was off screen.
+    this._syncQuickFabDock();
     // ZING-16: re-measure and re-sync the virtual window from the live
     // offset BEFORE the anchor/pixel restore runs, so the padding already
     // describes the full list when the scrollTo lands -- a deep return is
@@ -1418,6 +1896,10 @@ export default {
     this.closeLongPressPicker(true);
     this._feedCoverWindow?.dispose();
     this._feedCoverWindow = null;
+    if (this._feedZoneRo) {
+      this._feedZoneRo.disconnect();
+      this._feedZoneRo = null;
+    }
     // ZING-16: zero-leak teardown of any pending anchor retry window.
     this._clearFeedAnchorRetry();
     // ZING-17: same for an in-flight preview landing.
@@ -1463,6 +1945,25 @@ export default {
     this._maybeReleaseVirtualViewportCovers();
   },
   watch: {
+
+    // ZING-28 review blocker 2 (follow-up): the custom area's open state is
+    // panel-session UI state -- closing the panel (Esc, backdrop, entry
+    // toggle) collapses it again so every open starts "collapsed by default",
+    // and a settings-page or restored-config change can never leave the area
+    // expanded while the linked preset is no longer custom.
+    displaySettingsOpen(open) {
+      if (!open) this.feedGridCustomOpen = false;
+      // ZING-48: capture the trigger's screen BEFORE the menu's first paint.
+      if (open) this.syncDisplayMenuPlacement();
+      else this.displayMenuSide = "";
+    },
+    // ZING-48: re-derive the trigger's screen when the band moves under an
+    // open menu -- the class is reactive, so the CSS re-pins at once.
+    occlusionGeometry(next, prev) {
+      if (!this.displaySettingsOpen) return;
+      if (next.gap === prev.gap && next.leftWidth === prev.leftWidth && next.rightWidth === prev.rightWidth) return;
+      this.syncDisplayMenuPlacement();
+    },
 
     // Mirror the picker's lifetime into the store so the shell's sidebar gesture
     // can stand down while the picker owns the pointer. Watching the open flag
@@ -1549,14 +2050,10 @@ export default {
         this.syncMobilePreviewFromRoute();
       },
     },
-    quickTagDialogOpen(val) {
-      if (!val) this.quickTagSuggestSeq += 1;
-      if (!val && this.showDesktopHoverPreview) {
-        this.showDesktopHoverPreview = false;
-        this.desktopHoverPreviewItem = null;
-      }
-    },
     showMobilePreview(next) {
+      // ZING-47 user round 3: opening / closing a side pane can uncover or
+      // cover the stack -- re-dock it either way.
+      this._syncQuickFabDock();
       if (next) {
         this.ensureLeftTabletPreviewRailMode();
         // ZING-17: land the clicked card at its viewport place inside the NEW
@@ -1577,9 +2074,22 @@ export default {
         }
       }
     },
-    previewDrawerSide() {
+    // ZING-36: the rail sync follows the RESOLVED handedness -- under desktop
+    // a preference change must not move the (tablet-only) rail state.
+    effectiveHandedness() {
       this.ensureLeftTabletPreviewRailMode();
       this.restoreLeftTabletPreviewRailMode();
+      this._syncQuickFabDock();
+    },
+    // ZING-47: the dual-pane state moving (auto recognition, a manual choice,
+    // a fold / resize) re-docks or releases the quick-action stack.
+    dualScreenActive() {
+      this._syncQuickFabDock();
+    },
+    // ZING-47 user round 3: the zone node appearing or re-appearing (v-if
+    // branches, KeepAlive re-entry) re-binds the boundary observer.
+    "$refs.homeItemsZone"() {
+      this._observeFeedZone();
     },
     effectivePreviewUiMode() {
       this.closeDesktopHoverPreview();
@@ -1604,6 +2114,68 @@ export default {
     },
   },
   methods: {
+    // ZING-47: the floating quick-action stack docks to the CORNER of the
+    // gallery panel it belongs to, following the handedness mirror: right
+    // hands keep the left edge, left hands the mirrored right edge. The shell
+    // (MainLayout) renders the stack from dashboardStore, so this page --
+    // which owns the handedness and the dual-pane state -- publishes the dock
+    // there; the store's own rail/drawer offsets stay for non-duo layouts.
+    //
+    // ZING-24 review #1/#2: observe the feed zone's own width -- the sidebar
+    // rail, the tablet drawer and the duo split move it without a window
+    // resize, and the dense threshold + adaptive cover height read it. The
+    // callback writes only when the rounded width actually moved (the
+    // element-observer rule from the lessons learned: observe the element,
+    // never poll, and guard for Node/SSR).
+    //
+    // ZING-47 user round 3: the SAME observer re-docks the stack -- the
+    // gallery boundary moves with the sidebar (temporary overlay, rail,
+    // permanent drawer) and only the painted geometry knows which, so the
+    // dock is measured from the zone rect instead of the 960px-breakpoint /
+    // rail-preference guess that parked the stack 292px off the gallery.
+    _observeFeedZone() {
+      const zoneEl = this.$refs?.homeItemsZone;
+      if (typeof ResizeObserver === "function" && zoneEl) {
+        if (!this._feedZoneRo) {
+          this._feedZoneRo = new ResizeObserver((entries) => {
+            const entry = entries && entries[0];
+            const w = Math.round(Number(entry?.contentRect?.width || 0));
+            if (w > 0 && w !== this.feedContentWidthPx) this.feedContentWidthPx = w;
+            this._syncQuickFabDock();
+          });
+        }
+        this._feedZoneRo.disconnect();
+        this._feedZoneRo.observe(zoneEl);
+      }
+      this._syncQuickFabDock();
+    },
+    _syncQuickFabDock() {
+      if (!this.dualScreenActive) {
+        // Single-panel layouts hug the gallery's REAL edge (container inset
+        // included). The handedness mirror applies only where a side pane can
+        // cover the stack -- the tablet drawer docked left; desktop and the
+        // phone sheet keep the standard left dock.
+        const zone = this.$refs?.homeItemsZone;
+        const rect = zone && typeof zone.getBoundingClientRect === "function"
+          ? zone.getBoundingClientRect()
+          : null;
+        if (!rect || !(rect.width > 0)) {
+          this.quickFabDock = null;
+          return;
+        }
+        const mirrored = this.isTabletDrawerPreview && this.effectiveHandedness === "left" && this.showMobilePreview;
+        const viewportW = (typeof document !== "undefined" && document.documentElement?.clientWidth) || 0;
+        const inset = Math.max(8, Math.round(mirrored ? viewportW - rect.right - 2 : rect.left - 2));
+        this.quickFabDock = mirrored
+          ? { side: "right", offsetPx: inset }
+          : { side: "left", offsetPx: inset };
+        return;
+      }
+      this.quickFabDock = {
+        side: this.effectiveHandedness === "left" ? "right" : "left",
+        offsetPx: 24,
+      };
+    },
     // Detach distant cover sources so the browser can reclaim image resources.
     // Restoring the same URL allows cache reuse; actual residency is browser-managed.
     registerFeedCard(el, item, globalIndex = -1) {
@@ -1660,14 +2232,66 @@ export default {
     duoFeedGridStyle() {
       if (!this.dualScreenActive) return null;
       const st = dualScreen.state;
+      const d = this.feedGridDensity;
       return buildDuoFeedGridStyle({
         leftWidth: st.leftWidth,
         rightWidth: st.rightWidth,
         hinge: st.gap,
+        // ZING-24: the resolved gap rides the duo geometry -- an explicit or
+        // preset tier paints on the duo too; auto keeps the module's fixed
+        // 12px (the resolver folds it in). `duoPerPanel` / `previewColumns`
+        // are the same density-resolved counts the cell styles pin, so the
+        // tracks, the cards and the virtual window's row math stay in sync.
+        gap: d?.gapPx,
+        perPanel: d?.duoPerPanel,
+        previewColumns: d?.columns,
         // Detail open: the right panel belongs to the card, so the feed is two
         // across inside the left one (the row narrows via `.duo-feed-left`).
         preview: this.showMobilePreview,
       });
+    },
+    // ZING-24: the single-screen container geometry. The duo keeps its own
+    // five-track inline geometry (`duoFeedGridStyle()` above); everything else
+    // is an exact N-way split with the resolved gap -- the 12-span `v-col`
+    // ladder is gone, so 5 columns really divide the row.
+    // ZING-24 review AB #3: the ONE card-width estimate the dense / ultra /
+    // cover rules share. The observed zone width already sits INSIDE the
+    // container's horizontal padding, so it carries no inset of its own --
+    // subtracting 48px from it twice mis-sized every cover (and mis-judged the
+    // dense threshold by a card-gap worth of pixels). Only the viewport-width
+    // fallback (the first frame, before the ResizeObserver lands) represents
+    // the shell rather than the content box, and only that path pays the 48px
+    // container inset.
+    _feedCardWidthEstimate() {
+      const d = this.feedGridDensity;
+      if (!d || !(Number(d.columns) > 0)) return 0;
+      let cw = Number(this.feedContentWidthPx || 0);
+      let pad = 0;
+      if (!(cw > 0)) {
+        cw = Number(this._feedVirtualContentWidth() || 0);
+        pad = 48;
+      }
+      if (!(cw > 0)) return 0;
+      const cols = Math.max(1, Number(d.columns) || 1);
+      const gap = Math.max(0, Number(d.gapPx || 0));
+      return (cw - pad - Math.max(0, cols - 1) * gap) / cols;
+    },
+    feedGridStyle() {
+      if (this.dualScreenActive) return this.duoFeedGridStyle();
+      const d = this.feedGridDensity;
+      const cols = Math.max(1, Number(d?.columns || 1));
+      const gapPx = Math.max(0, Number(d?.gapPx || 0));
+      const style = {
+        gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+        columnGap: `${gapPx}px`,
+        rowGap: `${gapPx}px`,
+      };
+      // ZING-24 review #2: the adaptive cover height rides the container as a
+      // CSS variable; `.cover-ph` reads it with the historic 190/220px
+      // fallbacks, so auto mode and the duo keep the exact old geometry.
+      const coverH = Number(this.feedCoverHeightPx || 0);
+      if (coverH > 0) style["--feed-cover-h"] = `${coverH}px`;
+      return style;
     },
     // ZING-16: `localIndex` is the window-relative position used by the
     // virtual branch -- `visibleStartIndex` is always a row start, so the
@@ -1678,6 +2302,7 @@ export default {
       return duoFeedCellStyle(localIndex, {
         dualScreen: this.dualScreenActive,
         preview: this.showMobilePreview,
+        perPanel: this.feedGridDensity?.duoPerPanel,
       });
     },
     // --- ZING-16: row-based virtual grid wiring ------------------------------
@@ -1686,9 +2311,13 @@ export default {
     _feedVirtualRowEstimate() {
       const mode = String(this.homeViewMode || "wide");
       const rowHeight = FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES[mode] || FEED_VIRTUAL_ROW_HEIGHT_ESTIMATES.wide;
+      // ZING-24: the row gap follows the RESOLVED density -- the configured
+      // gap seeds the first frame (the measured cache still refines it from
+      // the painted DOM per layout key, and the layout key now carries the
+      // gap, so a density switch never reuses another gap's stride).
       const rowGap = mode === "list"
         ? 0
-        : (this.dualScreenActive ? FEED_VIRTUAL_DUO_ROW_GAP : FEED_VIRTUAL_GRID_ROW_GAP);
+        : Math.max(0, Number(this.feedGridDensity?.gapPx ?? FEED_GRID_AUTO_GAP_PX));
       return { rowHeight, rowGap };
     },
     // ZING-17: the feed's CONTENT width -- the width bucket in the layout
@@ -1700,7 +2329,15 @@ export default {
     _feedVirtualContentWidth() {
       const vw = Number(this.viewportWidth || 0);
       if (this.dualScreenActive && this.showMobilePreview) {
-        return Math.max(0, Number(dualScreen.state.leftWidth || vw) - 48);
+        // ZING-21 (AB arbitration): in LEFT-handed duo the preview pane takes
+        // the LEFT screen and the feed lives on the RIGHT one, so the row
+        // geometry -- and therefore the content-width bucket -- follows the
+        // right panel; right-handed duo keeps the left panel. Same -48px
+        // container inset the CSS max-width rules assume.
+        const sideWidth = this.effectiveHandedness === "left"
+          ? Number(dualScreen.state.rightWidth || dualScreen.state.leftWidth || vw)
+          : Number(dualScreen.state.leftWidth || vw);
+        return Math.max(0, sideWidth - 48);
       }
       if (this.isTabletDrawerPreview && this.showMobilePreview) {
         return Math.max(0, vw - 440);
@@ -1787,6 +2424,11 @@ export default {
         this.feedVirtualListOffsetTop = Math.max(0, zoneTop);
         this._stampFeedVirtualOffsetTop();
       }
+      // ZING-24 review #2: the zone's painted width is the cover/dense basis;
+      // the observer keeps it current between layout passes, this read covers
+      // the first frame and observer-less environments.
+      const zoneW = Math.round(Number(rect.width || 0));
+      if (zoneW > 0 && zoneW !== this.feedContentWidthPx) this.feedContentWidthPx = zoneW;
       this._scheduleFeedVirtualRowMeasure();
     },
     // The window's rows must have PAINTED once: a never-painted card answers
@@ -1815,7 +2457,9 @@ export default {
     _refineFeedVirtualGeometry() {
       const win = this.$refs?.feedVirtualWindow;
       if (win && !this.feedPaged && typeof win.querySelector === "function") {
-        const firstRow = win.querySelector(".v-list-item") || win.querySelector(".v-col");
+        // ZING-24: the grid rows are `.feed-grid-cell` divs now (the
+        // `.v-col` ladder is gone); list rows keep `.v-list-item`.
+        const firstRow = win.querySelector(".v-list-item") || win.querySelector(".feed-grid-cell");
         const grid = this.feedVirtualGridSnapshot;
         const stride = Number(grid?.rowStride || 0);
         if (firstRow && typeof firstRow.getBoundingClientRect === "function" && stride > 0) {
@@ -1847,8 +2491,10 @@ export default {
       if (typeof window === "undefined" || this.feedPaged) return;
       const win = this.$refs?.feedVirtualWindow;
       if (!win || typeof win.querySelectorAll !== "function") return;
-      const rowHost = win.querySelector(".v-row");
-      const rows = win.querySelectorAll(rowHost ? ".v-col" : ".v-list-item");
+      // ZING-24: the row host is the CSS Grid container; its cells are the
+      // measured rows. (List branches keep `.v-list-item` rows.)
+      const rowHost = win.querySelector(".feed-grid");
+      const rows = win.querySelectorAll(rowHost ? ".feed-grid-cell" : ".v-list-item");
       const vh = Number(window.innerHeight || 0);
       let rowEl = null;
       for (const el of rows) {
@@ -1889,7 +2535,10 @@ export default {
     },
     _maybeMeasureFeedVirtualRows() {
       if (!this._pageActive || this.feedPaged) return;
-      const stamp = `${this.feedVirtualLayoutKey}|${this.feedVirtualStartRow}|${this.feedVirtualEndRow}`;
+      // ZING-24 review #2: the adaptive cover height is row geometry too --
+      // when it moves (a density switch resizes the cover box) the stamp
+      // changes and the window remeasures its real row stride once.
+      const stamp = `${this.feedVirtualLayoutKey}|${this.feedVirtualStartRow}|${this.feedVirtualEndRow}|${this.feedCoverHeightPx ?? 0}`;
       if (stamp === this.feedVirtualMeasuredStamp) return;
       this.feedVirtualMeasuredStamp = stamp;
       this._scheduleFeedVirtualRowMeasure();
@@ -1942,7 +2591,28 @@ export default {
     // "your library is empty" is a dead end for someone who skipped the setup
     // wizard's upload step.
     goToUploader() {
-      this.$router.push({ path: "/tools", query: { tab: "file_manager" } }).catch(() => null);
+      // A successful upload must also clear the empty-library dead end the
+      // user is looking at: refresh the feed so the first gallery shows up.
+      useUploadDialogStore().openDialog("", () => {
+        if (typeof this.resetHomeFeed === "function") {
+          this.resetHomeFeed().catch(() => null);
+        }
+      });
+    },
+    // ZING-32: the toolbar upload button. The same shared picker the toolbox
+    // and the empty-library CTA open -- folder mode aims it at the directory
+    // being browsed (normalised exactly like the folder scroll key), every
+    // other tab at the library root; a successful import refreshes the feed.
+    openHomeUploadDialog() {
+      let target = "";
+      if (this.homeTab === "local_gallery" && this.isLocalFolderMode()) {
+        target = String(this.localFolderPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      }
+      useUploadDialogStore().openDialog(target, () => {
+        if (typeof this.resetHomeFeed === "function") {
+          this.resetHomeFeed().catch(() => null);
+        }
+      });
     },
     onCardClick(item) {
       if (Date.now() < Number(this._longPressSuppressClickUntil || 0)) return;
@@ -1953,29 +2623,84 @@ export default {
     // control belongs to that control, and a tap on the space between them means
     // "put the pane away" -- until now only the card's own back arrow could.
     onPageShellClick(event) {
-      if (!this.isTabletDrawerPreview) return;
+      // ZING-47 review #2: a tap on the space beside the pane puts the pane
+      // away in EVERY side-docked presentation, the dual pane included.
+      if (!this.isSidePanePreview) return;
       if (!this.showMobilePreview) return;
       const el = event?.target;
       if (!el || typeof el.closest !== "function") return;
       if (el.closest(SHELL_CLICK_KEEPS_PREVIEW)) return;
       this.closeMobilePreview();
     },
-    homeGridColumns() {
-      if (this.dualScreenActive) return this.showMobilePreview ? 2 : 4;
+    // ZING-24/28: the display panel's chips and view cards write the choices
+    // through `dashboardStore`'s shared actions (`setFeedViewMode`,
+    // `setFeedGridPreset`, `setFeedGridColumns`, `setFeedGridGap` -- exposed
+    // by `setup()` returning the store, so the template keeps calling them by
+    // name). ZING-29: those actions commit the browser-local preference
+    // record (instant preview + auto-save to localStorage, no /api/config
+    // write) and apply the same two-way linkage the pure helpers define:
+    // picking a named preset resets columns/gap to "auto" and collapses the
+    // custom area, picking an explicit column/gap flips the preset to
+    // "custom" and keeps the area open, returning both to "auto" puts the
+    // preset back. The settings page's density card calls the SAME actions,
+    // so neither entry can drift.
+    // Esc inside the panel closes it and hands focus back to the entry.
+    closeDisplaySettings() {
+      this.displaySettingsOpen = false;
+      this.$nextTick(() => {
+        const entry = this.$refs.displaySettingsEntry;
+        const el = (entry && entry.$el) || entry;
+        if (el && typeof el.focus === "function") el.focus();
+      });
+    },
+    // ZING-48: the shared side-modifier helper for teleported sheet content.
+    paneClass(base) {
+      return this.occluded ? [base, `${base}--${this.occludedPaneSide}`] : base;
+    },
+    // ZING-48: capture the display menu's trigger rect while it is open and
+    // remember which screen it lives on; the app.css side rules pin the panel
+    // there. Re-run on every geometry change so a resize / fold / template
+    // switch re-pins an already-open menu.
+    syncDisplayMenuPlacement() {
+      if (!this.occluded) {
+        this.displayMenuSide = "";
+        return;
+      }
+      const entry = this.$refs.displaySettingsEntry;
+      const el = (entry && entry.$el) || entry;
+      if (!el || typeof el.getBoundingClientRect !== "function") return;
+      const rect = el.getBoundingClientRect();
+      this.displayMenuSide = screenForRect(rect, this.occlusionGeometry);
+    },
+    // The rail narrows the shell only on a PERMANENT drawer (desktop,
+    // non-duo): mobile and duo force the overlay, where the rail flag moves
+    // nothing. Read synchronously for the layout key (review AB #4).
+    _feedSidebarRailOn() {
+      const layout = useLayoutStore();
+      return Boolean(layout?.rail) && !this.isMobile && !this.dualScreenActive;
+    },
+    // --- ZING-19: the viewport breakpoint ladder ------------------------------
+    // The column counts the OLD `<v-col>` bindings painted, read at Vuetify 4's
+    // OWN breakpoints (600 / 840 / 1145 / 1545 / 2138 -- NOT the old
+    // 600/960/1280/1904): wide renders 2 / 3 / 4 per row, compact 3 / 4 / 6.
+    // ZING-24 moved the duo branch out of here -- the density resolver folds
+    // the duo geometry -- and renamed this the breakpoint SOURCE: everything
+    // left on "auto" still paints exactly these counts.
+    homeGridBreakpointColumns() {
       const w = Number(this.viewportWidth || (typeof window !== "undefined" ? window.innerWidth : 0) || 0);
       const wide = String(this.homeViewMode || "wide") === "wide";
-      // ZING-19: Vuetify 4's grid breakpoints are 600 / 840 / 1145 / 1545 /
-      // 2138 -- NOT the old 600/960/1280/1904 -- and the feed's `:sm/:md/:lg`
-      // col bindings switch at those widths (wide: 2 / 3 / 4 per row, compact:
-      // 3 / 4 / 6). The row math has to read the SAME thresholds: a count that
-      // disagrees with the painted grid makes the virtual window's row numbers
-      // drift a whole row away from the painted rows, so the preview close
-      // lands the card one row off (measured on the tablet probe: 308px at a
-      // 1180px viewport, where the DOM packs the lg tier -- 4 wide / 6 compact).
       if (w >= 1145) return wide ? 4 : 6;
       if (w >= 840) return wide ? 3 : 4;
       if (w >= 600) return wide ? 2 : 3;
       return 1;
+    },
+    // The EFFECTIVE painted column count -- density settings first, breakpoints
+    // last. Every consumer (the virtual window's row math, the long-press
+    // picker's row slicing, the single-column touch guard) reads THIS, so the
+    // painted grid and the window math can never disagree (the ZING-19 drift
+    // contract, now covering the explicit densities too).
+    homeGridColumns() {
+      return Math.max(1, Number(this.feedGridDensity?.columns || 1));
     },
     openLongPressPicker(item, index, touch) {
       if (this._longPressCancelled) return;
@@ -2160,7 +2885,9 @@ export default {
       }
     },
     ensureLeftTabletPreviewRailMode() {
-      if (!this.isTabletDrawerPreview || !this.showMobilePreview || this.previewDrawerSide !== "left") return;
+      // ZING-47 review #2: the left-handed rail sync covers the dual pane too
+      // (the old Duo resolved as `tablet` and ran it).
+      if (!this.isSidePanePreview || !this.showMobilePreview || this.effectiveHandedness !== "left") return;
       const layout = useLayoutStore();
       if (this._leftPreviewPrevRail === null) {
         this._leftPreviewPrevRail = !!layout.rail;
@@ -2171,7 +2898,7 @@ export default {
     },
     restoreLeftTabletPreviewRailMode(force = false) {
       if (this._leftPreviewPrevRail === null) return;
-      if (!force && this.isTabletDrawerPreview && this.showMobilePreview && this.previewDrawerSide === "left") return;
+      if (!force && this.isSidePanePreview && this.showMobilePreview && this.effectiveHandedness === "left") return;
       const layout = useLayoutStore();
       layout.rail = !!this._leftPreviewPrevRail;
       this._leftPreviewPrevRail = null;
@@ -2202,9 +2929,11 @@ export default {
       this._mobilePreviewSwipeTracking = false;
       const absDx = Math.abs(dx);
       const absDy = Math.abs(dy);
-      if (!this.isTabletDrawerPreview || absDx < 64 || absDx < absDy * 1.2) return;
-      const closeBySwipe = (this.previewDrawerSide === "left" && dx <= -64)
-        || (this.previewDrawerSide !== "left" && dx >= 64);
+      // ZING-47 review #2: the swipe-close gesture belongs to every
+      // side-docked pane, the dual pane included.
+      if (!this.isSidePanePreview || absDx < 64 || absDx < absDy * 1.2) return;
+      const closeBySwipe = (this.effectiveHandedness === "left" && dx <= -64)
+        || (this.effectiveHandedness !== "left" && dx >= 64);
       if (closeBySwipe) {
         this.closeMobilePreview();
       }
@@ -3249,7 +3978,7 @@ export default {
       // Overlays own the screen: a refresh behind an open pane would reset the
       // rows the pane points at.
       if (this.showMobilePreview || this.showDesktopHoverPreview || this.tagExploreOpen
-        || this.quickTagDialogOpen || this.longPressPickerOpen) return false;
+        || this.longPressPickerOpen) return false;
       // An anchor mid-flight owns the feed's place: refreshing now would reset
       // the very rows the anchor will restore against.
       if (this._feedAnchorForCurrentFeed()) return false;
@@ -3274,7 +4003,7 @@ export default {
       // holding a deep saved offset, an open overlay or an in-flight anchor
       // must not be reset to page one by the switch itself.
       if (this.showMobilePreview || this.showDesktopHoverPreview || this.tagExploreOpen
-        || this.quickTagDialogOpen || this.longPressPickerOpen) return false;
+        || this.longPressPickerOpen) return false;
       const anchor = this._feedAnchor;
       if (anchor && anchor.feedKey === this._feedScrollKeyFor(nextTab)) return false;
       return Number(readFeedScroll(this._feedScrollKeyFor(nextTab))) <= AUTO_REFRESH_TOP_SLOP;
@@ -3328,8 +4057,10 @@ export default {
       this._hoverPendingPos = null;
       this._hoverTargetRect = null;
       this._hoverInsidePreview = false;
+      this.desktopGhostEditActive = false;
       this.showDesktopHoverPreview = false;
       this.desktopHoverPreviewItem = null;
+      this.desktopHoverPreviewMaxHeightPx = 0;
     },
     clearDesktopHoverTimer() {
       if (this._hoverLeaveTimer) {
@@ -3343,10 +4074,23 @@ export default {
     _openDesktopHoverPreview(item, pos) {
       this.desktopHoverPreviewItem = item || null;
       const p = pos || { x: 8, y: 8 };
-      this.desktopHoverPreviewX = Number(p.x || 8);
-      this.desktopHoverPreviewY = Number(p.y || 8);
+      this._applyDesktopHoverPosition(p);
       this.showDesktopHoverPreview = !!item;
       this.desktopHoverPreviewKey = Number(this.desktopHoverPreviewKey || 0) + 1;
+      // A new ghost card starts in the browse state; the fresh PreviewCard
+      // instance does not emit an edit-mode change of its own.
+      this.desktopGhostEditActive = false;
+    },
+    /**
+     * ZING-27: every ghost reposition funnels through here -- x, y AND the
+     * card's height budget move together (resolveDesktopHoverPosition returns
+     * all three from one computation), so the card can never keep a stale
+     * budget from a previous placement.
+     */
+    _applyDesktopHoverPosition(pos) {
+      this.desktopHoverPreviewX = Number(pos?.x || 8);
+      this.desktopHoverPreviewY = Number(pos?.y || 8);
+      this.desktopHoverPreviewMaxHeightPx = Math.max(0, Number(pos?.maxHeightPx || 0));
     },
     _scheduleDesktopHoverOpen(item, event) {
       const pos = this.positionDesktopHoverPreview(event);
@@ -3383,8 +4127,7 @@ export default {
       if (currentKey && currentKey === nextKey && this.desktopHoverPreviewItem) {
         const pos = this.positionDesktopHoverPreview(event);
         if (pos) {
-          this.desktopHoverPreviewX = Number(pos.x || 8);
-          this.desktopHoverPreviewY = Number(pos.y || 8);
+          this._applyDesktopHoverPosition(pos);
         }
         return;
       }
@@ -3399,8 +4142,7 @@ export default {
       const pos = this.positionDesktopHoverPreview();
       if (!pos) return;
       if (currentKey && currentKey === nextKey && this.desktopHoverPreviewItem) {
-        this.desktopHoverPreviewX = Number(pos.x || 8);
-        this.desktopHoverPreviewY = Number(pos.y || 8);
+        this._applyDesktopHoverPosition(pos);
         return;
       }
       if (pendingKey && pendingKey === nextKey) {
@@ -3418,7 +4160,7 @@ export default {
       this._hoverPendingPos = null;
       if (this._hoverLeaveTimer) clearTimeout(this._hoverLeaveTimer);
       this._hoverLeaveTimer = setTimeout(() => {
-        if (!this._hoverInsidePreview && !this.quickTagDialogOpen) {
+        if (!this._hoverInsidePreview && !this.desktopGhostEditActive) {
           this.showDesktopHoverPreview = false;
           this.desktopHoverPreviewItem = null;
         }
@@ -3433,10 +4175,14 @@ export default {
     },
     onGhostPreviewLeave() {
       this._hoverInsidePreview = false;
-      if (!this.quickTagDialogOpen) {
+      if (!this.desktopGhostEditActive) {
         this.showDesktopHoverPreview = false;
         this.desktopHoverPreviewItem = null;
       }
+    },
+    // ZING-22: the ghost's card entered/left its edit variant.
+    onGhostEditModeChange(active) {
+      this.desktopGhostEditActive = !!active;
     },
     positionDesktopHoverPreview(event = null) {
       let rect = this._hoverTargetRect;
@@ -3446,16 +4192,11 @@ export default {
         rect = target.getBoundingClientRect();
         this._hoverTargetRect = rect;
       }
-      const panelW = 480;
-      const panelH = Math.round(window.innerHeight * 0.82);
-      const gap = 6;
-      const rightX = rect.right + gap;
-      const leftX = rect.left - panelW - gap;
-      let x = rightX;
-      if (x + panelW > window.innerWidth - 8) x = Math.max(8, leftX);
-      let y = rect.top;
-      if (y + panelH > window.innerHeight - 8) y = Math.max(8, window.innerHeight - panelH - 8);
-      return { x: Math.round(Math.max(8, x)), y: Math.round(Math.max(8, y)) };
+      // ZING-27: placement AND the card's height budget from one source.
+      return resolveDesktopHoverPosition(rect, {
+        width: Number(window.innerWidth || 0),
+        height: Number(window.innerHeight || 0),
+      });
     },
     showNlToggle() {
       return true;
@@ -3524,160 +4265,51 @@ export default {
         // store/api layer handles error text elsewhere
       }
     },
-    customNamespaceDefs() {
-      const settingsStore = useSettingsStore();
-      return Array.isArray(settingsStore?.customNamespaceDefs) ? settingsStore.customNamespaceDefs : [];
-    },
-    // Every namespace the quick-add picker can offer: built-ins plus the custom
-    // ones defined in settings.
-    quickTagNamespaceOptions() {
-      const custom = this.customNamespaceDefs();
-      const out = [];
-      const seen = new Set();
-      const push = (rawKey) => {
-        const key = normalizeNamespaceKey(rawKey, { fallbackToOther: false });
-        if (!key || seen.has(key)) return;
-        seen.add(key);
-        out.push({ title: getNamespaceDisplayLabel(key, this.t, custom), value: key });
-      };
-      for (const def of BUILTIN_NAMESPACE_DEFS) push(def?.key);
-      for (const def of custom || []) push(def?.key);
-      return out;
-    },
     categoryLabelFor(cat) {
       return getCategoryLabel(cat, this.t);
     },
-    displayQuickTag(tag) {
-      return stripUserTagMarker(tag);
-    },
-    // Switching namespace invalidates the suggestion list: it was filtered to
-    // the old namespace on purpose.
-    onQuickTagNamespaceChange(v) {
-      this.quickTagSuggestSeq += 1;
-      this.quickTagNs = normalizeNamespaceKey(v || "other", { fallbackToOther: true }) || "other";
-      this.quickTagSuggest = [];
-      const kw = String(this.quickTagSearch || "").trim();
-      if (kw) this.onQuickTagSearch(kw);
-    },
     /**
-     * Enter (or the add button) turns the box contents into a tag.
+     * ZING-22: a PreviewCard edit-mode save landed.
      *
-     * The namespace is a separate control, so the typed text IS the value -- a
-     * phrase that matched no suggestion is added just the same. An explicit
-     * `ns:value` (e.g. a cross-namespace suggestion) is honored as-is; the
-     * picked namespace is only the fallback.
+     * Same contract as the retired quick-add dialog's apply: fold the
+     * batch-update deltas into the row already on screen (a single-card refresh
+     * that keeps the scroll position), and re-point every open pane at the
+     * patched row. A whole-feed reset stays reachable ONLY as the fallback for
+     * a row nobody can find or a refused edit -- the happy path must never
+     * rebuild the grid.
      */
-    commitQuickTag() {
-      const label = String(this.quickTagSearch || "").trim();
-      if (!label) return;
-      const ns = normalizeNamespaceKey(this.quickTagNs, { fallbackToOther: true }) || "other";
-      const full = normalizeUserTagInput(label, { fallbackNs: ns });
-      if (!full) return;
-      this.quickTagSuggestSeq += 1;
-      const next = Array.isArray(this.quickTagInput) ? this.quickTagInput : [];
-      if (!next.some((x) => String(x).toLowerCase() === full.toLowerCase())) {
-        this.quickTagInput = [...next, full];
-      }
-      this.quickTagSearch = "";
-      this.quickTagSuggest = [];
-    },
-    pickQuickTagSuggestion(label) {
-      this.quickTagSearch = String(label || "").trim();
-      this.commitQuickTag();
-    },
-    removeQuickTag(tag) {
-      const key = String(tag || "").toLowerCase();
-      this.quickTagInput = (this.quickTagInput || []).filter((x) => String(x).toLowerCase() !== key);
-    },
-    openQuickTagDialog(item) {
-      const it = item || null;
-      if (String(it?.source || "") !== "works") return;
-      if (!String(it?.arcid || "").trim()) return;
-      this.quickTagSuggestSeq += 1;
-      this.quickTagItem = it;
-      this.quickTagNs = "other";
-      this.quickTagInput = [];
-      this.quickTagSearch = "";
-      this.quickTagSuggest = [];
-      this.quickTagDialogOpen = true;
-      this._hoverInsidePreview = true;
-      this.showDesktopHoverPreview = false;
-      this.desktopHoverPreviewItem = null;
-    },
-    closeQuickTagDialog() {
-      this.quickTagSuggestSeq += 1;
-      this.quickTagDialogOpen = false;
-      this.quickTagSaving = false;
-      this.quickTagItem = null;
-      this.quickTagNs = "other";
-      this.quickTagInput = [];
-      this.quickTagSearch = "";
-      this.quickTagSuggest = [];
-      this._hoverInsidePreview = false;
-    },
-    async onQuickTagSearch(q) {
-      const seq = ++this.quickTagSuggestSeq;
-      const kw = String(q || "").trim();
-      if (!kw) {
-        this.quickTagSuggest = [];
+    async onPreviewMetaUpdated(payload) {
+      const arcid = String(payload?.arcid || "").trim();
+      const edit = (payload?.edit && typeof payload.edit === "object") ? payload.edit : null;
+      const ns = String(payload?.namespace || "").trim();
+      const target = arcid ? this.findMetaTargetItem(arcid) : null;
+      if (!arcid || !edit) {
+        await this.resetHomeFeed();
+        this.refreshOpenPreviewFromFeed();
         return;
       }
-      // Suggestions are fetched per keystroke, so a slow early reply must not
-      // overwrite the list a later one produced.
-      const ns = this.quickTagNs;
-      try {
-        const res = await getHomeTagSuggest({ q: kw, limit: 20, ui_lang: String(this.config?.DATA_UI_LANG || "zh") });
-        if (seq !== this.quickTagSuggestSeq) return;
-        this.quickTagSuggest = tagSuggestLabels(Array.isArray(res?.items) ? res.items : [], ns);
-      } catch {
-        if (seq !== this.quickTagSuggestSeq) return;
-        this.quickTagSuggest = [];
-      }
-    },
-    async applyQuickTagDialog() {
-      const arcid = String(this.quickTagItem?.arcid || "").trim();
-      if (!arcid) {
-        this.closeQuickTagDialog();
-        return;
-      }
-      this.commitQuickTag();
-      const add = (this.quickTagInput || []).filter(Boolean);
-      if (!add.length) {
-        this.closeQuickTagDialog();
-        return;
-      }
-      const ns = normalizeNamespaceKey(this.quickTagNs, { fallbackToOther: true }) || "other";
-      this.quickTagSaving = true;
-      try {
-        const res = await batchUpdateLocalMeta({ arcids: [arcid], namespace: ns, add_user_tags: add, remove_user_tags: [], clear_user_title: false });
-        this.quickTagItem = null;
-        this.closeQuickTagDialog();
-        // Refresh *this card only*. Re-running the whole feed would also refresh
-        // it, but it re-fetches every other row, drops the scroll position and
-        // flickers the grid for a change that touched one gallery -- which is not
-        // what "edit this card's metadata" should cost. The endpoint answers with
-        // the deltas it applied, so they are folded into the row already on screen.
-        const edit = (Array.isArray(res?.rows) ? res.rows : []).find(
-          (r) => String(r?.arcid || "").trim() === arcid,
-        );
-        if (edit && edit.ok !== false) {
-          const merged = mergeMetaEditIntoItem(this.quickTagTargetItem(arcid), { ...edit, namespace: ns });
-          this.patchHomeItem(merged);
-          this.refreshOpenPreviewFromArcids(arcid);
-        } else {
-          // The row was not the one we thought, or the server refused it: fall
-          // back to the feed so the user is not shown a stale card.
+      if (edit.ok === false) {
+        // The server refused the edit: a stale card is worse than a rebuild --
+        // but only when a row on screen actually holds the gallery.
+        if (target) {
           await this.resetHomeFeed();
           this.refreshOpenPreviewFromFeed();
         }
-      } catch (e) {
-        this.quickTagSaving = false;
-        useToastStore().open(String(e?.response?.data?.detail || e), "warning");
+        return;
       }
+      if (!target) {
+        // Nobody on screen holds this row (an overlay's search result outside
+        // the feed already merged its own snapshot locally): do not pay for a
+        // whole-feed rebuild nobody needs (ZING-22 review round 1).
+        return;
+      }
+      const merged = mergeMetaEditIntoItem(target, { ...edit, namespace: ns });
+      this.patchHomeItem(merged);
+      this.refreshOpenPreviewFromArcids(arcid);
     },
-    // The row the quick-add dialog was opened for, looked up across the feed
-    // states. Used to merge the edit back into the exact snapshot on screen.
-    quickTagTargetItem(arcid) {
+    // The row a metadata edit targets, looked up across the feed states. Used
+    // to merge the edit back into the exact snapshot on screen.
+    findMetaTargetItem(arcid) {
       const key = String(arcid || "").trim();
       if (!key) return null;
       const own = Array.isArray(this.activeHomeState?.items) ? this.activeHomeState.items : [];
@@ -3698,7 +4330,7 @@ export default {
     refreshOpenPreviewFromArcids(arcid) {
       const key = String(arcid || "").trim();
       if (!key) return;
-      const hit = this.quickTagTargetItem(key)
+      const hit = this.findMetaTargetItem(key)
         || (this.$refs.previewCard?.item && String(this.$refs.previewCard.item.arcid || "").trim() === key
           ? this.$refs.previewCard.item
           : null);
@@ -3739,7 +4371,6 @@ export default {
       this.localSortOpen = false;
       this.favoriteDialogOpen = false;
       this.deleteDialogOpen = false;
-      this.quickTagDialogOpen = false;
       this.tagExploreOpen = false;
       this.tagExploreSeedTag = "";
       const hasPv = this.useRoutePreview && !!String(this.$route?.query?.pv || "").trim();
@@ -4317,27 +4948,114 @@ export default {
 </script>
 
 <style scoped>
-/* The rail owns the library/favorites/history switch, so this row only carries
-   the view-mode toggle and stays right-aligned on every breakpoint. */
-.home-tab-row-mobile {
-  align-items: stretch;
-}
-
-.home-tab-row-mobile .home-view-toggle {
-  margin-left: auto;
-}
-
-.home-view-toggle {
+/* ZING-32: the merged toolbar row. The switch slot and the action slot share
+   ONE line, space-between; the action slot's margin-left:auto keeps it
+   hugging the right edge on tabs that render no switch slot (favorites /
+   history), so no blank row is left behind. `wrap` is only the last-resort
+   fallback the plan allows: a phone-portrait row physically cannot carry both
+   labelled switches and the action group on ONE line, so the action group
+   drops to a right-aligned second line instead of the switch labels being
+   hidden. The row is also a size container: the label-drop below keys off the
+   row's OWN width, which is what makes duo half-panels and phone portrait
+   behave alike instead of trusting the device type. */
+.home-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  overflow: visible;
-  border: 0;
-  background: transparent !important;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  container-type: inline-size;
 }
 
-.home-view-toggle :deep(.v-btn) {
-  min-width: 74px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.18) !important;
-  border-radius: 999px !important;
+.home-switch-slot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.home-action-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* The four toolbar actions (sort / filter / view settings / upload) share ONE
+   geometry contract -- same height, 8px small-radius rectangle and an 18px
+   primary glyph -- so the row reads as a single control family (the ZING-31
+   button audit). The view-settings chevron is an accessory glyph and keeps
+   its smaller size; the chevron's rotation transition is untouched. */
+.home-tool-btn {
+  /* ONE size variable carries the shared geometry: 40px everywhere, 44px
+     inside the duo grid (AB round 1), so the icon-only upload key stays a
+     true square on every surface instead of 40x44. */
+  --home-tool-btn-size: 40px;
+  height: var(--home-tool-btn-size);
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+
+.home-tool-btn :deep(.v-icon) {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+}
+
+.home-tool-btn :deep(.v-icon.home-display-btn-chevron) {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+}
+
+/* The upload glyph + label share ONE centring face (AB round 1): with the
+   label hidden the face holds a single child and auto-centres it, which is
+   what keeps the icon dead-centre in the icon-only square. */
+.home-upload-btn-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* Narrow surface (phone portrait, DUO HALF-PANEL, narrow desktop window): the
+   upload button keeps only its icon to save space; the localized title /
+   aria-label stay on the button so hover and assistive tech still read the
+   action, and the square geometry matches the icon-only sort / filter keys.
+   The threshold is the row's own width: a duo right half (~496px) can no
+   longer carry switch labels AND the upload label on one line, so it joins
+   the icon-only tier instead of wrapping or overflowing. */
+@container (max-width: 520px) {
+  .home-upload-label {
+    display: none;
+  }
+
+  .home-upload-btn {
+    padding: 0 !important;
+    width: var(--home-tool-btn-size);
+    /* Vuetify's 64px button floor would keep the icon-only key wide. */
+    min-width: 0;
+    justify-content: center;
+  }
+}
+
+/* Even narrower (phone-portrait rows measure ~310px): the switch labels STAY
+   visible -- the brief never authorised hiding them -- and only tighten, so
+   both labelled switches still sit side by side on ONE switch row; the row's
+   `wrap` then drops the action group below as the last-resort fallback. */
+@container (max-width: 400px) {
+  .home-switch-slot {
+    gap: 4px 10px;
+  }
+
+  .home-switch-slot :deep(.v-label) {
+    font-size: 0.8125rem;
+    padding-inline-start: 4px;
+    white-space: nowrap;
+  }
 }
 
 .mobile-action-row {
@@ -4378,6 +5096,32 @@ export default {
 .home-items-zone {
   min-height: 42vh;
   touch-action: pan-y pinch-zoom;
+}
+
+/* ZING-23 AB arbitration (B1): Vuetify 4 puts
+   `opacity: var(--v-medium-emphasis-opacity)` on `.v-list-item-subtitle`, and
+   an ancestor opacity multiplies down the tree with no per-child override --
+   so the coloured category capsule (and the progress / rating badges riding
+   beside it in the #subtitle slot) washed out to 0.6 (light) / 0.7 (dark and
+   OLED), while the metadata div that ALREADY carries `text-medium-emphasis`
+   was dimmed twice. Reset it to 1 inside the gallery zone only: the badges
+   recover their true 1.0 effective opacity and the metadata row keeps exactly
+   one medium-emphasis pass through its own class. Zero new DOM nodes; the
+   sidebar / settings lists keep Vuetify's default untouched. */
+.home-items-zone :deep(.v-list-item-subtitle) {
+  opacity: 1;
+}
+
+/* ZING-23 AB arbitration (B2): the cover capsule and the progress capsule
+   render 20px tall while a plain caption line is 16px, so pill-less rows came
+   out 4px shorter than pill rows -- and the virtual window's measured row
+   stride then crossed the 0.5px cache threshold every time the viewport's
+   first row switched between the two. Lock the metadata row at the capsule
+   height on BOTH branches: every row shares one height whether or not it
+   carries pills, and an in-place category edit that clears a badge cannot
+   collapse the row either. */
+.list-meta-row {
+  min-height: 20px;
 }
 
 /* ZING-16 review: inside the virtual window every mounted card (<=64, all
@@ -4505,7 +5249,6 @@ export default {
 
 .dashboard-page-shell {
   --tablet-preview-pane-width: min(460px, 92vw);
-  --app-sidebar-rail-width: 56px;
   overflow-x: clip;
 }
 
@@ -4561,7 +5304,13 @@ export default {
 }
 
 .mobile-preview-fullscreen.tablet-preview-drawer.drawer-left {
-  left: var(--app-sidebar-rail-width);
+  /* ZING-47 AB round 3: the plain tablet left drawer follows the sidebar's
+     ACTUAL occupied width (`--v-layout-left`: 0 for the temporary overlay,
+     56px for the rail, the drawer width when permanent). The old fixed 56px
+     rail origin left the gallery's first column and the quick-action stack's
+     left edge underneath the pane whenever the sidebar occupied nothing
+     (768/820/1101px). The duo-specific override below stays byte-identical. */
+  left: var(--v-layout-left, 0px);
   right: auto;
   border-left: 0;
   border-right: 1px solid rgba(var(--v-theme-on-surface), 0.12);
@@ -4597,6 +5346,15 @@ export default {
   padding: 10px 12px;
   background: rgb(var(--v-theme-surface));
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+/* ZING-21: left-handed mirror -- `row-reverse` swaps the two children under
+   the existing `space-between`, moving the [←][⌂] group to the right edge
+   (the side the phone sheet's mirrored action row docks at) and the caption
+   to the left. The background, the border and the buttons' a11y are
+   untouched; right-handed keeps the rule-free historic arrangement. */
+.mobile-preview-toolbar.mobile-preview-toolbar-mirror {
+  flex-direction: row-reverse;
 }
 
 .mobile-preview-body {
@@ -4700,39 +5458,14 @@ export default {
   }
 }
 
-/* Keep both fields usable on narrow phones; the action gets its own row. */
-.quick-tag-composer {
-  display: grid;
-  grid-template-columns: clamp(96px, 38%, 132px) minmax(0, 1fr);
-  gap: 8px;
-  align-items: start;
-}
-
-.quick-tag-ns {
-  min-width: 0;
-}
-
-.quick-tag-input {
-  min-width: 0;
-}
-
-.quick-tag-add {
-  grid-column: 2;
-  justify-self: end;
-}
-
-.tag-suggest-chip {
-  border: 1px solid rgba(148, 163, 184, 0.5);
-}
-
 /* Dual-screen header: the controls form one band across the hinge instead of
    crowding into the left panel and leaving the right one empty.
 
-   Five tracks -- two per panel plus the hinge between -- so the four groups
-   land in a 2 x 2 arrangement: the search field above two equal-width action
-   buttons on the left, the view toggle above the switch row on the right. The
-   hinge track is what keeps the two halves visually separate without any
-   spacer element.
+   Five tracks -- two per panel plus the hinge between -- so the groups land
+   in a 2 x 2 arrangement: the search field above two equal-width action
+   buttons on the left, the merged toolbar row (switches + view settings +
+   upload) on the right. The hinge track is what keeps the two halves
+   visually separate without any spacer element.
 
    `.home-search-row` uses `display: contents`, which is the whole trick: sort
    and filter live inside that row for the single-panel layout, and dissolving
@@ -4757,18 +5490,32 @@ export default {
   display: contents !important;
 }
 
+/* ZING-48: the mobile branch's action row dissolves the same way, so the sort
+   and filter buttons carry their duo grid placement into the 900-959px window
+   (the audit measured them ON the seam there: the row's `margin-left: auto`
+   pushed them to the right edge, which under a band IS the seam). */
+.duo-header .mobile-action-row {
+  display: contents !important;
+}
+
 .duo-header .home-search-input {
   grid-column: 1 / 3;
   grid-row: 1;
 }
 
 /* Two equal buttons rather than two icons: the row they sit on is otherwise
-   empty once the hinge has taken its share. */
+   empty once the hinge has taken its share. The 44px height lives on the
+   shared tool-button contract so sort / filter / view settings / upload grow
+   together inside the duo grid instead of drifting apart -- and the icon-only
+   upload key follows the SAME variable, staying 44x44 square (AB round 1). */
 .duo-header .home-sort-btn,
 .duo-header .home-filter-btn {
   width: 100% !important;
-  height: 44px !important;
   grid-row: 2;
+}
+
+.duo-header .home-tool-btn {
+  --home-tool-btn-size: 44px;
 }
 
 .duo-header .home-sort-btn {
@@ -4783,22 +5530,13 @@ export default {
   grid-column: 1 / 3;
 }
 
-.duo-header .home-tab-row {
-  grid-column: 4 / 6;
-  grid-row: 1;
-  justify-content: flex-end !important;
-}
-
-.duo-header .duo-switch-row {
+/* ZING-32: the merged switch + action row is ONE grid item in the right
+   half -- it keeps its space-between split inside its own tracks, never
+   crossing the hinge and never wrapping onto a second line. */
+.duo-header .home-toolbar-row {
   grid-column: 4 / 6;
   grid-row: 2;
   margin-top: 0 !important;
-}
-
-/* The right panel mirrors the app bar: its controls hug the outer edge, so the
-   two halves read as one band rather than two left-aligned columns. */
-.duo-header .duo-switch-row > .d-flex {
-  justify-content: flex-end;
 }
 
 /* "Load more" is centred in the content width, which is the whole viewport, so
@@ -4815,12 +5553,311 @@ export default {
   --tablet-preview-pane-width: var(--duo-right-width, 50%);
 }
 
+/* ZING-47: a dual pane below the tablet breakpoint (a manual dual-pane choice
+   in a 700-767px window) still docks the pane to its panel, so the shell gives
+   up that panel at EVERY width -- the >=768px media query above only covers the
+   tablet drawer. Inside :global(...) because the scoped compiler drops
+   selectors outside the parens. */
+:global(html.duo-active .dashboard-page-shell.tablet-preview-open-right) {
+  padding-right: var(--duo-right-width, 50%);
+}
+
+/* ZING-21 (AB arbitration round 1): the LEFT-handed duo split. Under
+   `html.duo-active` the sidebar is a temporary overlay -- there is NO 56px
+   permanent rail -- so the tablet `.drawer-left` offset (`left: 56px`) plus
+   the duo width pushed the pane across the physical hinge and swallowed the
+   mirrored `[⌂]` button. Dock the pane to the left screen edge exactly and
+   size it to the left panel (0..537 on a symmetric duo, hinge at 537..564).
+   The existing `.drawer-left` / `.duo-detail-right` rules stay untouched: the
+   plain tablet drawer and the right-handed duo keep their geometry. */
+.mobile-preview-fullscreen.tablet-preview-drawer.drawer-left.duo-detail-right {
+  left: 0;
+  --tablet-preview-pane-width: var(--duo-left-width, 50%);
+}
+
+/* The left-handed duo shell gives up the WHOLE left screen plus the hinge
+   (`--duo-left-width + --duo-hinge`), not the tablet pane width (440px): with
+   the container's own 24px inset the right screen's content then lands 24px
+   clear of the hinge and of the right edge -- pixel-symmetric with the
+   right-handed mode. The whole descendant selector lives inside :global(...)
+   because the scoped compiler drops everything outside the parens. */
+:global(html.duo-active .dashboard-page-shell.tablet-preview-open-left) {
+  padding-left: calc(var(--duo-left-width, 50%) + var(--duo-hinge, 27px));
+}
+
+/* And in left-handed duo the feed row / load-more band live on the RIGHT
+   screen, so they narrow to the right panel instead of the left one. */
+:global(html.duo-active .dashboard-page-shell.tablet-preview-open-left .duo-feed-left),
+:global(html.duo-active .dashboard-page-shell.tablet-preview-open-left .duo-left-band) {
+  max-width: calc(var(--duo-right-width, 100%) - 48px);
+}
+
+/* ZING-24: the gallery grid container. `feedGridStyle()` carries the track
+   count and the resolved gap as inline styles (the duo keeps its own
+   five-track geometry); these class rules are the structural base -- display,
+   sizing and stretch -- plus the cell guard that keeps a long title or a
+   history subtitle from forcing a cell wider than its track (grid items
+   default to `min-width: auto`, the very bug the old flex row had). */
+.feed-grid {
+  display: grid;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: stretch;
+  justify-items: stretch;
+}
+
+.feed-grid > .feed-grid-cell {
+  min-width: 0;
+  max-width: none;
+}
+
+/* ZING-24 dense cards: high column counts on narrow screens (estimated card
+   width < 200px, see `feedGridDense`) tighten the text metrics, padding and
+   badges so titles, ratings and capsules stop overflowing their cards. The
+   cover box turns aspect-driven here (capped both ways) instead of the fixed
+   190/220px -- a 68px-wide card must not carry a 190px-tall letterbox. Auto
+   mode never crosses the threshold, so the default look is untouched. */
+.feed-grid-dense :deep(.home-card .pa-2) {
+  padding: 4px 6px;
+}
+.feed-grid-dense :deep(.home-card .cover-link-title) {
+  font-size: 0.74rem;
+}
+.feed-grid-dense :deep(.home-card .text-caption) {
+  font-size: 0.66rem;
+}
+.feed-grid-dense :deep(.home-card .cover-ph) {
+  height: auto;
+  aspect-ratio: 4 / 5;
+  min-height: 96px;
+  max-height: 240px;
+}
+.feed-grid-dense :deep(.home-card .cat-badge) {
+  right: 4px;
+}
+/* ZING-30: the dense tier no longer RESIZES the capsules -- font size,
+   padding and ring dimensions come from the app.css base rules alone, so
+   switching density presets or column counts keeps the progress ring, the
+   percentage and the category badge at one visual size. What dense keeps
+   here is position only: the tighter insets, and on narrow NON-compact
+   cards the category capsule steps ABOVE the progress capsule instead of
+   sharing its bottom line -- the two stagger vertically, never overlap,
+   never leave the cover, and 100% stays fully visible. The cover box and
+   the grid row height do not move. */
+.feed-grid-dense :deep(.home-card:not(.compact) .cat-badge) {
+  bottom: 30px;
+  /* ZING-30 review AB: symmetric 4px insets (the dense rule already
+     pins right: 4px) -- 4px more usable width than the 12px cap, so
+     short names keep their full right rounded corner and long ones a
+     full ellipsis on phone 4-5 column cards. */
+  max-width: calc(100% - 8px);
+}
+.feed-grid-dense :deep(.home-card.compact .cat-badge) {
+  top: 4px;
+  bottom: auto;
+  /* Same symmetric caps as the non-compact dense rule (the base
+     app.css compact rule reserves 12px for a progress capsule that
+     never rides the compact top lane). */
+  max-width: calc(100% - 8px);
+}
+.feed-grid-dense :deep(.home-card .progress-badge-anchor) {
+  left: 4px;
+  bottom: 4px;
+}
+.feed-grid-dense :deep(.home-card.compact .progress-badge-anchor) {
+  bottom: 26px;
+}
+/* ZING-30 review AB: on the ultra-narrow tier (phone custom 5 columns /
+   12px, inner box 56.8px) the fixed-size 100% capsule (54.58px) plus the
+   4px dense inset overshot the card by ~0.8px. A 2px inset keeps the
+   capsule whole without touching any type size, padding or ring
+   dimension. Pure position, like every other dense rule here. */
+.feed-grid-ultra :deep(.home-card .progress-badge-anchor) {
+  left: 2px;
+}
+.feed-grid-dense :deep(.home-card.compact .cover-title-overlay) {
+  font-size: 0.68rem;
+  padding: 4px 6px;
+}
+
+/* ZING-24 review AB #1: the rating badge was the one dense rule the phone
+   4-5 column cards still overflowed -- five 15px glyphs at the 12px pitch
+   plus the numeric label measure 87px against a ~51px inner box, so the
+   fifth star got waist-cut and the score vanished entirely. Dense shrinks
+   the glyph pitch and the score type; the ULTRA tier (cards under 100px)
+   shows ONE star plus the compact score -- ~28px total, inside even a 65px
+   card. The non-dense 15px / -3px geometry and the CardRatingBadge DOM
+   budget (root + five aria-hidden glyphs, score as a pseudo-element) stay
+   untouched, and nothing hides the overflow: the badge simply fits. */
+.feed-grid-dense :deep(.home-card .card-rating-badge) {
+  gap: 0;
+}
+.feed-grid-dense :deep(.home-card .rating-star) {
+  font-size: 10px;
+  line-height: 10px;
+  margin-right: -2px;
+}
+.feed-grid-dense :deep(.home-card .rating-star:first-child) {
+  margin-left: -1px;
+}
+.feed-grid-dense :deep(.home-card .rating-star--half::after) {
+  font-size: 10px;
+  line-height: 10px;
+}
+.feed-grid-dense :deep(.home-card .card-rating-badge)::after {
+  margin-left: 2px;
+  font-size: 9px;
+  line-height: 1;
+}
+.feed-grid-ultra :deep(.home-card .rating-star:nth-child(n + 2)) {
+  display: none;
+}
+.feed-grid-ultra :deep(.home-card .card-rating-badge)::after {
+  margin-left: 1px;
+}
+
+/* ZING-28: the merged display-settings entry and panel. The entry shares the
+   row with the ZING-32 primary upload action and steps back tonally (grid
+   glyph + chevron, as in the mockup); the
+   panel is a narrow card -- three view-mode selection cards on top, equal-
+   width rounded density segments below, columns / gap ONLY behind "custom",
+   and the resolved column / gap readout at the bottom. Selected options carry
+   the theme primary as a tinted background + primary text (the mockup's green
+   states); unselected stay muted. Narrow screens clamp to 92vw so nothing
+   overflows. */
+.home-display-btn-face {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.home-display-btn-chevron {
+  transition: transform 0.15s ease;
+}
+
+.home-display-btn-open .home-display-btn-chevron {
+  transform: rotate(180deg);
+}
+
+.feed-display-menu {
+  width: min(92vw, 420px);
+  /* ZING-48: the teleported content wrapper carries the screen cap under a
+     band; without this the card would overflow its own capped wrapper. */
+  max-width: 100%;
+}
+
+.feed-display-title {
+  margin-bottom: 10px;
+}
+
+.feed-display-label {
+  margin-bottom: 6px;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+.feed-display-custom .feed-display-label {
+  margin-top: 10px;
+}
+
+.feed-display-view-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.feed-display-view-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 6px 8px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 10px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  color: rgba(var(--v-theme-on-surface), 0.75);
+  cursor: pointer;
+  font: inherit;
+}
+
+.feed-display-view-card:hover {
+  background: rgba(var(--v-theme-on-surface), 0.1);
+}
+
+.feed-display-view-card.is-selected {
+  background: rgba(var(--v-theme-primary), 0.16);
+  border-color: rgba(var(--v-theme-primary), 0.5);
+  color: rgb(var(--v-theme-primary));
+}
+
+.feed-display-view-thumb {
+  width: 46px;
+  height: 33px;
+}
+
+.feed-display-view-label {
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.feed-display-view-card:focus-visible,
+.feed-display-seg:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.feed-display-divider {
+  margin: 12px 0;
+}
+
+.feed-display-seg-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.feed-display-seg-row-six {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.feed-display-seg {
+  min-width: 0;
+  padding: 6px 2px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  color: rgba(var(--v-theme-on-surface), 0.78);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feed-display-seg:hover {
+  background: rgba(var(--v-theme-on-surface), 0.1);
+}
+
+.feed-display-seg.is-selected {
+  background: rgba(var(--v-theme-primary), 0.18);
+  border-color: rgba(var(--v-theme-primary), 0.5);
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+}
+
+.feed-display-readout {
+  margin-top: 10px;
+}
+
 /* Dual-screen feed grid: tracks, hinge slot and gaps come from
-   `duoFeedGridStyle()` as inline styles, which take the row over from
-   `.v-row` entirely -- no dependence on Vuetify 4's `--v-col-gap-x/y`, so a
-   density or gap change cannot break the four-across arithmetic again. These
-   class rules are the structural fallback (display/gap); they carry no
-   geometry of their own. Unlayered scoped CSS beats Vuetify's
+   `duoFeedGridStyle()` as inline styles, which take the container over
+   entirely -- no dependence on Vuetify 4's `--v-col-gap-x/y`, so a density
+   or gap change cannot break the four-across arithmetic again. These class
+   rules are the structural fallback (display/gap); they carry no geometry of
+   their own. Unlayered scoped CSS beats Vuetify's
    `@layer vuetify-components` `.v-row { display: flex }`. */
 .duo-feed-grid {
   display: grid;
@@ -4832,11 +5869,10 @@ export default {
   row-gap: 12px;
 }
 
-/* Vuetify 4 keeps `max-width: 100%` and size-class flex remnants on `.v-col`;
-   under `display: grid` the flex parts are inert, but the inline per-cell
-   `min-width: 0` / `max-width: none` (and this rule as backup) keep a long
-   title or history subtitle from forcing a cell past its track. */
-.duo-feed-grid > :deep(.v-col) {
+/* The inline per-cell `min-width: 0` / `max-width: none` (and this rule as
+   backup) keep a long title or history subtitle from forcing a cell past its
+   track -- the old `.v-col` flex-remnant bug, now on the grid cells. */
+.duo-feed-grid > :deep(.feed-grid-cell) {
   min-width: 0;
   max-width: none;
 }
@@ -4846,11 +5882,6 @@ export default {
    not the old flex basis that overflowed by one gap and collapsed to one. */
 .duo-feed-left {
   max-width: calc(var(--duo-left-width, 100%) - 48px);
-}
-
-/* Keeps the staged-tag strip from collapsing the dialog when it is empty. */
-.quick-tag-staged {
-  min-height: 32px;
 }
 
 </style>

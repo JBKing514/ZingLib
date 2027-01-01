@@ -1,4 +1,5 @@
 <template>
+          <div class="control-page">
           <v-alert v-if="health.database?.error" type="warning" class="mb-4">{{ t('dashboard.db_warning', { reason: health.database.error }) }}</v-alert>
           <v-card class="pa-4 mb-4">
             <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('control.manual') }}</div>
@@ -36,6 +37,7 @@
 
           <h2 class="text-subtitle-1 font-weight-medium mb-3">{{ t('tools.task_logs') }}</h2>
           <AuditPage />
+          </div>
 </template>
 
 <script>

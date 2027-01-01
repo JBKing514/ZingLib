@@ -17,6 +17,7 @@ from ..services.thumb_service import (
     work_thumb_version as _work_thumb_version,
     work_thumb_cache_file as _work_thumb_cache_file,
 )
+from ..core.schemas import ErrorResponse
 
 router = APIRouter(tags=["media"])
 
@@ -77,7 +78,20 @@ def _thumb_hit_response(
     )
 
 
-@router.get("/api/thumb/work/{arcid}")
+@router.get(
+    "/api/thumb/work/{arcid}",
+    summary="Gallery cover thumbnail",
+    description=(
+        "The cover thumbnail for one gallery, WebP. A `v` revision token turns the URL into a "
+        "content-versioned cache key (immutable); without it the response revalidates. "
+        "A read/opds API Key is accepted."
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
+        403: {"model": ErrorResponse, "description": "Scope gate refused the request."},
+        404: {"model": ErrorResponse, "description": "Thumbnail missing."},
+    },
+)
 async def thumb_work(
     arcid: str,
     preset: str = Query(default=""),

@@ -8,6 +8,11 @@ const routes = [
       { path: "", redirect: "/dashboard" },
       { path: "dashboard", name: "dashboard", component: () => import("../views/DashboardPage.vue") },
       { path: "reader/:arcid", name: "reader", component: () => import("../views/ReaderPage.vue") },
+      // ZING-36: the empty-reader wheel-tuning mode -- the SAME ReaderPage in
+      // its demo branch (no arcid param: local sample pages, zero backend
+      // reads). MainLayout recognises this name and always hides the app
+      // chrome, exactly like the real reader does.
+      { path: "reader-wheel-setup", name: "reader-wheel-setup", component: () => import("../views/ReaderPage.vue") },
       { path: "control", name: "control", redirect: { name: "tools", query: { tab: "tasks" } } },
       { path: "audit", name: "audit", redirect: { name: "tools", query: { tab: "tasks" } } },
       { path: "xp", name: "xp", component: () => import("../views/XpPage.vue") },
@@ -21,6 +26,10 @@ const routes = [
           { path: "data-clean", name: "settings-data-clean", component: () => import("../views/settings/DataCleanSettingsPage.vue") },
           { path: "search", name: "settings-search", component: () => import("../views/settings/SearchSettingsPage.vue") },
           { path: "reader", name: "settings-reader", component: () => import("../views/settings/ReaderSettingsPage.vue") },
+          // ZING-9: API Keys + the docs-endpoint visibility switch. Sits after
+          // the library tabs, directly before "other": it belongs to the API /
+          // integration side of the instance, not to the reading experience.
+          { path: "api-keys", name: "settings-api-keys", component: () => import("../views/settings/ApiKeySettingsPage.vue") },
           { path: "other", name: "settings-other", component: () => import("../views/settings/OtherSettingsPage.vue") },
           { path: "local-lib", name: "settings-local-lib", component: () => import("../views/settings/LocalLibSettingsPage.vue") },
         ],

@@ -1,13 +1,14 @@
 {
   "name": "zinglib-webui",
   "private": true,
-  "version": "1.2.6",
+  "version": "1.3.0-beta",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:cdp-hinge": "node --test test_cdp_hinge_matrix.mjs"
   },
   "dependencies": {
     "@mdi/font": "^7.4.47",

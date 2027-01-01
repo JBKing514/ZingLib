@@ -4,9 +4,16 @@
     <v-app-bar-title class="font-weight-bold">{{ t(currentTitleKey) }}</v-app-bar-title>
     <v-spacer />
     <v-btn :icon="themeModeIcon" variant="text" @click="handleCycleTheme()" />
-    <v-menu location="bottom end">
+    <v-menu location="bottom end" content-class="topbar-menu topbar-menu--right topbar-lang-menu">
       <template #activator="{ props }">
-        <v-btn v-bind="props" icon="mdi-cog-outline" variant="text" />
+        <v-btn
+          v-bind="props"
+          icon="mdi-web"
+          variant="text"
+          class="topbar-lang-btn"
+          :title="t('topbar.language.switch')"
+          :aria-label="t('topbar.language.switch')"
+        />
       </template>
       <v-list density="compact" min-width="220">
         <v-list-subheader>{{ t('topbar.settings.language') }}</v-list-subheader>
@@ -19,7 +26,7 @@
         />
       </v-list>
     </v-menu>
-    <v-menu location="bottom end">
+    <v-menu location="bottom end" content-class="topbar-menu topbar-menu--right topbar-notice-menu">
       <template #activator="{ props }">
         <v-badge :content="String(notices.length)" :model-value="notices.length > 0" color="error" inline>
           <v-btn v-bind="props" icon="mdi-bell-outline" variant="text" />
@@ -51,7 +58,7 @@
         <v-list-item v-if="notices.length" :title="t('notice.clear_all')" @click="emit('clear-all-notices')" />
       </v-list>
     </v-menu>
-    <v-menu location="bottom end">
+    <v-menu location="bottom end" content-class="topbar-menu topbar-menu--right topbar-account-menu">
       <template #activator="{ props }">
         <v-btn v-bind="props" icon="mdi-account-circle-outline" variant="text" />
       </template>
@@ -147,6 +154,13 @@ const handleCycleTheme = async () => {
   white-space: pre-wrap;
   overflow: visible;
 }
+
+/* ZING-31: the language entry is the monochrome MDI globe (mdi-web), not the
+   gear and not a colour emoji -- the icon inherits the button's currentColor
+   exactly like the neighbouring theme / notice / account buttons, so light
+   themes render it black and dark / OLED render it white. The native
+   icon-only v-btn geometry (48x48, the app's 8px radius) already matches the
+   neighbours; the class stays as a semantic hook for tests and CDP. */
 
 @media (max-width: 959px) {
   .app-header {

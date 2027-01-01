@@ -1,5 +1,5 @@
 <template>
-  <div class="reader-root">
+  <div class="reader-root" :class="dockClass">
     <v-alert v-if="manifestError" type="warning" class="ma-4">
       {{ manifestError }}
       <v-btn variant="text" @click="router.push('/dashboard')">{{ settingsStore.t('tab.dashboard') }}</v-btn>
@@ -16,7 +16,7 @@
       @pointerleave="onPointerCancel"
     >
       <ReaderEndPanel
-        v-if="onEndScreen"
+        v-if="onEndScreenEffective"
         :next-title="nextGalleryEntry?.title || ''"
         :has-next="!!nextGalleryEntry"
         :items="endRecs"
@@ -157,6 +157,7 @@
         </div>
       </div>
       <ReaderEndPanel
+        v-if="!wheelSetupMode"
         inline
         :next-title="nextGalleryEntry?.title || ''"
         :has-next="!!nextGalleryEntry"
@@ -250,6 +251,7 @@ import { usePreviewProgressStore } from "../stores/previewProgressStore";
 import { useReaderQueueStore } from "../stores/readerQueueStore";
 import { useViewportFit } from "../composables/useViewportFit";
 import { useContinuousScroll } from "../composables/useContinuousScroll";
+import { useOcclusionDock } from "../composables/useOcclusionDock";
 import ReaderNavWheel from "../components/reader/ReaderNavWheel.vue";
 import ReaderTopBar from "../components/reader/ReaderTopBar.vue";
 import ReaderQuickSettings from "../components/reader/ReaderQuickSettings.vue";
@@ -259,12 +261,31 @@ import { canOpenReaderRabbitHole, readerEndScreenPage } from "../utils/readerPag
 import { bindReaderShortcuts, parseTurnKeys, resolveKeyAction, resolveWheelAction } from "../utils/readerShortcuts";
 import { readerResParam } from "../utils/readerRes";
 import { continuousLoadWindow, continuousPageInWindow } from "../utils/readerContinuousWindow";
+import { WHEEL_DEMO_PAGE_COUNT, demoPageSrc, demoThumbSrc } from "../utils/readerWheelDemo";
 
 const route = useRoute();
 const router = useRouter();
 const settingsStore = useSettingsStore();
 const previewProgressStore = usePreviewProgressStore();
 const readerQueue = useReaderQueueStore();
+// ZING-49: every reader control (bottom wheel, top bar title, quick settings,
+// loading retry, end panel, long-press search) follows the shared occlusion
+// dock side; the reader surface itself still spans the window.
+const { dockClass } = useOcclusionDock({ defaultSide: "right" });
+
+// ZING-36: the "缩略图轮盘设置" entry reuses THIS page in its empty
+// wheel-tuning mode (`/reader-wheel-setup`, no arcid): no manifest, no
+// session, no progress writes -- locally generated sample pages drive the
+// wheel, while every wheel parameter keeps its two-way binding to
+// settingsStore.config and the debounced PUT /api/config auto-save.
+// ZING-36 review round 1: PER-INSTANCE state, not a live route.name computed.
+// vue-router flips route.name to the TARGET route before the old component
+// unmounts, so a live computed already read false inside onBeforeUnmount and
+// the real-reader cleanup fired `POST /api/reader/bookmark/set` with the
+// empty demo arcid (400 arcid required). The ref is set once per instance at
+// mount and only re-evaluated by the arcid watcher when THIS instance
+// switches mode, so it stays true through the demo's own unmount.
+const wheelSetupMode = ref(route.name === "reader-wheel-setup");
 
 // Keep the session identity when the router has already switched to the dashboard.
 const arcid = ref(String(route.params.arcid || "").trim());
@@ -446,6 +467,14 @@ const pageStep = computed(() => (spreadDouble.value ? 2 : 1));
 // guard and this addressable page cannot drift apart.
 const endScreenPage = computed(() => readerEndScreenPage(totalPages.value));
 const onEndScreen = computed(() => !canOpenReaderRabbitHole(currentPage.value, totalPages.value));
+// ZING-36: the wheel-tuning demo has NO virtual end-screen page -- the last
+// sample page is the last page, and a forward turn past it simply stops. The
+// demo-aware wrappers below keep the two originals (and their contract pins)
+// verbatim for the real reader.
+const endScreenPageEffective = computed(() =>
+  wheelSetupMode.value ? Math.max(1, Number(totalPages.value || 1)) : endScreenPage.value
+);
+const onEndScreenEffective = computed(() => (wheelSetupMode.value ? false : onEndScreen.value));
 const progressPage = computed(() => Math.max(1, Math.min(Number(totalPages.value || 1), Number(currentPage.value || 1))));
 // "Next gallery" is only meaningful when this gallery came out of a feed the
 // reader was handed (see readerQueueStore); opened from a bare URL there is no
@@ -683,6 +712,9 @@ useViewportFit(computed(() => settingsStore.config?.READER_VIEWPORT_FIT_COVER !=
 // gallery and page is a cache hit, and an updated gallery is a cache miss by
 // URL, not by luck.
 function pageImageUrl(page) {
+  // ZING-36: the demo's pages are locally generated sample SVGs -- zero
+  // network requests, so an empty library still previews every turn.
+  if (wheelSetupMode.value) return demoPageSrc(page);
   if (!manifestReady.value) return '';
   const mode = encodeURIComponent(String(readerImageQualityMode.value || "auto").trim().toLowerCase() || "auto");
   // feat-16 auto resolution: the auto tier pairs the mode with a `res=WxH`
@@ -703,6 +735,8 @@ function pageImageUrl(page) {
 // revision), so wheel thumbs cache across reader sessions too.
 const WHEEL_THUMB_MODE = "thumb";
 function wheelThumbUrl(page) {
+  // ZING-36: the wheel's thumbnails are the same local samples, scaled by CSS.
+  if (wheelSetupMode.value) return demoThumbSrc(page);
   if (!manifestReady.value) return '';
   const revQuery = manifestRevision.value ? `&v=${encodeURIComponent(manifestRevision.value)}` : "";
   return `/api/reader/${encodeURIComponent(arcid.value)}/page/${Number(page || 1)}?mode=${WHEEL_THUMB_MODE}${revQuery}`;
@@ -943,6 +977,12 @@ function toggleFullscreen() {
 }
 
 function closeReader() {
+  // ZING-36: the demo was opened FROM the reader settings -- leave with
+  // `replace` so the tuning entry never joins the gallery browsing history.
+  if (wheelSetupMode.value) {
+    router.replace({ name: "settings-reader" }).catch(() => null);
+    return;
+  }
   if (typeof window !== "undefined" && window.history.length <= 1) {
     goHome();
     return;
@@ -955,6 +995,9 @@ function goHome() {
 }
 
 function updateRoutePage() {
+  // ZING-36: the demo route carries no page query -- syncing it would mint a
+  // history entry the tuning mode is not allowed to own.
+  if (wheelSetupMode.value) return;
   const q = { page: String(currentPage.value) };
   router.replace({
     name: "reader",
@@ -965,7 +1008,9 @@ function updateRoutePage() {
 
 function setPage(next, directionHint = 1, opts = {}) {
   // The clamp allows one page past the last one: that is the end screen.
-  const clamped = Math.max(1, Math.min(endScreenPage.value, Number(next) || 1));
+  // ZING-36: in the wheel-tuning demo the clamp stops at the last sample
+  // page -- there is no virtual end-screen page to land on.
+  const clamped = Math.max(1, Math.min(endScreenPageEffective.value, Number(next) || 1));
   if (clamped === currentPage.value && !opts.force) return;
   const isEnd = clamped > Number(totalPages.value || 1);
   const turned = manifestReady.value && clamped !== currentPage.value;
@@ -1004,7 +1049,7 @@ function nextPage() {
   // One forward action past the last page opens the end screen; the *next* one
   // is what actually leaves the gallery. Two deliberate steps, so finishing a
   // gallery never flings the reader into another one.
-  if (onEndScreen.value) {
+  if (onEndScreenEffective.value) {
     goNextGallery();
     return;
   }
@@ -1129,6 +1174,11 @@ function clearBookmarkSyncTimer() {
 }
 
 function syncBookmarkDebounced(page = currentPage.value, immediate = false) {
+  // Review round 1: no gallery identity, no bookmark -- a defense-in-depth
+  // guard so ANY mis-flagged path (empty arcid) can never POST again.
+  if (!String(arcid.value || "").trim()) return;
+  // ZING-36: the demo writes no bookmarks -- there is no gallery to resume.
+  if (wheelSetupMode.value) return;
   const p = Math.max(1, Math.min(Number(totalPages.value || 1), Number(page || 1)));
   const payload = { arcid: arcid.value, page: p };
   const run = () => {
@@ -1223,6 +1273,13 @@ function toggleUi() {
     longPressTriggered.value = false;
     return;
   }
+  // ZING-36: in the wheel-tuning demo the wheel and the top bar stay visible
+  // at all times -- a canvas tap only folds / unfolds the quick settings
+  // panel, so the wheel's position and feel can be watched unobstructed.
+  if (wheelSetupMode.value) {
+    showQuickSettings.value = !showQuickSettings.value;
+    return;
+  }
   showUi.value = !showUi.value;
   if (!showUi.value) showQuickSettings.value = false;
 }
@@ -1239,6 +1296,9 @@ function onPointerDown(event) {
   touchStart.value = { x: Number(event?.clientX || 0), y: Number(event?.clientY || 0) };
   longPressTriggered.value = false;
   clearLongPressTimer();
+  // ZING-36: the demo has no archive page to seed a similar-gallery search
+  // from -- long press simply stands down.
+  if (wheelSetupMode.value) return;
   // The rabbit hole is seeded from the current page, so it has nothing to suggest
   // on the end screen (page N+1). Long-pressing there used to open an overlay
   // that could only ever be empty; we simply do not arm the timer in that state.
@@ -1291,6 +1351,8 @@ function onPointerCancel() {
 }
 
 async function recordReadEvent(source = "reader-ui") {
+  // ZING-36: the demo writes no read events and no progress.
+  if (wheelSetupMode.value) return;
   const nowMs = Date.now();
   if (!arcid.value) return;
   // Private mode must not leave a trace, so the event is dropped *before* the
@@ -1336,6 +1398,7 @@ function clearReadQualifyTimer() {
 
 function scheduleReadDwellQualify() {
   clearReadQualifyTimer();
+  if (wheelSetupMode.value) return;
   if (!manifestReady.value || !arcid.value) return;
   readQualifyTimer = window.setTimeout(() => {
     readDwellQualified = true;
@@ -1518,6 +1581,12 @@ async function loadManifest() {
   manifestRevision.value = "";
   localPrefetchSeen.clear();
   resetEndRecs();
+  // ZING-36: the wheel-tuning demo skips every backend read below and runs
+  // its locally generated "manifest" instead.
+  if (wheelSetupMode.value) {
+    initWheelSetupDemo();
+    return;
+  }
   let res = null;
   if (!arcid.value) return;
   await closeLocalReaderSession();
@@ -1614,6 +1683,19 @@ watch(() => currentPage.value, (p) => {
 });
 
 watch(() => route.params.arcid, () => {
+  // Review round 1: the demo flag follows THIS instance's mode. A switch INTO
+  // the tuning route re-evaluates it here (the reader -> tuning path reuses
+  // the component); initWheelSetupDemo below stands the outgoing gallery
+  // (session, polling, prefetch, end recs, arcid) down first.
+  wheelSetupMode.value = route.name === "reader-wheel-setup";
+  // ZING-36: a reader -> tuning transition REUSES this component (vue-router
+  // keeps the instance when two routes share it), and the tuning route has no
+  // arcid to load -- so the demo re-initializes here instead of riding the
+  // outgoing gallery's state.
+  if (route.name === "reader-wheel-setup") {
+    initWheelSetupDemo();
+    return;
+  }
   if (route.name !== "reader") return;
   if (manifestReady.value) {
     previewProgressStore.publish({ arcid: arcid.value, page: progressPage.value, total: Number(totalPages.value || 0) });
@@ -1715,7 +1797,9 @@ onBeforeUnmount(() => {
   clearLongPressTimer();
   clearBookmarkSyncTimer();
   clearReadQualifyTimer();
-  if (manifestReady.value) {
+  // Review round 1: the demo flag is per-instance (true through unmount) AND
+  // an empty arcid blocks the cleanup writes even on a mis-flagged path.
+  if (manifestReady.value && !wheelSetupMode.value && String(arcid.value || "").trim()) {
     // Publish before any network wait, including when returning via browser Back.
     previewProgressStore.publish({ arcid: arcid.value, page: progressPage.value, total: Number(totalPages.value || 0) });
     syncBookmarkDebounced(currentPage.value, true);
@@ -1732,6 +1816,41 @@ onBeforeUnmount(() => {
   closeLocalReaderSession().catch(() => null);
   disposeContinuousScroll();
 });
+
+/**
+ * ZING-36: the empty-reader wheel-tuning mode's "manifest". Everything the
+ * real loadManifest fetches is either skipped or generated locally: 20 sample
+ * pages (zero backend requests), the localized page title, the wheel and the
+ * quick settings panel open by default -- and no session, progress, bookmark
+ * or read-event write path arms. Turning pages still previews live, which is
+ * the whole point: the wheel, its curvature / extent / scale and its position
+ * are tuned against the SAME render path the real reader uses.
+ */
+function initWheelSetupDemo() {
+  // Review round 1: a same-instance reader -> tuning switch carries the old
+  // gallery's session, its 900ms status poll and the prefetch / end-rec state.
+  // Stand them all down and clear the gallery identity BEFORE the samples load,
+  // so the demo issues zero reader API requests (the old session's status poll
+  // and the continuous end-rec fetch were the remaining leaks). On a fresh
+  // mount every call below is a no-op.
+  closeLocalReaderSession().catch(() => null);
+  resetEndRecs();
+  resetContinuousPageRefs();
+  localPrefetchSeen.clear();
+  arcid.value = "";
+  manifestRevision.value = "";
+  resetWheelThumbPreload(true);
+  resetWheelLookAhead();
+  totalPages.value = Math.max(1, WHEEL_DEMO_PAGE_COUNT);
+  title.value = settingsStore.t("settings.reader.wheel_setup_title");
+  currentPage.value = 1;
+  wheelCursorPage.value = 1;
+  wheelStripPage.value = 1;
+  resetImageStates();
+  manifestReady.value = true;
+  showUi.value = true;
+  showQuickSettings.value = true;
+}
 </script>
 
 <style scoped>

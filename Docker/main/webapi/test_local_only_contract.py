@@ -18,8 +18,12 @@ ROOT = Path(__file__).resolve().parent
 # Adding a module here is a deliberate act: reviewers see the API surface grow.
 ALLOWED_ROUTERS = {
     "auth",
+    # ZING-9: the API Key management surface.
+    "api_keys",
     "local_lib",
     "media",
+    # ZING-10: the OPDS 1.2 / PSE / OpenSearch catalog (mounts /opds/*).
+    "opds",
     "reader",
     "search",
     "settings",
@@ -31,6 +35,8 @@ ALLOWED_ROUTERS = {
 # Every /api route must belong to one of these documented local feature families.
 ALLOWED_API_FAMILIES = {
     "auth",
+    # ZING-9: /api/api-keys* -- the API Key management family.
+    "api-keys",
     "audit",
     "cache",
     "config",

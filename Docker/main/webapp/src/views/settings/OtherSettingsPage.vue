@@ -1,4 +1,7 @@
 <template>
+  <!-- ZING-48 review round: the per-page safe area -- under a hinge
+       band the whole column lives in the left screen with symmetric margins. -->
+  <div class="settings-safe">
   <v-card class="pa-4 mb-4">
     <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('settings.tab.other') }}</div>
     <v-row>
@@ -33,6 +36,7 @@
       @update:model-value="setDuoDebug"
     />
   </v-card>
+  </div>
 </template>
 
 <script>

@@ -98,7 +98,7 @@ test("legacy /control and /audit still resolve to the tools tab", () => {
   assert.equal(ui.pathForTab("tools"), "/tools");
 });
 
-test("the sidebar renders the rail feeds and the dashboard keeps only its view toggle", () => {
+test("the sidebar renders the rail feeds and the dashboard keeps only its display-settings entry", () => {
   const sidebar = read("./src/layouts/AppSidebar.vue");
   assert.match(sidebar, /v-for="item in homeNavItems"/);
   assert.match(sidebar, /:active="tab === 'dashboard' && homeTab === item\.homeTab"/);
@@ -111,7 +111,8 @@ test("the sidebar renders the rail feeds and the dashboard keeps only its view t
 
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.doesNotMatch(dash, /<v-tab value="local_/);
-  assert.match(dash, /home-view-toggle/);
+  // ZING-28: the view toggle merged into the single display-settings entry.
+  assert.match(dash, /home-display-btn/);
 });
 
 test("App.vue compares the whole location and mirrors the page's sub-tab back", () => {

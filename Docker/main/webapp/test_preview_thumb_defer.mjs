@@ -57,6 +57,11 @@ function makeHarness({ deferThumbLoadMs = 240, item = { source: "works", arcid: 
     thumbLoading: ref(false),
     initialThumbLoading: ref(false),
     deferLoadingActive: ref(false),
+    // ZING-22: the unmount entry also clears the edit-mode flag.
+    editMode: ref(false),
+    // ZING-47 review #3: the unmount entry also disconnects the row's fit
+    // observer; the harness mirrors the module-level handle.
+    actionsFitRo: null,
   };
   const env = {
     props,
@@ -199,7 +204,7 @@ test("armThumbLoad defers skeletons with the timer, not the first frame", () => 
 test("the dashboard passes a positive defer to every real preview pane", () => {
   assert.match(DASH, /:defer-thumb-load-ms="previewThumbDeferMs"/, "the mobile pane binds the computed");
   const computed = DASH.slice(DASH.indexOf("previewThumbDeferMs() {"));
-  assert.match(computed.slice(0, 220), /isTabletDrawerPreview \|\| this\.dualScreenActive \? 240 : 200/);
+  assert.match(computed.slice(0, 220), /isSidePanePreview \? 240 : 200/);
   // Only the mobile pane defers: the desktop hover ghost passes nothing, so
   // the component default (0 = immediate) stands.
   assert.equal((DASH.match(/:defer-thumb-load-ms="/g) || []).length, 1, "only the mobile pane defers");

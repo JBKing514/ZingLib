@@ -1,4 +1,5 @@
 <template>
+          <div class="xp-page occ-safe" :class="dockClass">
           <v-card class="pa-4 mb-4">
             <div class="text-subtitle-1 font-weight-medium mb-3">{{ t('xp.title') }}</div>
             <v-row>
@@ -85,17 +86,23 @@
               <tbody><tr v-for="c in xpResult.clusters || []" :key="c.cluster_id"><td>{{ c.name }}</td><td>{{ c.count }}</td><td>{{ (c.top_terms || []).join(', ') }}</td></tr></tbody>
             </v-table>
           </v-card>
+          </div>
 </template>
 
 <script>
 import { computed, onBeforeUnmount, onMounted } from "vue";
 import { storeToRefs } from "pinia";
 import { useXpStore } from "../stores/xpStore";
+import { useOcclusionDock } from "../composables/useOcclusionDock";
 
 export default {
   setup() {
     const store = useXpStore();
     const storeRefs = storeToRefs(store);
+    const { dockClass } = useOcclusionDock({ defaultSide: "right" });
+    // Keep the existing spread order intact (store refs override store values)
+    // while exposing the occlusion dock class to the template.
+    storeRefs.dockClass = dockClass;
     const timeBasisItems = computed(() => {
       const base = [
         { title: store.t("xp.time_basis.read_time"), value: "read_time" },

@@ -1,11 +1,13 @@
 // Round 59b: editing a gallery's metadata from the preview card must refresh
-// *that card*, not the dashboard.
+// *that card*, not the dashboard. ZING-22 moved the edit into the card's
+// in-place edit variant -- the merge contract below is unchanged, only the
+// page-level entry point is (`applyQuickTagDialog` -> `onPreviewMetaUpdated`).
 //
-// `applyQuickTagDialog` used to call `resetHomeFeed()`, which does refresh the
-// card -- by throwing away and re-fetching every other row, dropping the scroll
-// position and flickering the grid, for a change that touched one gallery.
-// The replacement folds the batch-update *deltas* into the row already on
-// screen, so this file pins the merge.
+// The old quick-add dialog used to call `resetHomeFeed()`, which does refresh
+// the card -- by throwing away and re-fetching every other row, dropping the
+// scroll position and flickering the grid, for a change that touched one
+// gallery. The replacement folds the batch-update *deltas* into the row
+// already on screen, so this file pins the merge.
 //
 // The row's derived fields matter here: the backend builds `tags` as
 // `base_tags + extras + user_tags` and `title` as `user_title || official_title`
@@ -136,30 +138,89 @@ test("an edit that names another row, or failed, changes nothing", () => {
   assert.equal(mergeMetaEditIntoItem(original, null), original, "as is a missing edit");
 });
 
+// ZING-22 review B1: a category-only change travels as set/clear flags with
+// EMPTY add/remove tag lists -- the answer's own `category` field is the only
+// carrier of the rewrite. These pin the REAL response shape.
+test("set_category rewrites the card's category tag from the answer alone (B1)", () => {
+  const out = mergeMetaEditIntoItem(row(), {
+    arcid: "local-abc123", ok: true,
+    added_user_tags: [], removed_user_tags: [],
+    namespace: "category", user_title: "", category: "manga",
+  });
+  assert.equal(out.category, "manga", "the pill follows the answer");
+  assert.ok(out.tags.includes("category:manga"), "the new tag re-enters");
+  assert.ok(!out.tags.includes("category:doujinshi"), "the old spelling is gone");
+  assert.deepEqual(
+    out.tags.filter((t) => t.toLowerCase().startsWith("category:")),
+    ["category:manga"],
+    "exactly one canonical category tag",
+  );
+});
+
+test("clear_category empties the pill AND drops the tag (B1)", () => {
+  const cleared = mergeMetaEditIntoItem(row(), {
+    arcid: "local-abc123", ok: true,
+    added_user_tags: [], removed_user_tags: [],
+    namespace: "category", user_title: "", category: "",
+  });
+  assert.equal(cleared.category, "", "the pill is cleared, not kept");
+  assert.ok(!cleared.tags.some((t) => t.toLowerCase().startsWith("category:")), "and no category tag survives");
+
+  // An edit that says NOTHING about the category keeps the row's resolved
+  // value (the backend falls back to `raw.eh_raw.category`).
+  const untouched = mergeMetaEditIntoItem(row(), {
+    arcid: "local-abc123", ok: true, added_user_tags: [], removed_user_tags: ["category:doujinshi"],
+    namespace: "other",
+  });
+  assert.equal(untouched.category, "doujinshi", "an edit silent about the category keeps the row's value");
+});
+
+// ZING-22 review B2: the namespace is part of a tag's identity.
+test("cross-namespace same-value tags stay distinct (B2)", () => {
+  const base = row();
+  const add = mergeMetaEditIntoItem(base, {
+    arcid: "local-abc123", ok: true,
+    added_user_tags: ["male:眼镜"], removed_user_tags: [], namespace: "male",
+  });
+  assert.ok(add.tags.includes("female:眼镜"), "the other namespace survives the add");
+  assert.ok(add.tags.includes("male:眼镜"), "and the new tag lands");
+  const swap = mergeMetaEditIntoItem(base, {
+    arcid: "local-abc123", ok: true,
+    added_user_tags: ["male:眼镜"], removed_user_tags: ["female:眼镜"], namespace: "male",
+  });
+  assert.ok(!swap.tags.includes("female:眼镜"), "the removed spelling is gone");
+  assert.ok(swap.tags.includes("male:眼镜"), "and the new one is present");
+});
+
 // --- the wiring: the dashboard must not rebuild the feed -------------------
 
-test("the quick-add dialog patches the card instead of rebuilding the feed", () => {
+test("the edit-mode save handler patches the card instead of rebuilding the feed", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
-  const start = dash.indexOf("async applyQuickTagDialog() {");
+  const start = dash.indexOf("async onPreviewMetaUpdated(payload) {");
   assert.ok(start > 0, "the method is still there");
-  const body = dash.slice(start, dash.indexOf("quickTagTargetItem(arcid) {", start));
+  const body = dash.slice(start, dash.indexOf("findMetaTargetItem(arcid) {", start));
 
   assert.match(body, /mergeMetaEditIntoItem\(/, "the deltas are folded in");
   assert.match(body, /this\.patchHomeItem\(merged\);/, "and pushed into the feed states through the store");
-  assert.match(body, /res\?\.rows/, "using the deltas the endpoint returned");
-  // The regression: a whole-feed rebuild must no longer be the normal path.
-  const eagerReset = /await this\.resetHomeFeed\(\);\s*this\.refreshOpenPreviewFromFeed\(\);/.exec(body);
-  assert.ok(
-    !eagerReset || body.indexOf("} else {") < eagerReset.index,
-    "resetHomeFeed is only reached on the fallback branch, never on the happy path",
-  );
-  assert.match(body, /const ns = normalizeNamespaceKey/, "the namespace is still normalised for the merge");
+  assert.match(body, /payload\?\.edit/, "using the deltas the endpoint returned");
+  assert.match(body, /this\.refreshOpenPreviewFromArcids\(arcid\);/, "and the open panes are re-pointed at the patched row");
+  // The regression: a whole-feed rebuild must no longer be the normal path --
+  // it sits behind the guards, never on the happy path.
+  const guardAt = body.indexOf("if (!arcid || !edit) {");
+  const resetAt = body.indexOf("await this.resetHomeFeed();");
+  const mergeAt = body.indexOf("this.patchHomeItem(merged);");
+  assert.ok(guardAt >= 0, "the guard branch exists");
+  assert.ok(resetAt > guardAt, "the rebuild sits inside the guard branch");
+  assert.ok(mergeAt > resetAt, "the happy path merges after the guard, without rebuilding");
+  // Review round 1: an edited row nobody on screen holds (an overlay's
+  // out-of-feed search result, already merged locally) skips the rebuild.
+  assert.match(body, /if \(!target\) \{/, "an out-of-feed row skips the whole-feed rebuild");
 });
 
 test("the touched card is re-pointed, and the fallback still exists", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.match(dash, /refreshOpenPreviewFromArcids\(arcid\) \{/, "a single-card refresh helper");
-  assert.match(dash, /quickTagTargetItem\(arcid\) \{/, "and a lookup that finds the on-screen row");
+  assert.match(dash, /findMetaTargetItem\(arcid\) \{/, "and a lookup that finds the on-screen row");
   // The fallback matters: if the row cannot be found or the server refused the
   // edit, showing a stale card is worse than paying for a rebuild.
   assert.match(dash, /await this\.resetHomeFeed\(\);/, "the rebuild is still reachable as a fallback");

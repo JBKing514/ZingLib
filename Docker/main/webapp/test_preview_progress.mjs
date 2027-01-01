@@ -65,6 +65,9 @@ function makeTeardown(body) {
     totalPages: { value: 23 },
     route: { name: "dashboard", params: {}, query: {} },
     readDwellQualified: true, readTurnCount: 1,
+    // ZING-36: the wheel-tuning demo gates the whole publish block off; a real
+    // reader teardown runs with the mode false.
+    wheelSetupMode: { value: false },
     previewProgressStore: { publish: value => calls.push(["preview", value.arcid, value.page]) },
     syncBookmarkDebounced: (page, immediate) => calls.push(["bookmark", page, immediate]),
     // An unresolved network request must not delay the preview update.
@@ -94,6 +97,28 @@ for (const ready of [true, false]) {
     assert.deepEqual(calls, ready ? [["preview", "leaving-gallery", 23], ["bookmark", 23, true]] : []);
   });
 }
+
+// ZING-36 review round 1: the route is ALREADY the target route when
+// onBeforeUnmount runs (vue-router flips route.name before unmounting), so
+// the demo flag must be per-instance: the demo's own unmount writes nothing,
+// and an empty arcid blocks the cleanup writes even on a mis-flagged path.
+test("the wheel-tuning demo unmounts without publishing or bookmarking", () => {
+  const calls = makeTeardown({
+    manifestReady: { value: true },
+    wheelSetupMode: { value: true },
+    arcid: { value: "" },
+  });
+  assert.deepEqual(calls, []);
+});
+
+test("an empty arcid blocks the cleanup writes even off-demo", () => {
+  const calls = makeTeardown({
+    manifestReady: { value: true },
+    wheelSetupMode: { value: false },
+    arcid: { value: "" },
+  });
+  assert.deepEqual(calls, []);
+});
 
 test("a reader parked on the end screen publishes the last real page", () => {
   // currentPage is one past the last page there, so only progressPage is valid.

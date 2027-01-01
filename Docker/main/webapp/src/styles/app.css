@@ -55,6 +55,14 @@ html.zgl-theme-oled .reader-quick-settings-menu {
   background-color: #000000;
 }
 
+/* ZING-49 AB: teleported metadata row-inline menus can scroll internally; the
+   reserved right gutter keeps each item's right inner edge clear of the native
+   scrollbar so centre / inner-edge hit checks remain directly hittable. */
+.inline-row-menu .v-list {
+  padding-right: 16px;
+  box-sizing: border-box;
+}
+
 img,
 video,
 canvas {
@@ -132,7 +140,21 @@ canvas {
 }
 
 .cover-ph {
-  height: 190px;
+  /* ZING-24 review #2: the gallery grid container publishes the adaptive
+     cover height as `--feed-cover-h` (explicit / preset density scales the
+     cover with the card width). The fallbacks ARE the historic geometry, so
+     auto mode, the duo and the dense rule (which overrides height with
+     aspect-ratio) keep the pre-upgrade look. */
+  height: var(--feed-cover-h, 190px);
+  /* ZING-30 review AB: the dense rule swaps the fixed height for
+     `aspect-ratio: 4/5` + `min-height: 96px`. Without a DEFINITE width,
+     CSS Box Sizing Level 4 propagates the min-height through the ratio
+     and stretches the box to 76.8px -- wider than a phone 4-5 column
+     card's inner box -- so the cover (and the right-anchored category
+     capsule) overflowed the card and got waist-cut. A definite width
+     keeps the ratio subordinate to the track, at every density. */
+  width: 100%;
+  max-width: 100%;
   position: relative;
   display: flex;
   align-items: center;
@@ -184,13 +206,16 @@ canvas {
 }
 
 .home-card.compact .cover-ph {
-  height: 220px;
+  height: var(--feed-cover-h, 220px);
 }
 
 .home-card.compact .cat-badge {
   top: 8px;
   bottom: auto;
   z-index: 4;
+  /* ZING-30: the compact card's top lane belongs to the capsule alone --
+     no progress capsule rides there -- so it may use the full width. */
+  max-width: calc(100% - 12px);
 }
 
 .cat-badge {
@@ -210,6 +235,14 @@ canvas {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.24),
     0 1px 3px rgba(0, 0, 0, 0.38);
+  /* ZING-30: the capsule stays inside the cover and leaves the progress
+     capsule its bottom line -- a long category name truncates in ONE line
+     here instead of stretching over the ring or widening the card. The
+     element carries the full name as its `title` hint. */
+  max-width: calc(100% - 72px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Reading-progress capsule.
@@ -286,6 +319,26 @@ canvas {
 .progress-badge-inline {
   position: static;
   flex: 0 0 auto;
+}
+
+/* ZING-23: a list row has no cover to anchor the category capsule to, so the
+   inline variant rides the metadata line beside the progress capsule. It
+   keeps the cover badge's typography, radius and shadow -- everything
+   `.cat-badge` above declares except the absolute positioning -- so the
+   white-on-gradient text stays readable in light, dark and OLED themes.
+   Static and non-shrinking: the metadata span keeps the row's ellipsis
+   truncation while a long category name truncates inside the badge's own
+   width cap instead of squeezing the row or wrapping. Declared after
+   `.cat-badge` so the override wins at equal specificity. */
+.cat-badge-inline {
+  position: static;
+  right: auto;
+  bottom: auto;
+  flex: 0 0 auto;
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cover-title-overlay {
@@ -593,26 +646,6 @@ html.zgl-theme-light .auth-gate-card {
   border-radius: 12px;
 }
 
-.home-view-toggle {
-  flex-shrink: 0;
-}
-
-.home-view-toggle .v-btn {
-  min-width: 86px;
-  min-height: 38px;
-  padding-inline: 14px;
-  font-size: 14px;
-  letter-spacing: 0;
-  border-radius: 999px;
-}
-
-.home-view-toggle .v-btn .v-btn__content {
-  display: flex;
-  align-items: center;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
 .notice-list {
   max-height: 360px;
   overflow-y: auto;
@@ -734,17 +767,27 @@ html.zgl-theme-light .auth-gate-card {
    two would otherwise sit on top of each other. `:has()` reads what is actually
    rendered instead of a flag that has to be kept in sync -- two attempts at
    syncing one failed because the state lived on the page, not in the store. */
-html.duo-active:has(.v-overlay--active) .quick-fab-wrap {
+/* ZING-50 AB: a snackbar toast is `.v-snackbar` and must never hide the
+   floating quick-action stack; only real overlays (dialog/menu/...) step it
+   aside while open. */
+html.duo-active:has(.v-overlay--active:not(.v-snackbar)) .quick-fab-wrap {
   opacity: 0;
   pointer-events: none;
 }
 
-/* The store parks the stack beside the rail (92px) or the drawer (292px), which
-   on a dual screen puts it in the middle of the left panel rather than its
-   corner. */
-html.duo-active .quick-fab-wrap {
-  left: 24px !important;
+/* ZING-48: the same step-aside for an occluded-but-single-panel window -- the
+   band is what the overlays avoid, and the docked stack would sit under them
+   just the same. */
+html.duo-occluded:has(.v-overlay--active:not(.v-snackbar)) .quick-fab-wrap {
+  opacity: 0;
+  pointer-events: none;
 }
+
+/* ZING-47: the stack's dual-pane position is no longer a fixed `left` override
+   here -- the store publishes the dock (the gallery panel's thumb-side corner,
+   handedness-mirrored) as an inline style, and the rail/drawer offsets below
+   it stay for the non-duo layouts. The old `left: 24px !important` parked the
+   stack in the middle of the left panel whenever the drawer offsets applied. */
 
 /* Keep the empty band between reader pages over the physical hinge. */
 html.duo-active .paged-spread.double {
@@ -756,13 +799,1369 @@ html.duo-active .paged-spread.double > .reader-image {
   min-width: 0;
 }
 
-/* Keep the full-viewport modal/scrim; only its content belongs to the left panel.
-   The content class is supplied explicitly because Vuetify teleports overlays. */
-html.duo-active .home-filter-overlay > .home-filter-content,
-html.duo-active .home-sort-overlay > .home-sort-content {
+/* ---------------------------------------------------------------------------
+   ZING-48: the occlusion safe area. `html.duo-occluded` + the `--hinge-*`
+   variables mean "this window really crosses a non-zero hinge band": settings
+   content, sheets and dialogs keep clear of it while backgrounds, card fills
+   and scrims still span. The band lives in its OWN variables on purpose -- the
+   dual-pane split (`--duo-*`) can be off while the band is there (a manual
+   tablet pick on a Duo) and on with no band at all (a foldable's gap-0 seam).
+
+   Dialogs are teleported, so the rule targets Vuetify's own content element
+   (`.v-dialog > .v-overlay__content`): under a band every dialog parks in the
+   LEFT screen by default (the settings triggers all live inside left-screen
+   content), and the surfaces that follow the hand or the preview pane carry a
+   `--right` modifier from their component. The inline `max-width` prop still
+   caps the card, so a 400px dialog stays 400px -- parked, not stretched.
+   --------------------------------------------------------------------------- */
+html.duo-occluded .v-dialog > .v-overlay__content {
   left: 16px;
   right: auto;
-  width: calc(var(--duo-left-width) - 32px);
-  max-width: calc(var(--duo-left-width) - 32px) !important;
   margin-inline: 0;
+  width: calc(var(--hinge-left-width, 50%) - 32px);
+}
+
+html.duo-occluded .v-dialog > .home-filter-content--right,
+html.duo-occluded .v-dialog > .home-sort-content--right,
+html.duo-occluded .v-dialog > .home-quick-search-content--right,
+html.duo-occluded .v-dialog > .home-image-search-content--right,
+html.duo-occluded .v-dialog > .home-delete-content--right,
+html.duo-occluded .v-dialog > .tag-explore-filter-content--right {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 16px);
+  width: calc(var(--hinge-right-width, 50%) - 32px);
+}
+
+/* The settings tab strip and the form rows: one screen each, never the seam.
+   `settings-body` wraps the RouterView (SettingsPage.vue); the tab strip keeps
+   its own scroll container so a seven-tab strip folds into horizontal
+   scrolling inside the left screen instead of pressing onto the band. */
+html.duo-occluded .settings-tabs {
+  /* The strip lives inside the container's 24px padding: capping it here keeps
+     the whole strip -- and every tab item inside it -- on the left screen,
+     with the same 24px margin on both of its edges. A permanent desktop
+     sidebar shifts v-main's content start by `--v-layout-left`; subtract that
+     occupation as well so the strip still ends 24px before the band. */
+  max-width: calc(var(--hinge-left-width, 50%) - var(--v-layout-left, 0px) - 48px);
+  overflow-x: auto;
+}
+
+/* The container caps below read `--v-layout-left` immediately while Vuetify's
+   own `.v-main` padding animates over 0.2s. Without matching timing, a
+   sidebar toggle would briefly keep the old 280/56px padding after the caps
+   already expanded to the full width, flashing horizontal overflow. Keeping
+   the padding tied to the offset under a band (ordinary desktop keeps its
+   animation) makes the rail/drawer switch atomic; the drawer itself still
+   slides. */
+html.duo-occluded .v-main {
+  transition: none !important;
+}
+
+/* ZING-48 review round: the per-page safe area. A global max-width on the
+   inner rows cannot reach Vuetify's own elements (switch messages, slider
+   labels, select frames, chips, key-row actions all overflow it), so each
+   settings page wraps its content in `.settings-safe`: under a band the WHOLE
+   column -- cards included -- lives in the left screen with symmetric 40px
+   margins (the container's 24px + the card's 16px padding on the left, the
+   same 40px short of the seam on the right). Long labels wrap or shrink
+   inside the screen instead of pressing onto the band. */
+html.duo-occluded .settings-safe {
+  /* The wrapper sits above the cards: capping it to L-48 puts every card at
+     [24, L-24] and every card CONTENT at [40, L-40] -- the same 40px the
+     container + card padding give on the left, mirrored on the seam side.
+     `--v-layout-left` is Vuetify's permanent-sidebar offset inherited from
+     v-main; subtracting it keeps the same 24px gap to the band when the
+     sidebar is expanded (280px), a rail (56px), or closed (0px). */
+  max-width: calc(var(--hinge-left-width, 50%) - var(--v-layout-left, 0px) - 48px);
+}
+
+/* ZING-50 review: the Vuetify grid columns keep using VIEWPORT breakpoints
+   (`md="4/2/3/3"` etc.) inside the narrow single-screen card; at 900/1101px
+   those columns split the 356/457px content into 4-6 tiny cells and clip
+   labels/values. Under a band every row stacks its columns full width in the
+   left screen (with a clean vertical gap), and the row/col padding is removed
+   so the controls get the whole content box. */
+html.duo-occluded .settings-safe .v-row {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  row-gap: 14px;
+}
+
+html.duo-occluded .settings-safe .v-row > .v-col {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  padding: 0 !important;
+}
+
+/* ZING-51: no five-card escape lives on the card any more -- every option
+   card stays inside `.settings-safe` on the same side as the rest of the
+   settings content (the row wraps / shrinks within that side's width). */
+
+/* Vuetify internals the wrapper alone cannot tame: nowrap labels and chips
+   overflow their own column, so under a band they wrap / ellipsize inside
+   the screen instead. Vuetify allocates a horizontal input's label column
+   with `max-content`, so a long English label squeezes the track to zero --
+   `white-space` alone does nothing; the label gets its OWN line above the
+   track (flex-basis 100%) and the track keeps the full container width. */
+/* The horizontal input is a GRID: column 1 is the label's max-content width,
+   which is what squeezes the track to zero on long English labels. Under a
+   band the grid collapses to ONE column -- the label (prepend slot) takes its
+   own full-width line above the track and the track keeps the container. */
+html.duo-occluded .settings-body .v-slider.v-input--horizontal {
+  /* The areas, not the columns, allocate the tracks: collapse them to one
+     column so the label row sits above the track row. */
+  grid-template-areas: "prepend" "control" "messages";
+  grid-template-columns: 1fr;
+  grid-template-rows: max-content auto auto;
+}
+
+/* Vuetify parks a horizontal input's label in the PREPEND slot and sizes that
+   slot with max-content, so the label rule alone leaves the track at zero:
+   the prepend gets its own full-width line above the track. */
+html.duo-occluded .settings-body .v-slider .v-input__prepend {
+  flex: 1 0 100%;
+  max-width: 100%;
+}
+
+html.duo-occluded .settings-body .v-slider .v-slider__label {
+  flex: 1 0 100%;
+  max-width: 100%;
+  white-space: normal;
+}
+
+/* ZING-50 review: form labels, select/autocomplete values and card
+   titles/subtitles wrap fully inside the single screen instead of being
+   hidden behind ellipses. Outlined labels live in Vuetify's paint-contained
+   border notch, so under a band every floating/inline label is parked ABOVE
+   its control (the outline notch becomes static, the label is absolutely
+   anchored to the outline/field with a wrap-capable width) and the field
+   reserves a 26px top band. A long label (e.g. "Ingest Embedding Model
+   (Custom Override)") wraps onto two fully visible lines without overlapping
+   the input value, and the outline border stays continuous. */
+html.duo-occluded .settings-safe .v-field--variant-outlined {
+  margin-top: 26px !important;
+}
+
+html.duo-occluded .settings-safe .v-field--variant-outlined .v-field__outline__notch {
+  position: static !important;
+}
+
+html.duo-occluded .settings-safe .v-field--variant-outlined .v-field-label {
+  position: absolute !important;
+  left: var(--v-field-padding-start, 16px) !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: calc(100% + 2px) !important;
+  transform: none !important;
+  margin: 0 !important;
+  width: auto !important;
+  max-width: calc(100% - var(--v-field-padding-start, 16px) - var(--v-field-padding-end, 16px)) !important;
+  height: auto !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+  contain: layout !important;
+}
+
+/* Any non-outlined label the settings pages use still gets the wrap-capable
+   treatment (paint containment dropped); values stay inside the field. */
+html.duo-occluded .settings-body .v-field-label {
+  max-width: 100% !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  contain: layout !important;
+}
+
+html.duo-occluded .settings-safe .v-field__input,
+html.duo-occluded .settings-safe .v-field__input > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+html.duo-occluded .settings-safe .vo-card:not(.vo-card--pocket) .vo-card-title,
+html.duo-occluded .settings-safe .vo-card:not(.vo-card--pocket) .vo-card-sub {
+  max-width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+html.duo-occluded .settings-safe .text-truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+html.duo-occluded .settings-body .v-chip {
+  max-width: 100%;
+}
+
+html.duo-occluded .settings-body .v-chip .v-chip__content {
+  white-space: normal;
+  text-align: left;
+}
+
+/* ZING-48: the two nested teleport menus of the filter sheet and the display
+    entry. Vuetify writes inline left / min-width / max-width onto the menu
+    content, so the screen cap needs `!important` to win: the menu stays whole
+    inside the trigger's screen instead of pressing onto the band (the sheet's
+    own field starts 16px inside its screen, hence -48). The display menu is
+    anchored `bottom end` at its button -- on a narrow right-hand toolbar that
+    anchor runs across the seam -- so it is additionally PINNED to its screen's
+    left edge + 16px, exactly where placeSidePane's clamp collapses to once
+    the width cap applies. */
+html.duo-occluded .home-filter-tag-menu--left,
+html.duo-occluded .feed-display-menu--left {
+  max-width: calc(var(--hinge-left-width, 50%) - 48px) !important;
+}
+
+html.duo-occluded .home-filter-tag-menu--right,
+html.duo-occluded .feed-display-menu--right {
+  max-width: calc(var(--hinge-right-width, 50%) - 48px) !important;
+}
+
+/* ZING-50 review: the tag-candidate menu is teleported and Vuetify's
+   autocomplete anchor can place it across the band by half a field width.
+   Pin it explicitly to each screen's inner 16px margin, like the display
+   menu, so the whole candidate list is on the hand's screen. */
+html.duo-occluded .home-filter-tag-menu--left {
+  left: 16px !important;
+  right: auto !important;
+  min-width: 0 !important;
+}
+
+html.duo-occluded .home-filter-tag-menu--right {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 16px) !important;
+  right: auto !important;
+  min-width: 0 !important;
+}
+
+html.duo-occluded .feed-display-menu--left {
+  left: 16px !important;
+  right: auto !important;
+  width: calc(var(--hinge-left-width, 50%) - 32px);
+  min-width: 0 !important;
+}
+
+html.duo-occluded .feed-display-menu--right {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 16px) !important;
+  right: auto !important;
+  width: calc(var(--hinge-right-width, 50%) - 32px);
+  min-width: 0 !important;
+}
+
+/* AB round: the phone presentation of TagExplore is a full-screen sheet --
+   its scrim may span, but the content column and its search field must sit
+   inside the hand's screen instead of running edge to edge across the band. */
+html.duo-occluded .tag-explore-shell-phone--left > * {
+  max-width: calc(var(--hinge-left-width, 50%) - 32px);
+  margin-left: 16px;
+  margin-right: auto;
+}
+
+html.duo-occluded .tag-explore-shell-phone--right > * {
+  max-width: calc(var(--hinge-right-width, 50%) - 32px);
+  margin-left: auto;
+  margin-right: 16px;
+}
+
+/* ---------------------------------------------------------------------------
+   ZING-34: the shared visual option card primitive (VisualOptionCard.vue).
+   ZING-36 visual finish: rows are COMPACT LEFT-ALIGNED FLEX WRAPS, not
+   full-width stretched grids -- every settings-page row (General interaction /
+   density / theme modes, Reader mode / direction / fit / spread) packs its
+   uniformly sized cards at the row's left edge and wraps on narrow screens
+   without a single pixel of horizontal overflow. The Dashboard popover keeps
+   its five-across pocket grid (the panel is narrow by design). 8px rounded
+   RECTANGLES (the ZING-31 contract, never a pill); every colour is a theme
+   variable so light / dark / OLED / private modes adapt without a hardcoded
+   hue. Five explicit states: default (soft visible border + whisper tint),
+   hover (slightly brighter, selected hover keeps its primary tint), selected
+   (primary border + tint + primary icon + bold title), disabled (dimmed, no
+   hover feedback), keyboard focus (2px primary ring).
+   --------------------------------------------------------------------------- */
+.vo-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+/* ZING-48: the five-card rows (UI template, grid density). Without an
+    occluding band they are ordinary compact left-aligned rows that SHRINK to
+    fit: the auto-fill track count is one less than it looks at narrow widths
+    (the min track floor keeps the cards tappable), so five cards stay on ONE
+    line at 700px instead of stacking, and at 1101px zero-gap they run left to
+    right at the full 132px with no hole in the middle -- the old dual-pane
+    grid left a 331px gap there because its spacer track had nowhere to go.
+    The `:not(.vo-card-row--pocket)` guard keeps every rule below OFF the
+    Dashboard display-settings popover row: the pocket element carries the
+    base class too, and an unguarded max-width squeezed its five-across grid
+    down to ~24px cards inside the ~420px popover (AB arbitration, round 3). */
+/* ZING-48: exactly five tracks, each capped at the 132px card and shrinking
+   only when the row cannot hold five full cards (700px zero-gap: ~116px
+   cards on ONE line). `auto-fill` is deliberately NOT used: Chrome resolves a
+   percentage inside `min()/max()` against the wrong box while counting
+   repetitions, which collapsed every track back to 132px and wrapped the fifth
+   card. Below the phone breakpoint the row goes back to the plain wrapping
+   flex language (two cards per line, no horizontal overflow -- the ZING-34
+   contract); with a non-zero effective hinge the rules below wrap/shrink the
+   same options inside the settings side instead of splitting them across the
+   band (ZING-51). */
+.vo-card-row--five {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 132px));
+  gap: 10px;
+  align-items: stretch;
+}
+
+@media (max-width: 599px) {
+  .vo-card-row--five {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .vo-card-row--five .vo-card--full {
+    width: 132px;
+  }
+}
+
+.vo-card-row--five .vo-card--full {
+  width: auto;
+  max-width: 132px;
+  justify-self: stretch;
+}
+
+/* ZING-51: under a non-zero band the five-card rows (UI template and grid
+    density) no longer span both screens. Every option stays on the settings
+    side -- the same side as all other settings content -- and lays out by the
+    available width with compact flex wrapping: full 132px cards wrap onto
+    multiple lines, and a narrower side shrinks them (max-width 100%) so they
+    never overflow or press onto the hinge. The pocket popover row keeps its
+    own five-across grid (the :not guard). With a zero effective hinge this
+    rule is inactive and the base continuous responsive row owns the layout. */
+html.duo-occluded .vo-card-row--five:not(.vo-card-row--pocket) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: stretch;
+  max-width: none;
+  gap: 10px;
+}
+
+html.duo-occluded .vo-card-row--five:not(.vo-card-row--pocket) .vo-card--full {
+  flex: 0 1 auto;
+  width: 132px;
+  max-width: 100%;
+  justify-self: auto;
+  box-sizing: border-box;
+}
+
+/* Rows of four or fewer cards (handedness, theme modes) and the palette grid
+    stay whole inside ONE screen under a band: the wrap keeps the compact
+    left-aligned language and the symmetric edge margins, and nothing crosses
+    the seam. The palette's nine cards fold inside the left screen instead of
+    splitting mid-card across the band. */
+/* The four-or-fewer card rows and the palette grid live inside `.settings-safe`
+   under a band and wrap within that screen; no separate cap is needed. */
+
+/* The popover row stays five-across even on a phone: the pocket cards are
+   narrow by design and the 390x844 viewport must show zero horizontal
+   overflow. */
+.vo-card-row--pocket {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* The popover row keeps its five-across geometry on a phone as well. */
+@media (max-width: 599px) {
+  .vo-card-row--pocket {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.vo-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  color: rgba(var(--v-theme-on-surface), 0.78);
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+/* Hover: border and tint brighten slightly -- never on a disabled card. */
+.vo-card:hover:not(:disabled) {
+  border-color: rgba(var(--v-theme-on-surface), 0.26);
+  background: rgba(var(--v-theme-on-surface), 0.08);
+}
+
+/* Keyboard focus: a clear primary ring on every surface. */
+.vo-card:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.vo-card.is-selected {
+  background: rgba(var(--v-theme-primary), 0.14);
+  border-color: rgba(var(--v-theme-primary), 0.8);
+  color: rgb(var(--v-theme-primary));
+}
+
+/* A selected card keeps its primary identity under hover (no grey fallback). */
+.vo-card.is-selected:hover:not(:disabled) {
+  background: rgba(var(--v-theme-primary), 0.2);
+  border-color: rgba(var(--v-theme-primary), 0.9);
+}
+
+.vo-card.is-selected .vo-card-art {
+  color: rgb(var(--v-theme-primary));
+}
+
+.vo-card.is-selected .vo-card-title {
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+}
+
+/* The full variant: one uniform compact card per group -- 132px wide (inside
+   the 116-132px finish band; the theme-mode group runs 148px because the
+   mini-window previews need the room), 12px padding around the illustration
+   AND the label lines, >=44x44 touch area everywhere. */
+.vo-card--full {
+  flex: 0 0 auto;
+  width: 132px;
+  min-height: 104px;
+  padding: 12px;
+  gap: 8px;
+}
+
+.vo-card-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.vo-card-art > svg {
+  display: block;
+  height: 48px;
+  width: 100%;
+  max-width: 96px;
+}
+
+.vo-card-title {
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vo-card-sub {
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.2;
+  opacity: 0.78;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The pocket variant: identical border / tint / selection language at the
+   size the display-settings popover affords (~56-64px per card). */
+.vo-card--pocket {
+  min-height: 0;
+  padding: 6px 3px;
+  gap: 3px;
+}
+
+.vo-card--pocket .vo-card-art > svg {
+  height: 26px;
+  max-width: 56px;
+}
+
+.vo-card--pocket .vo-card-title {
+  font-size: 10.5px;
+}
+
+/* ---------------------------------------------------------------------------
+   ZING-35: the appearance visual cards -- the theme-mode mini-window row and
+   the Tachiyomi-style palette-card row. Same 8px-rectangle language as
+   .vo-card (never a pill; theme-variable borders / tints; primary border +
+   round check badge when selected). The palette previews' colours arrive as
+   inline :style bindings from `getPresetPreviewColors`, so this block itself
+   carries no hardcoded hue.
+   --------------------------------------------------------------------------- */
+/* The mini-window schematic needs a taller art band so the window reads as a
+   window; the whole card still lands inside the issue's 100-116px envelope. */
+.vo-card-row--theme .vo-card {
+  min-height: 104px;
+}
+
+/* The theme-mode previews paint a whole mini UI, so their group runs a wider
+   card than the plain schematic groups (same group, same width). */
+.vo-card-row--theme .vo-card--full {
+  width: 148px;
+}
+
+.vo-card-row--theme .vo-card-art > svg {
+  height: 60px;
+  max-width: 108px;
+}
+
+.theme-oled-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.palette-card-row {
+  display: grid;
+  /* ZING-35 AB round: 96px minimum tracks let the nine cards sit in ONE row
+     at 1440x900 (~99px cards) and fold to a clean 3x3 grid at 390x844 --
+     the old 112px orphaned the ninth card on both widths. */
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.palette-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 4px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  color: rgba(var(--v-theme-on-surface), 0.78);
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+}
+
+.palette-card:hover {
+  background: rgba(var(--v-theme-on-surface), 0.09);
+}
+
+.palette-card:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.palette-card.is-selected {
+  background: rgba(var(--v-theme-primary), 0.1);
+  border-color: rgba(var(--v-theme-primary), 0.6);
+}
+
+.palette-card.is-selected .palette-card-title {
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+}
+
+.palette-card-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  max-width: 92px;
+  min-height: 76px;
+  padding: 6px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.palette-card-topbar {
+  height: 8px;
+  border-radius: 4px;
+}
+
+.palette-card-surface {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+  min-height: 30px;
+  padding: 5px;
+  border-radius: 6px;
+}
+
+.palette-card-badge {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.palette-card-bottom {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: auto;
+}
+
+.palette-card-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.palette-card-bar {
+  flex: 1;
+  min-width: 0;
+  height: 8px;
+  border-radius: 4px;
+}
+
+.palette-card-title {
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-card-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+}
+
+.palette-card--custom .palette-card-preview--custom {
+  display: flex;
+  /* Column so the selected-state swatches stack UNDER the icon inside the
+     fixed 76px preview box: selecting custom keeps the row height exact. */
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--v-theme-primary), 0.12);
+  color: rgb(var(--v-theme-primary));
+}
+
+.palette-card-swatches {
+  display: flex;
+  gap: 4px;
+}
+
+.palette-card-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.35);
+}
+
+/* ---------------------------------------------------------------------------
+   ZING-36: the reader settings visual cards -- the four core layout pickers
+   (mode / direction / fit / spread) ride the SAME compact flex `.vo-card-row`
+   primitive as every other settings row, and the five wheel controls collapse
+   into ONE full-row entry button that opens the empty-reader wheel-tuning
+   mode. The locked-card state lives in the five-state block below.
+   --------------------------------------------------------------------------- */
+
+/* A locked card (the direction row while the reader mode is continuous):
+   dimmed, unclickable and unfocusable -- the native disabled attribute on
+   the button carries the behaviour, this class carries the read. */
+.vo-card.is-disabled,
+.vo-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The full-row entry button: identical border / radius / tint language as
+   .vo-card, laid out as icon | title + subtitle | chevron. Theme variables
+   only, so light / dark / OLED / private modes adapt for free. */
+.vo-entry-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  color: rgba(var(--v-theme-on-surface), 0.85);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.vo-entry-card:hover {
+  background: rgba(var(--v-theme-on-surface), 0.1);
+}
+
+.vo-entry-card:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.vo-entry-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 64px;
+  color: rgb(var(--v-theme-primary));
+}
+
+.vo-entry-art > svg {
+  display: block;
+  width: 100%;
+  height: 44px;
+}
+
+.vo-entry-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.vo-entry-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.vo-entry-sub {
+  font-size: 11.5px;
+  line-height: 1.3;
+  opacity: 0.72;
+}
+
+.vo-entry-chevron {
+  flex: none;
+  opacity: 0.62;
+}
+
+.vo-entry-card:hover .vo-entry-chevron {
+  opacity: 0.95;
+}
+
+/* ---------------------------------------------------------------------------
+   ZING-49: hinge avoidance for the reader, toolbox, XP map and global chrome.
+   The shared geometry / `html.duo-occluded` variables come from ZING-48/50;
+   here every surface either dock its content column to one usable screen
+   (subtracting a permanent sidebar for v-main content) or pins a teleported
+   overlay to the side its trigger / hand lives on. Backgrounds and scrims
+   keep spanning the full window.
+   --------------------------------------------------------------------------- */
+
+/* Generic v-main page safe area (Tools / XP): dock the whole page column to
+   one screen; a permanent sidebar shifts the content start by
+   `--v-layout-left`, so only the left screen subtracts it. */
+html.duo-occluded .occ-safe.occ-dock-left {
+  max-width: calc(var(--hinge-left-width, 50%) - var(--v-layout-left, 0px) - 48px);
+}
+
+html.duo-occluded .occ-safe.occ-dock-right {
+  max-width: calc(var(--hinge-right-width, 50%) - 48px);
+  margin-left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) - var(--v-layout-left, 0px));
+  margin-right: auto;
+}
+
+/* Vuetify grid columns use viewport breakpoints (`md=...`) regardless of the
+   docked column; under a band stack them full width so fields never squeeze
+   into two narrow columns or cross the seam. */
+html.duo-occluded .occ-safe .v-row {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  row-gap: 10px;
+}
+
+html.duo-occluded .occ-safe .v-row > .v-col {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  padding: 0 !important;
+}
+
+html.duo-occluded .occ-safe .v-table__wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+html.duo-occluded .occ-safe .v-table {
+  max-width: 100%;
+}
+
+/* ZING-49 AB: metadata row-inline category / tag-namespace selects teleport
+   their menus outside the horizontally scrolled table. JS chooses the trigger
+   screen and a seam-aware anchor (bottom-start / bottom-end) + available width
+   from the shared geometry; CSS caps the width per side as a fallback and lets
+   option text wrap inside that screen. */
+html.duo-occluded .inline-row-menu--left {
+  /* Constrain the FINAL viewport coordinates, not just the width: Vuetify's
+     connected scroll strategy repositions inline `left` from the full (or
+     partially clipped) trigger rect when the table scrolls, which would drag
+     the menu across the seam without this screen-bound pin. */
+  left: auto !important;
+  right: calc(var(--hinge-right-width, 50%) + var(--hinge-gap, 27px) + 12px) !important;
+  max-width: calc(var(--hinge-left-width, 50%) - 24px) !important;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .inline-row-menu--right {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 12px) !important;
+  right: auto !important;
+  max-width: calc(var(--hinge-right-width, 50%) - 24px) !important;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .inline-row-menu .v-list-item-title,
+html.duo-occluded .inline-row-menu .v-list-item-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html.duo-occluded .occ-safe .v-list-item-title,
+html.duo-occluded .occ-safe .v-list-item-subtitle,
+html.duo-occluded .occ-modal .v-list-item-title,
+html.duo-occluded .occ-modal .v-list-item-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html.duo-occluded .occ-safe .text-truncate,
+html.duo-occluded .occ-modal .text-truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+html.duo-occluded .occ-safe .v-field-label,
+html.duo-occluded .occ-modal .v-field-label {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+html.duo-occluded .occ-safe .v-field__input,
+html.duo-occluded .occ-safe .v-field__input > *,
+html.duo-occluded .occ-modal .v-field__input,
+html.duo-occluded .occ-modal .v-field__input > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+html.duo-occluded .occ-safe .v-messages__message,
+html.duo-occluded .occ-modal .v-messages__message {
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+
+html.duo-occluded .occ-safe .v-chip,
+html.duo-occluded .occ-modal .v-chip {
+  max-width: 100%;
+}
+
+html.duo-occluded .occ-safe .v-chip .v-chip__content,
+html.duo-occluded .occ-modal .v-chip .v-chip__content {
+  white-space: normal;
+  text-align: left;
+}
+
+html.duo-occluded .occ-safe .v-btn__content,
+html.duo-occluded .occ-modal .v-btn__content {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Teleported modal dialogs (toolbox forms, upload confirmation, changelog,
+   long-press preview, etc.): the sidebar-free modal screen is the explicit
+   `--left` / `--right` modifier; fixed-width dialogs parked inside the screen
+   with a 16px margin on both edges. */
+html.duo-occluded .v-dialog > .v-overlay__content.occ-modal--left {
+  left: 16px;
+  right: auto;
+  width: calc(var(--hinge-left-width, 50%) - 32px);
+  margin-inline: 0;
+}
+
+html.duo-occluded .v-dialog > .v-overlay__content.occ-modal--right {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 16px);
+  right: auto;
+  width: calc(var(--hinge-right-width, 50%) - 32px);
+  margin-inline: 0;
+}
+
+/* Full-screen layers (login, recovery form, setup wizard, long-press search)
+   keep their background / scrim spanning the whole window; ZING-48's generic
+   dialog rule must not narrow their overlay content wrapper. */
+html.duo-occluded .v-dialog > .v-overlay__content.global-fullscreen-layer {
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin-inline: 0 !important;
+  border-radius: 0 !important;
+}
+
+html.duo-occluded .v-dialog > .v-overlay__content.global-fullscreen-layer > * {
+  min-width: 0;
+}
+
+/* Their teleported content boxes (.occ-modal, not fullscreen) use the same
+   parked-right / parked-left contract; ZING-48's default already parks left. */
+
+/* --- Auth gate & recovery form ------------------------------------------- */
+html.duo-occluded .auth-gate-wrap.occ-dock-left {
+  align-items: flex-start !important;
+  padding-left: 24px;
+  padding-right: 24px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .auth-gate-wrap.occ-dock-right {
+  align-items: flex-end !important;
+  padding-left: 24px;
+  padding-right: 24px;
+  box-sizing: border-box;
+}
+
+/* A tall login / recovery form (extra alert + long copy in a narrow side)
+   must stay fully operable inside one screen: dock its vertical start too and
+   let the full-screen background layer scroll instead of clipping the card. */
+html.duo-occluded .auth-gate-wrap.occ-dock-left,
+html.duo-occluded .auth-gate-wrap.occ-dock-right {
+  justify-content: flex-start !important;
+  height: 100dvh;
+  overflow-y: auto;
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+html.duo-occluded .auth-gate-wrap.occ-dock-left .auth-gate-card {
+  width: min(460px, calc(var(--hinge-left-width, 50%) - 48px));
+  max-width: calc(var(--hinge-left-width, 50%) - 48px);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .auth-gate-wrap.occ-dock-right .auth-gate-card {
+  width: min(460px, calc(var(--hinge-right-width, 50%) - 48px));
+  max-width: calc(var(--hinge-right-width, 50%) - 48px);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .auth-gate-card .v-alert,
+html.duo-occluded .auth-gate-card .text-body-2,
+html.duo-occluded .auth-gate-card .v-field-label,
+html.duo-occluded .auth-gate-card .v-messages__message {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* --- Setup wizard --------------------------------------------------------- */
+html.duo-occluded .setup-wizard-safe.occ-dock-left {
+  width: calc(var(--hinge-left-width, 50%) - 32px);
+  max-width: calc(var(--hinge-left-width, 50%) - 32px);
+  margin-right: auto;
+  flex: 0 0 auto;
+}
+
+html.duo-occluded .setup-wizard-safe.occ-dock-right {
+  width: calc(var(--hinge-right-width, 50%) - 32px);
+  max-width: calc(var(--hinge-right-width, 50%) - 32px);
+  margin-left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px));
+  margin-right: 0;
+  flex: 0 0 auto;
+}
+
+html.duo-occluded .setup-wizard-safe .v-row {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  row-gap: 12px;
+}
+
+html.duo-occluded .setup-wizard-safe .v-row > .v-col {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  padding: 0 !important;
+}
+
+html.duo-occluded .setup-wizard-safe .v-field-label,
+html.duo-occluded .setup-wizard-safe .v-messages__message,
+html.duo-occluded .setup-wizard-safe .v-alert,
+html.duo-occluded .setup-wizard-safe .text-truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+html.duo-occluded .setup-wizard-safe .v-field__input,
+html.duo-occluded .setup-wizard-safe .v-field__input > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+html.duo-occluded .setup-wizard-safe .v-chip {
+  max-width: 100%;
+}
+
+html.duo-occluded .setup-wizard-safe .v-chip .v-chip__content {
+  white-space: normal;
+}
+
+html.duo-occluded .setup-wizard-safe .v-btn__content {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The welcome animation layers remain inside the docked column: the arrow,
+   logo and title centre on that single screen instead of the window seam. */
+html.duo-occluded .setup-wizard-safe .setup-welcome {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* --- Global top-bar menus (teleported) ----------------------------------- */
+/* Every top-bar trigger sits on the right edge, so all three menus pin to the
+   right usable screen and wrap within it. */
+html.duo-occluded .topbar-menu--right {
+  left: auto !important;
+  right: 16px !important;
+  max-width: calc(var(--hinge-right-width, 50%) - 32px) !important;
+  min-width: 0 !important;
+  width: auto;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .topbar-menu--right .v-list {
+  min-width: 0 !important;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .topbar-menu--right .v-list-item-title,
+html.duo-occluded .topbar-menu--right .v-list-item-subtitle,
+html.duo-occluded .topbar-menu--right .notice-text {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* --- Global snackbar / tooltip / toast ----------------------------------- */
+/* Vuetify 4 puts content-class on `.v-overlay__content.v-snackbar__wrapper`,
+   not on the `.v-overlay` / `.v-snackbar` root: dock that wrapper explicitly
+   so a long global toast wraps and stays off the band. */
+html.duo-occluded .v-overlay__content.app-toast-snackbar.occ-dock-left {
+  left: 16px !important;
+  right: auto !important;
+  margin-inline: 0 !important;
+  transform: none !important;
+  max-width: calc(var(--hinge-left-width, 50%) - 32px) !important;
+}
+
+html.duo-occluded .v-overlay__content.app-toast-snackbar.occ-dock-right {
+  left: auto !important;
+  right: 16px !important;
+  margin-inline: 0 !important;
+  transform: none !important;
+  max-width: calc(var(--hinge-right-width, 50%) - 32px) !important;
+}
+
+html.duo-occluded .app-toast-snackbar .v-snackbar__content {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+/* Tooltips live in teleported overlay content; cap their text box to the
+   narrower side of the band instead of letting a long hint cross it. */
+html.duo-occluded .v-tooltip {
+  max-width: calc(var(--hinge-left-width, 50%) - 32px);
+  max-width: calc(var(--hinge-right-width, 50%) - 32px);
+}
+
+html.duo-occluded .v-tooltip .v-overlay__content,
+html.duo-occluded .v-overlay__content:has(> .v-tooltip) {
+  max-width: min(calc(var(--hinge-left-width, 50%) - 32px), calc(var(--hinge-right-width, 50%) - 32px)) !important;
+}
+
+/* --- Reader: pages, top bar, wheel, loading / end / long-press ----------- */
+/* Double spreads use the REAL left/right widths, not a 50/50 split: the gap
+   carries the physical hinge and asymmetric screen segments stay exact. The
+   page order / direction stays with the slot order (`page-left` / `page-right`). */
+html.duo-occluded .paged-spread.double {
+  gap: var(--hinge-gap, 27px);
+  overflow: hidden;
+}
+
+html.duo-occluded .paged-spread.double > .reader-image {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+html.duo-occluded .paged-spread.double > .reader-image:first-child {
+  width: var(--hinge-left-width, 50%);
+}
+
+html.duo-occluded .paged-spread.double > .reader-image:nth-child(2) {
+  width: var(--hinge-right-width, 50%);
+}
+
+/* The top bar (back/home + title + quick-settings toggle) is docked whole to
+   the interaction side, so the marquee title scrolls inside that screen. */
+html.duo-occluded .reader-root.occ-dock-left .reader-topbar {
+  right: auto;
+  width: var(--hinge-left-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-topbar {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px));
+  right: 0;
+  width: auto;
+  box-sizing: border-box;
+}
+
+/* Bottom wheel: background gradient keeps the bottom strip, while the track,
+   current thumbnails, progress text and slider (with both draggable endpoints)
+   live inside the docked screen. */
+html.duo-occluded .reader-root.occ-dock-left .wheel-bottom {
+  left: 0;
+  right: auto;
+  width: var(--hinge-left-width, 50%);
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .wheel-bottom {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px));
+  right: 0;
+  width: auto;
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .wheel-bottom .wheel-slider-bottom {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+}
+
+/* Side wheels keep their own edge but never grow past that screen's width;
+   their masks remain decorative and may span. */
+html.duo-occluded .wheel-left {
+  max-width: var(--hinge-left-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .wheel-right {
+  max-width: var(--hinge-right-width, 50%);
+  box-sizing: border-box;
+}
+
+/* Quick settings follows the interaction side (hand / header trigger): the
+   right hand keeps its historic right-edge dock, the left hand docks to the
+   left screen with the same 10px inset, and both sides cap their width to the
+   ACTUAL width of the screen they live on -- including unequal segments. */
+html.duo-occluded .reader-quick-settings {
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-quick-settings.occ-dock-left {
+  left: max(10px, env(safe-area-inset-left));
+  right: auto;
+  width: min(420px, calc(var(--hinge-left-width, 50%) - 20px));
+  max-width: calc(var(--hinge-left-width, 50%) - 20px);
+}
+
+html.duo-occluded .reader-quick-settings.occ-dock-right {
+  left: auto;
+  right: max(10px, env(safe-area-inset-right));
+  width: min(420px, calc(var(--hinge-right-width, 50%) - 20px));
+  max-width: calc(var(--hinge-right-width, 50%) - 20px);
+}
+
+/* Teleported select menus carry the panel's side modifier: pinned to the inner
+   margin of that screen and capped to that screen's real usable width. */
+html.duo-occluded .reader-quick-settings-menu--left {
+  left: 16px !important;
+  right: auto !important;
+  max-width: calc(var(--hinge-left-width, 50%) - 32px) !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-quick-settings-menu--right {
+  left: auto !important;
+  right: 16px !important;
+  max-width: calc(var(--hinge-right-width, 50%) - 32px) !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-quick-settings-menu--left .v-list-item-title,
+html.duo-occluded .reader-quick-settings-menu--left .v-list-item-subtitle,
+html.duo-occluded .reader-quick-settings-menu--right .v-list-item-title,
+html.duo-occluded .reader-quick-settings-menu--right .v-list-item-subtitle {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Loading / error retry card (paged) and page retry button (continuous): the
+   overlay still spans, only the centred card / button docks to the side. */
+html.duo-occluded .reader-root.occ-dock-left .reader-load-overlay,
+html.duo-occluded .reader-root.occ-dock-left .continuous-overlay {
+  justify-content: flex-start;
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-load-overlay,
+html.duo-occluded .reader-root.occ-dock-right .continuous-overlay {
+  justify-content: flex-end;
+  padding-left: 12px;
+  padding-right: 12px;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-left .reader-load-card {
+  max-width: min(320px, calc(var(--hinge-left-width, 50%) - 40px));
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-load-card {
+  max-width: min(320px, calc(var(--hinge-right-width, 50%) - 40px));
+}
+
+/* End screen: the hint / next-gallery buttons and recommendation rail dock to
+   the interaction side; the recommendation strip stays scrollable inside it. */
+html.duo-occluded .reader-root.occ-dock-left .reader-end:not(.reader-end-inline) {
+  align-items: flex-start;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-end:not(.reader-end-inline) {
+  align-items: flex-end;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-left .reader-end:not(.reader-end-inline) .reader-end-hint {
+  max-width: calc(var(--hinge-left-width, 50%) - 32px);
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-end:not(.reader-end-inline) .reader-end-hint {
+  max-width: calc(var(--hinge-right-width, 50%) - 32px);
+}
+
+html.duo-occluded .reader-root.occ-dock-left .reader-end:not(.reader-end-inline) .reader-end-recs {
+  left: 0;
+  right: auto;
+  width: var(--hinge-left-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-end:not(.reader-end-inline) .reader-end-recs {
+  left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px));
+  right: 0;
+  width: auto;
+  box-sizing: border-box;
+}
+
+/* Continuous mode's inline end panel is a normal block inside the strip; dock
+   that block to the interaction side while the page images keep their default
+   full-width flow. */
+html.duo-occluded .reader-root.occ-dock-left .reader-end-inline {
+  width: calc(var(--hinge-left-width, 50%) - 16px);
+  margin-left: 8px;
+  margin-right: auto;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root.occ-dock-right .reader-end-inline {
+  width: calc(var(--hinge-right-width, 50%) - 16px);
+  margin-left: calc(var(--hinge-left-width, 50%) + var(--hinge-gap, 27px) + 8px);
+  margin-right: auto;
+  box-sizing: border-box;
+}
+
+html.duo-occluded .reader-root .reader-end-inline .reader-end-hint,
+html.duo-occluded .reader-root .reader-end-inline .reader-end-recs {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Long-press search (teleported full-screen dialog): the scrim / stars span,
+   the return pill, search field, buttons and result cards dock to the hand
+   side; the nested preview dialog uses the same side. */
+html.duo-occluded .longpress-overlay.occ-dock-left .search-sheet {
+  left: 0;
+  right: auto;
+  width: var(--hinge-left-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .longpress-overlay.occ-dock-right .search-sheet {
+  left: auto;
+  right: 0;
+  width: var(--hinge-right-width, 50%);
+  box-sizing: border-box;
+}
+
+html.duo-occluded .longpress-overlay .result-grid {
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+
+html.duo-occluded .longpress-overlay .text-truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+/* Tooltip/content overrides above are not allowed to widen a toolbox modal
+   beyond the docked screen. */
+html.duo-occluded .v-dialog > .v-overlay__content.occ-modal {
+  box-sizing: border-box;
+}
+
+html.duo-occluded .occ-modal .v-table__wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+html.duo-occluded .occ-modal .v-table {
+  max-width: 100%;
 }

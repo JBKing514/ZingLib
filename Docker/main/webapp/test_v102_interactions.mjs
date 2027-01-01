@@ -72,11 +72,80 @@ test("a wheel tap resolves on pointerup without waiting for a synthetic click", 
   assert.match(wheel, /if \(draggedThisGesture\)/);
 });
 
-test("dashboard view buttons remain complete independent capsules", () => {
+test("dashboard display settings keeps rectangular controls and equal-width segments", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.doesNotMatch(dash, /<v-btn-toggle[\s\S]*?\bdivided\b[\s\S]*?<\/v-btn-toggle>/);
-  assert.match(dash, /\.home-view-toggle :deep\(\.v-btn\)[\s\S]*?border-radius: 999px !important/);
-  assert.match(dash, /\.home-view-toggle \{[\s\S]*?overflow: visible/);
+  // ZING-28: the pills are gone -- small rounded rectangles on equal-width
+  // grid tracks, theme-tinted selected states, visible focus outlines.
+  assert.doesNotMatch(dash, /border-radius: 999px/);
+  assert.match(dash, /\.feed-display-view-cards \{\s*display: grid;\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(dash, /\.feed-display-seg-row \{\s*display: grid;\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+  assert.match(dash, /\.feed-display-seg-row-six \{\s*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
+  assert.match(dash, /\.feed-display-view-card \{[\s\S]*?border-radius: 10px/);
+  assert.match(dash, /\.feed-display-seg \{[\s\S]*?border-radius: 8px/);
+  assert.match(dash, /\.feed-display-view-card\.is-selected \{[\s\S]*?--v-theme-primary/);
+  assert.match(dash, /\.feed-display-seg\.is-selected \{[\s\S]*?--v-theme-primary/);
+  assert.match(dash, /:focus-visible \{[\s\S]*?outline: 2px solid rgb\(var\(--v-theme-primary\)\)/);
+  // ZING-34: the five preset segments became POCKET visual option cards -- the
+  // shared primitive, shrunk for the popover -- still writing the shared
+  // record through `setFeedGridPreset` inside a radiogroup container.
+  assert.match(dash, /class="vo-card-row vo-card-row--pocket" role="radiogroup"/);
+  assert.match(dash, /variant="pocket"/);
+  assert.match(dash, /:selected="feedGridPresetValue === opt\.value"/);
+  assert.match(dash, /@select="setFeedGridPreset\(opt\.value\)"/);
+  // The custom fine-tune area keeps its session-gated segments unchanged.
+  assert.match(dash, /v-if="feedGridCustomOpen" class="feed-display-custom"/);
+});
+
+test("the top bar language entry is the monochrome MDI globe with localized labels", () => {
+  // ZING-31: the user confirmed the language entry shows a globe -- first as
+  // a colour emoji, then (AB arbitration) as the monochrome MDI mdi-web so the
+  // icon inherits the button's currentColor like the neighbouring theme /
+  // notice / account buttons. The gear is gone either way.
+  const topBar = read("./src/layouts/AppTopBar.vue");
+  assert.doesNotMatch(topBar, /mdi-cog-outline/);
+  assert.match(topBar, /icon="mdi-web"/);
+  assert.match(topBar, /class="topbar-lang-btn"/);
+  // No colour-emoji residue: the glyph span, the emoji font stack and the
+  // manual box override that existed while the emoji was the glyph.
+  assert.doesNotMatch(topBar, /topbar-lang-glyph/);
+  assert.doesNotMatch(topBar, /Apple Color Emoji/);
+  assert.doesNotMatch(topBar, /🌐/);
+  // The localized tooltip and accessible name live on the button.
+  assert.match(topBar, /:title="t\('topbar\.language\.switch'\)"/);
+  assert.match(topBar, /:aria-label="t\('topbar\.language\.switch'\)"/);
+  // Theme / notice buttons and the current-language highlight stay untouched.
+  assert.match(topBar, /:icon="themeModeIcon"/);
+  assert.match(topBar, /icon="mdi-bell-outline"/);
+  assert.match(topBar, /:active="lang === opt\.value"/);
+  for (const locale of ["zh", "en"]) {
+    const dict = JSON.parse(read(`./src/i18n/${locale}.json`));
+    assert.ok(
+      String(dict["topbar.language.switch"] || "").trim(),
+      `${locale} carries the switch-language label`,
+    );
+  }
+});
+
+test("main UI action controls stay small-radius rectangles while tags and badges keep their pill form", () => {
+  // The unlayered global rule outranks Vuetify's layered 4px base AND the
+  // 50% circle it gives icon-only buttons: every action button stays a small
+  // rounded rectangle, so no control is a forced pill.
+  const css = read("./src/styles/app.css");
+  assert.match(css, /\.v-btn \{[\s\S]*?border-radius: 8px/);
+  // Reader quick-settings segmented toggles are equal-width options.
+  const rqs = read("./src/components/reader/ReaderQuickSettings.vue");
+  assert.match(rqs, /\.v-btn-toggle \.v-btn\) \{[\s\S]*?flex: 1 1 0/);
+  // The library display-mode and Xp chart toggles carry no pill radius of
+  // their own (the global 8px rule covers them).
+  for (const file of ["./src/views/settings/LocalLibSettingsPage.vue", "./src/views/XpPage.vue"]) {
+    assert.doesNotMatch(read(file), /border-radius: 999px/);
+  }
+  // Clickable tag pills and info badges intentionally KEEP the capsule form
+  // -- the audit must not have swept them into the rectangle rule.
+  const preview = read("./src/components/dashboard/PreviewCard.vue");
+  assert.match(preview, /\.tag-namespace-pill \{[\s\S]*?border-radius: 999px/);
+  assert.match(preview, /\.preview-thumb-label \{[\s\S]*?border-radius: 999px/);
 });
 
 test("mobile PreviewCard follows the scaled preview pane instead of raw viewport units", () => {
@@ -122,14 +191,18 @@ test("a left-docked preview pane pushes the feed aside like the right one does",
   assert.match(dash, /\.dashboard-page-shell\.tablet-preview-open-right \{\s*\n\s*padding-right: var\(--tablet-preview-pane-width\);/);
   assert.match(dash, /\.dashboard-page-shell\.tablet-preview-open-left \{\s*\n\s*padding-left: var\(--tablet-preview-pane-width\);/);
 
-  // The left drawer is docked against the rail, not the window edge, so it must
-  // not also claim the rail's width as its own left offset twice over.
-  assert.match(dash, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{[\s\S]*?left: var\(--app-sidebar-rail-width\);/);
+  // ZING-47 AB round 3: the left drawer is docked against the sidebar's ACTUAL
+  // occupied width (`--v-layout-left`), not a fixed rail origin -- it must not
+  // claim width twice over nor overlap the gallery when the sidebar occupies
+  // nothing.
+  assert.match(dash, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{[\s\S]*?left: var\(--v-layout-left, 0px\);/);
   assert.match(dash, /\.mobile-preview-fullscreen\.tablet-preview-drawer\.drawer-left \{[\s\S]*?right: auto;/);
 
   // The two sides are mutually exclusive: a side cannot pad both ways.
-  assert.match(shell, /"tablet-preview-open-right": this\.isTabletDrawerPreview && this\.showMobilePreview && this\.previewDrawerSide !== "left"/);
-  assert.match(shell, /"tablet-preview-open-left": this\.isTabletDrawerPreview && this\.showMobilePreview && this\.previewDrawerSide === "left"/);
+  // ZING-47: the side-pane test covers the tablet drawer AND the dual-pane
+  // panel, so the shell classes key off `isSidePanePreview`.
+  assert.match(shell, /"tablet-preview-open-right": this\.isSidePanePreview && this\.showMobilePreview && this\.effectiveHandedness !== "left"/);
+  assert.match(shell, /"tablet-preview-open-left": this\.isSidePanePreview && this\.showMobilePreview && this\.effectiveHandedness === "left"/);
 });
 
 test("closing the preview pane never resurrects the previous gallery's card", () => {
@@ -193,14 +266,15 @@ test("a hydrated row is folded into the open preview instead of calling a ghost"
   assert.match(store, /items: \(stateRef\.value\?\.items \|\| \[\]\)\.map\(/, "patch by rebuilding the rows");
 });
 
-test("a quick-tag edit re-points the open pane at the new row", () => {
+test("an edit-mode save re-points the open pane at the new row", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
-  const apply = dash.slice(dash.indexOf("async applyQuickTagDialog() {"), dash.indexOf("onPreviewApplyTagFilter(payload) {"));
+  const apply = dash.slice(dash.indexOf("async onPreviewMetaUpdated(payload) {"), dash.indexOf("findMetaTargetItem(arcid) {"));
 
-  // The dialog holds `quickTagItem` -- a snapshot from before the edit -- and the
-  // pane holds `tempMobileItem`, which shadows the feed. Both must be refreshed
-  // once the write lands, or the card keeps showing what the user just changed.
-  assert.match(apply, /await this\.resetHomeFeed\(\)/, "the write is followed by a feed reload");
+  // The pane holds `tempMobileItem`, which shadows the feed. Both the patched
+  // row and the pane must follow the edit, or the card keeps showing what the
+  // user just changed.
+  assert.match(apply, /this\.refreshOpenPreviewFromArcids\(arcid\);/, "the happy path re-points the pane at the patched row");
+  assert.match(apply, /await this\.resetHomeFeed\(\)/, "the fallback branch reloads the feed");
   assert.match(apply, /this\.refreshOpenPreviewFromFeed\(\)/, "and the open pane is re-resolved");
 
   const refresh = dash.slice(dash.indexOf("refreshOpenPreviewFromFeed() {"), dash.indexOf("async onPreviewApplyTagFilter(payload) {"));

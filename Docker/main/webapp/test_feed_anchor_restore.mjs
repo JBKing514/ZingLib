@@ -132,6 +132,10 @@ const METHOD_NAMES = [
   // ZING-19: the shared viewport row-range gate and the preview-history
   // teardown the close paths funnel through.
   "_feedViewportRowRange", "_teardownPreviewRoute",
+  // ZING-47: mounted publishes the quick-action dock; the harness ctx has no
+  // dual-pane state, so the extracted method must run against the stubs.
+  "_syncQuickFabDock",
+  "_observeFeedZone",
   // ZING-17 review fixes: landing prediction / cache seeding / browse state
   "_primePreviewRowCache", "_feedVirtualPredictedOffsetTop",
   "_stampFeedVirtualOffsetTop", "_previewBrowseState", "_feedVirtualOverscanRows",
@@ -233,7 +237,6 @@ function makePage(options = {}) {
     showDesktopHoverPreview: false,
     tagExploreOpen: false,
     tagExploreSeedTag: "",
-    quickTagDialogOpen: false,
     longPressPickerOpen: false,
     feedPaged: false,
     feedPage: 1,
@@ -466,7 +469,7 @@ test("a stale feed is only refreshed from the top with nothing in the way", () =
 
   for (const flag of [
     "showMobilePreview", "showDesktopHoverPreview", "tagExploreOpen",
-    "quickTagDialogOpen", "longPressPickerOpen",
+    "longPressPickerOpen",
   ]) {
     state.y = 0;
     state.refreshCalls.length = 0;
@@ -1571,7 +1574,7 @@ test("the preview-close paths all funnel through the anchor restore", () => {
   // above the watch block, so the end marker has to be searched from the
   // watcher's own position.
   const watcherStart = SRC.indexOf("showMobilePreview(next) {");
-  const watcher = SRC.slice(watcherStart, SRC.indexOf("previewDrawerSide() {", watcherStart));
+  const watcher = SRC.slice(watcherStart, SRC.indexOf("effectiveHandedness() {", watcherStart));
   assert.match(watcher, /this\._pageActive && String\(this\.\$route\?\.name \|\| ""\) === "dashboard"/, "only the live dashboard consumes");
   assert.match(watcher, /this\._restoreFeedAnchor\(this\.homeTab, \{ consume: true \}\);/);
 
@@ -1836,7 +1839,7 @@ test("ZING-17: the reader origin carries the browsed preview place", () => {
 
 test("ZING-17: the watcher and the close path keep their source contracts", () => {
   const watcherStart = SRC.indexOf("showMobilePreview(next) {");
-  const watcher = SRC.slice(watcherStart, SRC.indexOf("previewDrawerSide() {", watcherStart));
+  const watcher = SRC.slice(watcherStart, SRC.indexOf("effectiveHandedness() {", watcherStart));
   assert.match(watcher, /this\._landPreviewOpenAnchor\(\);/, "the open branch lands the anchor");
   assert.match(watcher, /this\._restoreFeedAnchor\(this\.homeTab, \{ consume: true \}\);/, "the close branch still restores");
   // The preview landing helpers sit with the anchor block, before paging.

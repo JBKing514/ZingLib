@@ -9,6 +9,8 @@ from ..core.schemas import (
     AuthRecoveryPasswordChangeRequest,
     AuthRegisterRequest,
     AuthUpdateProfileRequest,
+    AuthMeResponse,
+    BootstrapResponse,
 )
 from ..core.middleware import AUTH_COOKIE_NAME, _auth_clear_cookie, _auth_set_cookie, _auth_ttl_hours
 from ..services.auth_service import (
@@ -39,7 +41,30 @@ from ..services.db_service import db_dsn
 router = APIRouter(tags=["auth"])
 
 
-@router.get("/api/auth/bootstrap")
+def _key_authed(request: Request) -> bool:
+    """True when this request authenticated with an API Key, not a session.
+
+    Review round 2: session-scoped routes (me / logout / csrf) must answer
+    from the middleware's identity for key-authenticated requests instead of
+    preferring -- or acting on -- a cookie session that belongs to someone
+    else. The cookie-only paths below are untouched.
+    """
+    return bool(getattr(request.state, "auth_api_key", None))
+
+
+def _key_auth_user(request: Request) -> dict[str, Any]:
+    """The API Key identity of a key-authenticated request, else {}."""
+    if not _key_authed(request):
+        return {}
+    return dict(getattr(request.state, "auth_user", {}) or {})
+
+
+@router.get(
+    "/api/auth/bootstrap",
+    response_model=BootstrapResponse,
+    summary="Bootstrap status",
+    description="Whether the database is ready, configured and initialized -- the first call every client makes. Open before authentication.",
+)
 def auth_bootstrap(request: Request) -> dict[str, Any]:
     dsn = db_dsn()
     if not dsn:
@@ -212,6 +237,11 @@ def auth_logout(request: Request, response: Response) -> dict[str, Any]:
     dsn = db_dsn()
     cfg, _ = resolve_config()
     token = str(request.cookies.get(AUTH_COOKIE_NAME) or "").strip()
+    if _key_authed(request):
+        # A stateless caller has no session of its own, and revoking the
+        # cookie session it happened to carry would act on *another* identity
+        # through the key's CSRF exemption. Leave the session alone.
+        return {"ok": True, "revoked": False}
     if dsn and token:
         try:
             auth_revoke_session(dsn, token)
@@ -221,11 +251,33 @@ def auth_logout(request: Request, response: Response) -> dict[str, Any]:
     return {"ok": True}
 
 
-@router.get("/api/auth/me")
+@router.get(
+    "/api/auth/me",
+    response_model=AuthMeResponse,
+    summary="The current caller",
+    description="The session user -- or, for a stateless request, the API Key's user. Open to any valid credential.",
+)
 def auth_me(request: Request) -> dict[str, Any]:
     dsn = db_dsn()
     if not dsn:
         raise HTTPException(status_code=503, detail="database is not configured")
+    # Review round 2: the API Key identity wins whenever the request is
+    # key-authenticated, cookie or not -- a key plus an unrelated (or stale)
+    # session cookie must not switch the answer to the cookie's user, nor
+    # answer 401 because that cookie expired.
+    key_user = _key_auth_user(request)
+    if str(key_user.get("uid") or ""):
+        st = auth_bootstrap_status(dsn)
+        return {
+            "ok": True,
+            "user": {
+                "uid": str(key_user.get("uid") or ""),
+                "username": str(key_user.get("username") or ""),
+                "role": str(key_user.get("role") or ""),
+                "auth_method": "api_key",
+            },
+            "initialized": bool(st.get("initialized")),
+        }
     token = str(request.cookies.get(AUTH_COOKIE_NAME) or "").strip()
     if not token:
         raise HTTPException(status_code=401, detail="not logged in")
@@ -241,6 +293,11 @@ def auth_csrf(request: Request, response: Response) -> dict[str, Any]:
     dsn = db_dsn()
     if not dsn:
         raise HTTPException(status_code=503, detail="database is not configured")
+    if _key_authed(request):
+        # CSRF binds a token to a session; a key-authenticated request has no
+        # session and must not rotate the cookie session's token as a side
+        # effect. The key client never needs the token.
+        return {"ok": True, "csrf_token": ""}
     token = str(request.cookies.get(AUTH_COOKIE_NAME) or "").strip()
     if not token:
         raise HTTPException(status_code=401, detail="not logged in")

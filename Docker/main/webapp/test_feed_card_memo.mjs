@@ -37,15 +37,15 @@ test("the grid cards carry a strictly constrained v-memo", () => {
   assert.ok(paged, "the paged v-for grid cell declares a v-memo");
   assert.deepEqual(
     paged[1].split(",").map((x) => x.trim()),
-    ["item", "itemIndex", "homeViewMode", "dualScreenActive", "dualScreenActive && showMobilePreview"],
-    "exactly the v-col's own props and loop locals -- ZING-15 narrowed the preview dep to the duo-only path that feeds `feedCellStyle`, so toggling the pane off-duo no longer invalidates every column; the card's own display reads track lang/config.*/categoryMap/progress keys inside FeedCard's render effect",
+    ["item", "itemIndex", "homeViewMode", "dualScreenActive", "dualScreenActive && showMobilePreview", "feedGridDensity.duoPerPanel"],
+    "exactly the cell's own props and loop locals plus the duo per-panel mapping -- ZING-15 narrowed the preview dep to the duo-only path that feeds `feedCellStyle`, so toggling the pane off-duo no longer invalidates every column; ZING-24 review #1 adds `feedGridDensity.duoPerPanel` because the DUO cell style pins gridColumn/gridRow to that mapping and a live density switch must refresh it (off-duo the value is the constant 2, so the dep never invalidates there); the card's own display reads track lang/config.*/categoryMap/progress keys inside FeedCard's render effect",
   );
   const virtual = /v-for="\(\{ item, itemIndex \}, localIndex\) in feedVirtualCards"[\s\S]{0,1600}?v-memo="\[([^\]]+)\]"/.exec(dash);
   assert.ok(virtual, "the virtual v-for grid cell declares a v-memo");
   assert.deepEqual(
     virtual[1].split(",").map((x) => x.trim()),
-    ["item", "itemIndex", "localIndex", "homeViewMode", "dualScreenActive", "dualScreenActive && showMobilePreview"],
-    "the window-relative local index joins the deps: `feedCellStyle(itemIndex, localIndex)` derives the duo relative row from it, so a window shift must refresh the geometry",
+    ["item", "itemIndex", "localIndex", "homeViewMode", "dualScreenActive", "dualScreenActive && showMobilePreview", "feedGridDensity.duoPerPanel"],
+    "the window-relative local index joins the deps: `feedCellStyle(itemIndex, localIndex)` derives the duo relative row from it, so a window shift must refresh the geometry; ZING-24 review #1 adds the per-panel mapping dep for the same live-switch reason",
   );
 });
 

@@ -20,7 +20,7 @@ if (typeof window !== "undefined" && window.history && "scrollRestoration" in wi
   window.history.scrollRestoration = "manual";
 }
 
-// Every theme -- five presets plus custom, each in light / dark / dark-OLED --
+// Every theme -- eight presets plus custom, each in light / dark / dark-OLED --
 // is built by `utils/themePalette.js` with complete Vuetify 4 semantic colours
 // and variables. Registering them here (instead of a partial inline set) is
 // what stops Vuetify's `computedThemes` from merging the default light/dark

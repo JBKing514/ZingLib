@@ -2,6 +2,8 @@
   <v-card
     ref="cardEl"
     class="pa-2 hover-preview-card preview-card"
+    :class="previewSurfaceClass"
+    :style="popoverSurfaceStyle"
     variant="flat"
     @scroll.passive="onCardScroll"
     @touchstart.stop
@@ -62,7 +64,18 @@
     </div>
 
 
-    <div class="d-flex ga-2 mb-2 flex-wrap">
+    <!-- ZING-21: the action row mirrors with the handedness setting. The DOM
+         order stays 开始阅读 -> 从第N页继续 -> 收藏 -> 编辑 -> 删除 (the edit
+         slot feat 5/7 reserved is now filled -- ZING-22);
+         `preview-actions-mirror` flips only the VISUAL order (row-reverse), so
+         the edit button between favorite and delete adapts every layout
+         automatically -- no per-layout ordering work. -->
+    <div
+      v-if="!editMode"
+      ref="actionsRowEl"
+      class="preview-actions-row d-flex ga-2 mb-2 flex-wrap"
+      :class="{ 'preview-actions-mirror': actionsRowMirror, 'preview-actions-compact': actionsCompact }"
+    >
       <v-btn
         v-if="canStartReader"
         size="small"
@@ -82,23 +95,53 @@
       <v-btn
         v-if="String(item?.source || '') === 'works'"
         size="small"
+        class="preview-actions-secondary"
         :color="isFavorited ? 'warning' : 'secondary'"
         variant="tonal"
-        :prepend-icon="isFavorited ? 'mdi-star' : 'mdi-star-outline'"
+        :title="isFavorited ? t('home.favorite.on') : t('home.favorite.off')"
+        :aria-label="isFavorited ? t('home.favorite.on') : t('home.favorite.off')"
         @click.stop="emit('favorite-toggle', item)"
-      >{{ isFavorited ? t('home.favorite.on') : t('home.favorite.off') }}</v-btn>
+      ><span class="preview-actions-face"><v-icon aria-hidden="true">{{ isFavorited ? 'mdi-star' : 'mdi-star-outline' }}</v-icon><span class="preview-actions-label">{{ isFavorited ? t('home.favorite.on') : t('home.favorite.off') }}</span></span></v-btn>
+      <!-- ZING-22: the edit button -- only local works, and only between
+           favorite and delete, so the ZING-21 mirror rules place it in every
+           layout without any ordering work. It swaps the card into its
+           in-place edit variant (the form mounts behind `v-if="editMode"`, so
+           the browse state keeps its first-frame node budget). -->
+      <v-btn
+        v-if="canEditItem"
+        size="small"
+        class="preview-actions-secondary"
+        color="secondary"
+        variant="tonal"
+        :title="t('home.preview.edit')"
+        :aria-label="t('home.preview.edit')"
+        @click.stop="onEditClick"
+      ><span class="preview-actions-face"><v-icon aria-hidden="true">mdi-pencil-outline</v-icon><span class="preview-actions-label">{{ t('home.preview.edit') }}</span></span></v-btn>
       <v-btn
         v-if="allowDeleteLocal && String(item?.source || '') === 'works'"
         size="small"
+        class="preview-actions-secondary"
         color="error"
         variant="tonal"
-        prepend-icon="mdi-delete-outline"
+        :title="t('common.delete')"
+        :aria-label="t('common.delete')"
         @click.stop="emit('delete-local', item)"
-      >{{ t('common.delete') }}</v-btn>
+      ><span class="preview-actions-face"><v-icon aria-hidden="true">mdi-delete-outline</v-icon><span class="preview-actions-label">{{ t('common.delete') }}</span></span></v-btn>
     </div>
 
-    <div v-if="item?.category" class="text-caption text-medium-emphasis mb-1">{{ item.category }}</div>
-    <div class="mb-2">
+    <!-- ZING-22: the edit variant replaces the browse sections in place -- the
+         cover, the title and the rating stay visible, the action row / category
+         / tag strip / thumb grid give way to the editor form. -->
+    <PreviewCardMetaEditor
+      v-if="editMode"
+      :item="item"
+      :t="t"
+      @cancel="exitEditMode"
+      @saved="onEditorSaved"
+    />
+
+    <div v-if="item?.category && !editMode" class="text-caption text-medium-emphasis mb-1">{{ item.category }}</div>
+    <div v-if="!editMode" class="mb-2">
       <div v-for="group in groupedDisplayTags" :key="`${item?.id}-${group.key}`" class="tag-namespace-row" :class="{ 'tag-namespace-row-no-pill': !group.label }">
         <span v-if="group.label" class="tag-namespace-pill" :style="group.pillStyle">{{ group.label }}</span>
         <div class="tag-chip-list">
@@ -113,21 +156,9 @@
           >{{ row.label }}</v-chip>
         </div>
       </div>
-      <div v-if="String(item?.source || '') === 'works'" class="tag-quick-add-row">
-        <v-chip
-          size="x-small"
-          class="mr-1 mb-1 dashed-add-btn"
-          variant="outlined"
-          @mousedown.stop.prevent
-          @click.stop.prevent="onQuickAddChipClick"
-        >
-          <v-icon size="small" class="mr-1">mdi-plus</v-icon>
-          {{ t('home.preview.quick_add_tag') }}
-        </v-chip>
-      </div>
     </div>
 
-    <div v-if="renderedThumbSlots.length || thumbLoading || initialThumbLoading" class="preview-thumb-grid mt-2">
+    <div v-if="!editMode && (renderedThumbSlots.length || thumbLoading || initialThumbLoading)" class="preview-thumb-grid mt-2">
       <button
         v-for="th in renderedThumbSlots"
         :key="`${item?.id}-p-${th.page}-${th.__placeholder ? 'ph' : 'ok'}`"
@@ -165,10 +196,11 @@
 </template>
 
 <script setup>
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUpdated, ref, watch } from "vue";
 import { getReaderManifest } from "../../api";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { usePreviewProgressStore } from "../../stores/previewProgressStore";
+import PreviewCardMetaEditor from "./PreviewCardMetaEditor.vue";
 import {
   getNamespaceColor,
   getNamespaceDisplayLabel,
@@ -187,9 +219,27 @@ const props = defineProps({
   itemRatingValue: { type: Function, default: null },
   allowDeleteLocal: { type: Boolean, default: false },
   deferThumbLoadMs: { type: Number, default: 0 },
+  // ZING-21: the handedness preference and the layout context that drive the
+  // action row's alignment/mirroring (see resolveActionsRowMirror). Both are
+  // optional -- embedders that pass neither (the tag-explore overlay, the
+  // reader long-press search) keep the historic left-aligned row.
+  actionHandedness: { type: String, default: "" },
+  actionLayoutContext: { type: String, default: "" },
+  // ZING-27: the presentation contract -- the EMBEDDER declares how the card
+  // is shown; the viewport width no longer guesses it. "desktop-popover" is
+  // the dashboard hover ghost (bounded height, fills the ghost's content
+  // width, the card itself is the only vertical scroller); "mobile-panel" is
+  // the phone sheet / tablet drawer / duo pane (fills the pane, no self height
+  // cap, square corners); "" keeps the historic default -- base sizing plus
+  // the <=960px panel override (the reader long-press dialog relies on it).
+  presentationMode: { type: String, default: "" },
+  // ZING-27: the desktop popover's available height in px, computed by the
+  // embedder from the SAME source that places the ghost, so the card's bottom
+  // edge can never leave the viewport. 0 / absent falls back to 85vh.
+  popoverMaxHeightPx: { type: Number, default: 0 },
 });
 
-const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated", "quick-add-tag"]);
+const emit = defineEmits(["start-reader", "start-reader-at-page", "favorite-toggle", "delete-local", "toggle-tag", "apply-tag-filter", "set-rating", "image-error", "meta-updated", "edit-mode-changed"]);
 const settingsStore = useSettingsStore();
 const previewProgressStore = usePreviewProgressStore();
 
@@ -276,6 +326,22 @@ const canRateItem = computed(() => {
   const src = String(props.item?.source || "").trim();
   return src === "works";
 });
+// ZING-22: the edit button shows for local works only -- the same pool the
+// delete button lives in, one slot to its left.
+const canEditItem = computed(() => {
+  const it = props.item || {};
+  return String(it.source || "") === "works" && !!String(it.arcid || "").trim();
+});
+// ZING-22: the edit variant's state. The form itself mounts in the child
+// component behind this flag, so the browse state's first frame keeps its
+// node budget (ZING-17/18/19). Every exit path -- card switch, deactivation,
+// unmount -- clears it, so a draft never bleeds into the next gallery.
+const editMode = ref(false);
+// ZING-22: the embedder needs the edit state too -- the desktop hover ghost
+// closes on mouseleave, and while the edit form is up the pointer legitimately
+// leaves the ghost (its select menus teleport to the body). The page holds the
+// ghost open while this flag is true.
+watch(editMode, (v) => emit("edit-mode-changed", v));
 const resolvedRating = computed(() => {
   if (typeof props.itemRatingValue === "function") {
     const v = Number(props.itemRatingValue(props.item || null));
@@ -351,6 +417,158 @@ const canStartReader = computed(() => {
   return false;
 });
 const resumePage = computed(() => previewProgressStore.resumePage(props.item));
+
+/**
+ * ZING-21 / ZING-37: the ONE mirror rule for the action row. The row's
+ * primary button (开始阅读 / start reading) always sits on the thumb side:
+ * - edge-docked contexts (phone sheet, tablet drawer, duo right panel): the
+ *   row docks at the screen edge's thumb side -- right hands get the mirrored
+ *   right-aligned row (primary button closest to the right thumb, delete kept
+ *   inboard against mis-taps), left hands the plain left-aligned one.
+ *   ZING-37 moved the phone sheet onto this rule: its action row now matches
+ *   the tablet drawer's handedness alignment (the DOM / tab order never moves,
+ *   only the visual direction).
+ * - full-width contexts (desktop hover ghost): the standard left-aligned row;
+ *   the layout layer pins desktop handedness to RIGHT upstream, so the ghost
+ *   never mirrors.
+ * An empty, missing or invalid handedness reads as RIGHT (the historic
+ * default), so embedders that pass nothing keep the current appearance.
+ */
+function resolveActionsRowMirror(handedness, layoutContext) {
+  const left = String(handedness || "").trim().toLowerCase() === "left";
+  const edgeAligned = ["phone", "tablet-drawer", "duo"].includes(String(layoutContext || "").trim().toLowerCase());
+  return left !== edgeAligned;
+}
+const actionsRowMirror = computed(() => resolveActionsRowMirror(props.actionHandedness, props.actionLayoutContext));
+
+/**
+ * ZING-47 review #3: the compact switch MEASURES the row's real available
+ * space against the single-line width its buttons need. A fixed container
+ * threshold cannot serve two label languages (the English buttons need ~500px
+ *+, the Chinese ones ~460px), so the measurement compares the painted row:
+ * a compacted label leaves the flow but stays measurable (absolute + hidden),
+ * which makes the required width identical in both states -- the predicate
+ * cannot oscillate. The row's own width moves with the pane (resize, drawer
+ * open/close, duo fold); the buttons' width moves with the item, the
+ * favourite state, the resume button and the UI language, so every one of
+ * those re-measures.
+ *
+ * ZING-47 AB #2: the required width of a secondary button is summed from its
+ * PARTS (padding + border + icon + face gap + label), never from the painted
+ * button: a compacted button carries the 40px minimum width, and adding the
+ * label on top of it OVERESTIMATES the icon+text width -- at the borderline
+ * that keeps the row compacted at widths where the full row actually fits
+ * (the two 840px states the arbitration caught). Part sums are identical in
+ * both compact states, so the predicate stays history-free.
+ *
+ * The row sits behind `v-if`: edit mode REPLACES the node, so the observer is
+ * re-bound on the ref swap and the fit re-measured immediately -- onUpdated
+ * alone misses the resizes of the new node.
+ */
+const actionsRowEl = ref(null);
+const actionsCompact = ref(false);
+let actionsFitRo = null;
+function buttonFullWidth(button) {
+  const label = button.querySelector(".preview-actions-label");
+  if (!label) return button.offsetWidth; // start / resume: text stays in flow
+  const cs = getComputedStyle(button);
+  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const borderX = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+  const icon = button.querySelector(".v-icon, svg");
+  const iconW = icon ? icon.getBoundingClientRect().width : 0;
+  const face = label.parentElement;
+  const faceGap = face ? parseFloat(getComputedStyle(face).gap) || 0 : 0;
+  return padX + borderX + iconW + faceGap + label.offsetWidth;
+}
+function measureActionsFit() {
+  const row = actionsRowEl.value;
+  if (!row || typeof row.querySelectorAll !== "function") return;
+  const available = row.clientWidth;
+  if (!(available > 0)) return;
+  const buttons = [...row.querySelectorAll("button")];
+  if (!buttons.length) return;
+  const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+  let required = gap * Math.max(0, buttons.length - 1);
+  for (const button of buttons) {
+    required += buttonFullWidth(button);
+  }
+  actionsCompact.value = required > available;
+}
+function observeActionsRow() {
+  if (typeof ResizeObserver !== "function") return;
+  if (!actionsFitRo) actionsFitRo = new ResizeObserver(() => measureActionsFit());
+  // Re-bind on the ref swap: the v-if'd row is a NEW node after edit mode.
+  actionsFitRo.disconnect();
+  const el = actionsRowEl.value;
+  if (el) actionsFitRo.observe(el);
+}
+watch(actionsRowEl, () => {
+  observeActionsRow();
+  measureActionsFit();
+});
+onMounted(() => {
+  observeActionsRow();
+  measureActionsFit();
+});
+onActivated(() => {
+  observeActionsRow();
+  measureActionsFit();
+});
+// Every re-render re-checks: the buttons' own widths are the signal (item
+// switch, favourite label, resume button, language). Setting the ref to the
+// same value does not re-trigger, so a settled row costs nothing.
+onUpdated(() => measureActionsFit());
+
+/**
+ * ZING-27: the surface contract. The mode comes from the embedder's prop
+ * ONLY -- never from a viewport width -- so a 950px desktop window keeps the
+ * popover contract while a wide phone sheet still gets the panel one.
+ */
+function resolvePreviewSurfaceMode(mode) {
+  const m = String(mode || "").trim().toLowerCase();
+  if (m === "desktop-popover") return "desktop-popover";
+  if (m === "mobile-panel") return "mobile-panel";
+  return "";
+}
+const previewSurfaceMode = computed(() => resolvePreviewSurfaceMode(props.presentationMode));
+const isDesktopPopoverSurface = computed(() => previewSurfaceMode.value === "desktop-popover");
+const isMobilePanelSurface = computed(() => previewSurfaceMode.value === "mobile-panel");
+const previewSurfaceClass = computed(() => ({
+  "preview-surface-popover": isDesktopPopoverSurface.value,
+  "preview-surface-panel": isMobilePanelSurface.value,
+}));
+// The popover's height budget lands as an INLINE max-height: it outranks every
+// stylesheet rule (including the <=960px override), and short content keeps its
+// natural height because max-height only LIMITS -- no stray scrollbar.
+const popoverSurfaceStyle = computed(() => {
+  if (!isDesktopPopoverSurface.value) return null;
+  const h = Math.round(Number(props.popoverMaxHeightPx || 0));
+  return h > 0 ? { maxHeight: `${h}px` } : null;
+});
+
+function onEditClick() {
+  if (!canEditItem.value || editMode.value) return;
+  // The browse sections (thumb grid included) are hidden while editing: stop
+  // their loads instead of warming a strip nobody sees.
+  cancelThumbLoad();
+  editMode.value = true;
+}
+
+function exitEditMode() {
+  editMode.value = false;
+  if (props.item) armThumbLoad();
+}
+
+/**
+ * The editor saved: hand its batch-update answer up as `meta-updated` (the
+ * embedder folds it back into the feed row and the open panes in place) and
+ * return to the browse state -- the pane then shows the merged row.
+ */
+function onEditorSaved(payload) {
+  editMode.value = false;
+  if (props.item) armThumbLoad();
+  emit("meta-updated", payload);
+}
 
 function isTagActive(tag) {
   return props.isTagFilterActive(tag);
@@ -476,10 +694,6 @@ function namespacePillStyleResolved(nsKey) {
     borderColor: "rgba(15, 23, 42, 0.3)",
     color: "#ffffff",
   };
-}
-
-function onQuickAddChipClick() {
-  emit("quick-add-tag", props.item || null);
 }
 
 function fmtNum(v) {
@@ -738,6 +952,9 @@ function resetCardScroll() {
 watch(
   () => `${props.item?.source || ""}:${props.item?.arcid || ""}`,
   () => {
+    // A gallery switch always drops the edit state: the draft belonged to the
+    // previous card.
+    editMode.value = false;
     cancelThumbLoad();
     armThumbLoad();
     resetCardScroll();
@@ -752,6 +969,7 @@ watch(
 // buttons: browser Back/Forward and any programmatic navigation too.
 onDeactivated(() => {
   cancelThumbLoad();
+  editMode.value = false;
   if (ratingPaintTimer) {
     clearTimeout(ratingPaintTimer);
     ratingPaintTimer = 0;
@@ -768,9 +986,14 @@ onActivated(() => {
 
 onBeforeUnmount(() => {
   cancelThumbLoad();
+  editMode.value = false;
   if (ratingPaintTimer) {
     clearTimeout(ratingPaintTimer);
     ratingPaintTimer = 0;
+  }
+  if (actionsFitRo) {
+    actionsFitRo.disconnect();
+    actionsFitRo = null;
   }
 });
 </script>
@@ -789,8 +1012,97 @@ onBeforeUnmount(() => {
   touch-action: pan-y pinch-zoom;
 }
 
+/* ZING-47 (LESSON-27 pattern): the glyph and the label live in ONE centring
+   face inside the default slot -- a `prepend-icon` keeps Vuetify's asymmetric
+   margins, so hiding the label alone would push the icon off-centre of the
+   icon-only button. With the face, the compact state leaves a single flex
+   child and the icon stays centred. */
+.preview-actions-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* ZING-47 review #3: the compact state is MEASURED (measureActionsFit), not
+   keyed off a fixed container width -- two label languages do not share one
+   threshold. The compacted label leaves the flow but stays measurable, so
+   the single-line requirement is identical in both states. The icon-only
+   button keeps a 40px touch width; the row's `flex-wrap` stays the
+   last-resort fallback on extreme widths. Start / resume keep their full
+   text, the DOM order, the alignment and the mirror are untouched. */
+.preview-actions-compact .preview-actions-secondary .preview-actions-label {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.preview-actions-compact .preview-actions-secondary {
+  min-width: 40px;
+}
+
+/* ZING-27: the two declared surfaces. The embedder picks the mode via the
+   `presentationMode` prop; a viewport width no longer guesses it:
+   - preview-surface-popover (desktop hover ghost): fills the ghost's content
+     width -- the ~20px of dead space beside the historic 460px card was a
+     scroll-through zone whose wheel events fell to the page behind -- and the
+     embedder's inline max-height (fallback: the base 85vh rule above) bounds
+     it, making the card the ONLY vertical scroller (the overscroll-behavior
+     above keeps the wheel from chaining to the background at the ends).
+   - preview-surface-panel (phone sheet / tablet drawer / duo pane): fills the
+     pane, no self height cap, square corners -- the same rules the embedders'
+     :deep(.preview-card) overrides already apply, now declared by the
+     component itself instead of the viewport width. */
+.preview-card.preview-surface-popover {
+  width: 100%;
+}
+
+.preview-card.preview-surface-panel {
+  width: 100%;
+  max-height: none;
+  height: 100%;
+  border-radius: 0;
+}
+
+/* ZING-21: the action row's alignment contract. `flex-start` packs toward the
+   row's start edge; under `row-reverse` the start edge IS the right edge, so
+   the mirrored row docks right with one rule and no second justify value.
+   The mirror flips only the VISUAL order -- the DOM order (and therefore the
+   tab/a11y order) stays 开始阅读 -> 继续 -> 收藏 -> [编辑位] -> 删除. */
+.preview-actions-row {
+  justify-content: flex-start;
+}
+
+.preview-actions-row.preview-actions-mirror {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+
+/* ZING-21: narrow-phone compaction -- 4-5 action buttons must stay visible on
+   a 360-480px portrait screen without horizontal clipping. Compact gap /
+   padding / font shrink every button and `min-width: 0` lets the row shrink
+   instead of overflowing; the `flex-wrap` utility stays as the last-resort
+   guard (a long resume label drops to a second line rather than clipping), and
+   the buttons keep their `size="small"` touch height. The mirrored row
+   compacts identically -- row-reverse changes direction, never sizing. */
+@media (max-width: 480px) {
+  .preview-card .preview-actions-row {
+    gap: 4px;
+  }
+
+  .preview-card .preview-actions-row :deep(.v-btn) {
+    padding-inline: 8px;
+    font-size: 0.72rem;
+    min-width: 0;
+  }
+}
+
 @media (max-width: 960px) {
-  .preview-card {
+  /* ZING-27: the legacy phone-sheet override stays for embedders that declare
+     no mode (the reader long-press dialog), but the two declared surfaces opt
+     out explicitly -- a 950/960px desktop window keeps its popover contract
+     instead of losing the height cap and turning the card unscrollable. */
+  .preview-card:not(.preview-surface-popover):not(.preview-surface-panel) {
     width: 100%;
     max-height: none;
     height: 100%;
@@ -905,20 +1217,6 @@ onBeforeUnmount(() => {
 .tone-blue { background: #60a5fa; border-color: #2563eb; }
 .tone-sky { background: #38bdf8; border-color: #0284c7; }
 .tone-amber { background: #f59e0b; border-color: #b45309; }
-
-.tag-quick-add-row {
-  margin-top: 4px;
-}
-
-.dashed-add-btn {
-  border: 1px dashed #2563eb;
-  background: rgba(59, 130, 246, 0.08);
-  color: #2563eb;
-}
-
-.dashed-add-btn:hover {
-  background: rgba(59, 130, 246, 0.16);
-}
 
 .preview-thumb-grid {
   display: grid;

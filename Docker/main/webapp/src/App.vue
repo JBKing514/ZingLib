@@ -5,6 +5,8 @@
       :t="t"
     />
     <setup-wizard :t="t" />
+    <local-upload-dialog />
+    <changelog-dialog />
 
     <RouterView />
 
@@ -14,17 +16,19 @@
       :color="toast.color"
       timeout="3000"
       :z-index="99999"
-      content-class="app-toast-snackbar"
+      :content-class="toastContentClass"
     >{{ toast.text }}</v-snackbar>
   </v-app>
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import AuthGate from "./components/AuthGate.vue";
 import SetupWizard from "./components/SetupWizard.vue";
+import LocalUploadDialog from "./components/tools/LocalUploadDialog.vue";
+import ChangelogDialog from "./components/ChangelogDialog.vue";
 import { useLayoutStore } from "./stores/layoutStore";
 import { useDashboardStore } from "./stores/dashboardStore";
 import { useControlStore } from "./stores/controlStore";
@@ -33,9 +37,21 @@ import { useXpStore } from "./stores/xpStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useAppStore } from "./stores/appStore";
 import { useToastStore } from "./stores/useToastStore";
+import { useChangelogDialogStore } from "./stores/changelogDialogStore";
 import { useThemeManager } from "./composables/useThemeManager";
+import { useDualScreen } from "./composables/useDualScreen";
+import { useOcclusionDock } from "./composables/useOcclusionDock";
 import { formatDateMinute, formatDateTime } from "./utils/helpers";
+import { pathSettingsMap, settingsPathMap } from "./settingsTabs";
 import { cancelTagReapply, getTagReapplyStatus, getTasks, getVisualTaskStatus, stopTask, stopVisualTask } from "./api";
+import {
+  defaultStorage,
+  fetchVersionInfo,
+  readSeenVersion,
+  shouldAutoOpen,
+  versionKeyOf,
+  writeSeenVersion,
+} from "./utils/appVersion";
 import {
   BG_POLL_WAKE_EVENT,
   TASK_ACTIVE_STATUSES,
@@ -59,6 +75,17 @@ const settingsStore = useSettingsStore();
 const appStore = useAppStore();
 const toastStore = useToastStore();
 
+// ZING-48: the dual-pane / hinge probe starts at the APP root, not behind the
+// auth gate -- the login screen and the setup wizard sit on the same physical
+// hinge and need the geometry (and the `duo-occluded` class) before any
+// layout mounts. The composable is a singleton: MainLayout's call later only
+// re-reads this state.
+useDualScreen();
+const { dockClass: toastDockClass } = useOcclusionDock({ defaultSide: "left" });
+const toastContentClass = computed(() => (
+  toastDockClass.value ? `app-toast-snackbar ${toastDockClass.value}` : "app-toast-snackbar"
+));
+
 const {
   updateViewportFlags,
   onWindowScroll,
@@ -79,9 +106,11 @@ const {
 const {
   showAuthGate: authGateOpen,
   authReady,
+  showSetupWizard,
 } = storeToRefs(appStore);
 
 const toast = toastStore;
+const changelogDialogStore = useChangelogDialogStore();
 let authRequiredListener = null;
 let windowScrollListener = null;
 let windowResizeListener = null;
@@ -90,6 +119,46 @@ let backgroundPollWakeListener = null;
 let mainScrollEl = null;
 let lastVisualErrorSeq = 0;
 let appInitialized = false;
+// ZING-33: the upgrade check runs at most once per page load (the gate /
+// wizard state transitions below re-arm it, the flag stops a re-check after
+// a login -> logout -> login round trip from popping twice).
+let changelogChecked = false;
+
+/**
+ * ZING-33: the version-upgrade changelog check.
+ *
+ * Runs only once the user is ON the main interface (auth ready, gate and
+ * setup wizard both closed) -- never over the login screen or the first-run
+ * wizard. A first-use browser records the current identity silently instead
+ * of popping; only a PRIOR record that differs triggers the dialog, and the
+ * dialog itself writes the new identity when the user confirms it.
+ */
+async function runChangelogUpgradeCheck() {
+  if (changelogChecked) return;
+  changelogChecked = true;
+  const info = await fetchVersionInfo();
+  // Network / payload failure: silent skip, nothing blocks the app.
+  if (!info) return;
+  const storage = defaultStorage();
+  const currentKey = versionKeyOf(info);
+  const seenKey = readSeenVersion(storage);
+  if (!seenKey) {
+    writeSeenVersion(storage, currentKey);
+    return;
+  }
+  if (shouldAutoOpen(seenKey, currentKey)) {
+    changelogDialogStore.openDialog(info);
+  }
+}
+
+watch(
+  () => [authGateOpen.value, showSetupWizard.value, authReady.value],
+  ([gateOpen, wizardOpen, ready]) => {
+    if (!ready || gateOpen || wizardOpen) return;
+    runChangelogUpgradeCheck();
+  },
+  { immediate: true },
+);
 
 // ZING-18: the three background status endpoints no longer run two
 // unconditional 2.5s intervals (~36 requests / 30s on an idle page). Each
@@ -423,28 +492,6 @@ async function initializeAppData() {
   bindHomeInfiniteScroll();
 }
 
-const settingsPathMap = {
-  general: "general",
-  data_clean: "data-clean",
-  search: "search",
-  reader: "reader",
-  other: "other",
-  local_lib: "local-lib",
-  developer: "developer",
-};
-
-const pathSettingsMap = {
-  general: "general",
-  "data-clean": "data_clean",
-  search: "search",
-  reader: "reader",
-  other: "other",
-  "local-lib": "local_lib",
-  developer: "developer",
-};
-
-
-
 watch(
   () => layoutStore.tab,
   (next) => {
@@ -477,7 +524,14 @@ watch(
     if (layoutStore.tab !== nextTab) layoutStore.tab = nextTab;
     if (nextTab === "settings") {
       const seg = String(pathname || "").split("/")[2] || "general";
-      settingsTab.value = pathSettingsMap[seg] || "general";
+      // ZING-25: only a segment the tab bar actually knows mirrors into
+      // settingsTab. An unknown segment used to fall back to `general` here,
+      // and the tab watcher below turned that fallback into a push -- the
+      // two-click API Keys bug. Everything else under /settings is already
+      // handled by the router's own redirect/catch-all, so there is nothing
+      // left to mirror.
+      const knownTab = pathSettingsMap[seg];
+      if (knownTab) settingsTab.value = knownTab;
     }
   },
   { immediate: true },

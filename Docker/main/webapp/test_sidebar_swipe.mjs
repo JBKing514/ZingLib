@@ -163,7 +163,8 @@ test("one tap on a sidebar item both navigates and closes the drawer", () => {
 test("a blank tap in the tablet pane puts the preview away", () => {
   const dash = read("./src/views/DashboardScopePage.vue");
   assert.match(dash, /class="dashboard-page-shell" :class="dashboardPageShellClass" @click="onPageShellClick"/);
-  assert.match(dash, /onPageShellClick\(event\) \{[\s\S]*?if \(!this\.isTabletDrawerPreview\) return;[\s\S]*?if \(!this\.showMobilePreview\) return;/);
+  // ZING-47 review #2: the blank-tap close covers every side-docked pane.
+  assert.match(dash, /onPageShellClick\(event\) \{[\s\S]*?if \(!this\.isSidePanePreview\) return;[\s\S]*?if \(!this\.showMobilePreview\) return;/);
   assert.match(dash, /el\.closest\(SHELL_CLICK_KEEPS_PREVIEW\)/);
   assert.match(dash, /this\.closeMobilePreview\(\);/);
   // The galleries and the controls have to survive the handler, or tapping a

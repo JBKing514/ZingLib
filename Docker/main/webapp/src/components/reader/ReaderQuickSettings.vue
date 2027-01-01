@@ -1,5 +1,5 @@
 <template>
-  <div class="reader-quick-settings" @click.stop>
+  <div class="reader-quick-settings" :class="dockClass" @click.stop>
     <!-- 排版：mode / direction / spread / fit -->
     <div class="qs-section-title">{{ t("reader.qs.section_layout") }}</div>
     <div class="qs-grid">
@@ -188,6 +188,7 @@
 <script setup>
 import { computed } from "vue";
 import { useLayoutStore } from "../../stores/layoutStore";
+import { useOcclusionDock } from "../../composables/useOcclusionDock";
 
 defineProps({
   readerMode: { type: String, default: "paged" },
@@ -221,7 +222,17 @@ defineEmits([
 
 const layoutStore = useLayoutStore();
 const t = (key, vars = {}) => layoutStore.t(key, vars);
-const menuProps = { zIndex: 3600, contentClass: "reader-quick-settings-menu" };
+// ZING-49 review: the quick-settings surface is a single-side interaction. It
+// follows the hand / header trigger side (same shared probe as the reader
+// chrome), and its teleported select menus carry the same side modifier so the
+// menu is pinned and width-capped on the screen the panel lives on.
+const { occluded: dockOccluded, side: dockSide, dockClass } = useOcclusionDock({ defaultSide: "right" });
+const menuProps = computed(() => ({
+  zIndex: 3600,
+  contentClass: dockOccluded.value
+    ? `reader-quick-settings-menu reader-quick-settings-menu--${dockSide.value}`
+    : "reader-quick-settings-menu",
+}));
 
 const wheelPosItems = computed(() => [
   { title: t("settings.reader.wheel_pos_bottom"), value: "bottom" },

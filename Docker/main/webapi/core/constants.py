@@ -54,6 +54,15 @@ CONFIG_SPECS: dict[str, dict[str, Any]] = {
     "DATA_UI_THEME_OLED": {"type": "bool", "default": False},
     "AUTH_SESSION_TTL_HOURS": {"type": "int", "default": 72, "min": 1, "max": 720},
     "AUTH_COOKIE_SECURE": {"type": "bool", "default": False},
+    # ZING-9: whether /docs, /redoc and /openapi.json answer anonymous probes.
+    # Off by default: the API surface stays listed only for logged-in sessions
+    # and valid API Keys until an administrator opens it explicitly.
+    "DATA_UI_DOCS_ANONYMOUS": {"type": "bool", "default": False},
+    # ZING-10: whether the /opds/* catalog answers at all. Read per request,
+    # so the settings page can flip it without a restart; off makes every
+    # /opds path answer 404 BEFORE any credential check, which is what an
+    # OPDS client sees as "the catalog is not there".
+    "OPDS_ENABLED": {"type": "bool", "default": True},
     # Debug switch. Off by default: an error response carries a short request id
     # and the server log carries the traceback. Turning it on puts the traceback
     # (and the raw exception text) back into the HTTP response, which is what you
@@ -118,6 +127,20 @@ CONFIG_SPECS: dict[str, dict[str, Any]] = {
     "LOCAL_LIB_FEED_MODE": {"type": "text", "default": "infinite"},
     "LOCAL_LIB_PAGE_SIZE": {"type": "int", "default": 20, "min": 10, "max": 100},
     "LOCAL_LIB_PULL_TO_PAGE": {"type": "bool", "default": False},
+    # ZING-24 (feat 7/7): gallery grid density. Three text keys, all defaulting
+    # to "auto" so an existing install upgrades with zero visual change.
+    # `FEED_GRID_DENSITY`: auto | roomy | standard | compact | custom -- one-click
+    # presets; an explicit FEED_GRID_COLUMNS / FEED_GRID_GAP wins over a preset.
+    # `FEED_GRID_COLUMNS`: auto | 1..5 (clamped); "auto" follows the viewport
+    # breakpoints. `FEED_GRID_GAP`: auto | tight(4px) | compact(8px) |
+    # standard(12px) | roomy(16px); "auto" keeps the historic 24px (single
+    # screen) / 12px (duo) gaps. The list view stays one column and the duo
+    # layout folds to at most two cards per panel. Resolution lives in
+    # `webapp/src/utils/feedGridDensity.js`; no schema change (app_config is a
+    # key/value store).
+    "FEED_GRID_DENSITY": {"type": "text", "default": "auto"},
+    "FEED_GRID_COLUMNS": {"type": "text", "default": "auto"},
+    "FEED_GRID_GAP": {"type": "text", "default": "auto"},
     "LOCAL_LIB_CUSTOM_CATEGORIES": {"type": "text", "default": "[]"},
     "LOCAL_LIB_PINNED_CATEGORY_KEYS": {"type": "text", "default": "[]"},
     "LOCAL_LIB_CUSTOM_NAMESPACES": {"type": "text", "default": "[]"},

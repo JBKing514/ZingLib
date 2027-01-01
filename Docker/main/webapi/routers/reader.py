@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from PIL import Image, UnidentifiedImageError
 
 from ..core.constants import GALLERY_CACHE_DIR
-from ..core.schemas import ReaderReadEventRequest
+from ..core.schemas import ErrorResponse, FeedResponse, ReaderManifestResponse, ReaderReadEventRequest
 from ..core.config_values import as_bool as _as_bool
 import zipfile
 from ..services.config_service import resolve_config
@@ -1077,7 +1077,16 @@ async def _reader_session_worker(session_id: str) -> None:
                 session["error"] = err_txt
 
 
-@router.get("/api/reader/{arcid}/manifest")
+@router.get(
+    "/api/reader/{arcid}/manifest",
+    response_model=ReaderManifestResponse,
+    summary="Gallery reading manifest",
+    description="Page count, title, bookmark and the revision token for one gallery. A read/opds API Key is accepted -- this is the endpoint an OPDS client builds on.",
+    responses={
+        401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
+        403: {"model": ErrorResponse, "description": "Scope gate refused the request."},
+    },
+)
 async def reader_manifest(arcid: str) -> dict[str, Any]:
     safe_arcid = str(arcid or "").strip()
     if not safe_arcid:
@@ -1100,7 +1109,16 @@ async def reader_manifest(arcid: str) -> dict[str, Any]:
     }
 
 
-@router.get("/api/reader/{arcid}/similar")
+@router.get(
+    "/api/reader/{arcid}/similar",
+    response_model=FeedResponse,
+    summary="Similar-gallery candidates",
+    description="The end-of-gallery recommendation strip. A read/opds API Key is accepted.",
+    responses={
+        401: {"model": ErrorResponse, "description": "Not logged in / invalid API Key."},
+        403: {"model": ErrorResponse, "description": "Scope gate refused the request."},
+    },
+)
 def reader_similar_galleries(
     arcid: str,
     limit: int = Query(default=6, ge=1, le=12),

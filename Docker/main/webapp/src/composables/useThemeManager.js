@@ -1,11 +1,11 @@
 import { watch } from "vue";
 import { useTheme } from "vuetify";
-import { asBool } from "../utils/helpers.js";
 import {
   buildCustomThemes,
   buildOledTheme,
   CUSTOM_THEME_DEFAULT_COLORS,
   normalizeHexColor,
+  resolveThemeAppearance,
 } from "../utils/themePalette.js";
 
 /**
@@ -55,12 +55,15 @@ export function useThemeManager(configRef, privateModeRef = null, themeInstance 
 
   function applyTheme() {
     const config = configRef?.value || {};
-    const modeSetting = String(config.DATA_UI_THEME_MODE || "system");
+    // ZING-35: the SAME pure resolver the settings page's preview cards call,
+    // so what the cards paint and what the app actually renders can never
+    // drift (private mode forces dark without touching the saved value;
+    // system follows matchMedia; OLED only applies while dark is in effect).
     const systemDark = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)").matches : false;
-    // This changes only the resolved runtime theme, never the saved setting.
-    // Disabling private mode therefore restores light/dark/system immediately.
-    const dark = privateModeRef?.value === true || modeSetting === "dark" || (modeSetting === "system" && systemDark);
-    const preset = String(config.DATA_UI_THEME_PRESET || "modern");
+    const { preset, dark, oled } = resolveThemeAppearance(config, {
+      privateMode: privateModeRef?.value === true,
+      systemDark,
+    });
     const themes = theme.themes.value;
     const useCustom = preset === "custom";
 
@@ -83,7 +86,6 @@ export function useThemeManager(configRef, privateModeRef = null, themeInstance 
     const baseName = `${preset}${mode}`;
     const fallbackName = `modern${mode}`;
     const resolvedBaseName = themes[baseName] ? baseName : fallbackName;
-    const oled = dark && asBool(config.DATA_UI_THEME_OLED);
 
     if (oled) {
       const oledName = `${resolvedBaseName}Oled`;

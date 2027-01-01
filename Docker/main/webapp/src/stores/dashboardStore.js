@@ -6,6 +6,15 @@ import { useLayoutStore } from "./layoutStore";
 import { usePreviewProgressStore } from "./previewProgressStore";
 import { getCategoryLabel } from "../utils/categoryPresets";
 import { ensureHexColor, shiftHex } from "../utils/helpers";
+import {
+  applyFeedGridExplicitToPrefs,
+  applyFeedGridPresetToPrefs,
+  defaultFeedGridPrefs,
+  migrateFeedGridPrefsFromServerConfig,
+  normalizeFeedGridViewMode,
+  readFeedGridPrefs,
+  writeFeedGridPrefs,
+} from "../utils/feedGridPrefs";
 
 // The dashboard tabs that exist in a local-only build.
 //
@@ -54,7 +63,99 @@ export function normalizeFeedPageSize(value) {
 export const useDashboardStore = defineStore("dashboard", () => {
   const settingsStore = useSettingsStore();
   const homeTab = ref("local_gallery");
-  const homeViewMode = ref("wide");
+
+  // --- ZING-29: browser-local display preferences ---------------------------
+  // The gallery view mode and the grid density are per-BROWSER preferences
+  // now: ONE shared record behind BOTH settings entries (the dashboard's
+  // display panel and the General settings density card), persisted to
+  // localStorage instead of the server config's auto-save chain. The record
+  // holds the user's choices only -- the effective column count / gap is
+  // still resolved live from the viewport, the duo state and the preview pane
+  // (`utils/feedGridDensity.js`), so a window resize never rewrites storage.
+  //
+  // Adoption rules (the one-shot migration contract):
+  //   - a local record read at store creation wins over everything;
+  //   - a user pick made BEFORE the server config arrives wins over the
+  //     migration too (the record is persisted on every pick);
+  //   - the server's old FEED_GRID_* values seed the record exactly ONCE --
+  //     on the config's first arrival with the keys present -- and later
+  //     loads (refresh, backup restore, re-login) never overwrite it;
+  //   - defaults are never persisted ahead of the migration, or the empty
+  //     pre-wizard config would swallow the old density.
+  const _localFeedGridPrefs = readFeedGridPrefs();
+  const feedGridPrefs = reactive(_localFeedGridPrefs || defaultFeedGridPrefs());
+  // Session-only: whether the panel's custom fine-tune area is expanded. It
+  // follows the linked preset (open under custom, collapsed under a named
+  // preset) and resets on every panel close -- never persisted.
+  const feedGridCustomOpen = ref(false);
+  let _feedGridPrefsAdopted = Boolean(_localFeedGridPrefs);
+  let _feedGridConfigWatchArmed = false;
+
+  function _feedGridPersistPrefs() {
+    // Best effort: a refused write degrades to session-only, never to an
+    // error toast -- the in-memory choice stays authoritative either way.
+    writeFeedGridPrefs(feedGridPrefs);
+  }
+
+  /** Commit a prefs update from an entry: adopt, persist, and move the panel's
+   *  custom area with the linked preset. */
+  function _feedGridCommitPrefs(prefs, customOpen) {
+    Object.assign(feedGridPrefs, prefs);
+    feedGridCustomOpen.value = customOpen;
+    _feedGridPrefsAdopted = true;
+    _feedGridPersistPrefs();
+  }
+
+  /** The one-shot migration trigger (wired to the server config's arrival in
+   *  `init`): seeds the record from the old FEED_GRID_* values when -- and
+   *  only when -- no local record exists and the user has not picked yet. */
+  function _migrateFeedGridPrefsFromConfig(cfg) {
+    if (_feedGridPrefsAdopted) return;
+    const c = cfg && typeof cfg === "object" ? cfg : {};
+    // The empty pre-wizard config carries none of the keys: wait for the real
+    // arrival instead of persisting defaults over the old values' heads.
+    if (c.FEED_GRID_DENSITY === undefined && c.FEED_GRID_COLUMNS === undefined && c.FEED_GRID_GAP === undefined) return;
+    _feedGridCommitPrefs(migrateFeedGridPrefsFromServerConfig(c), feedGridCustomOpen.value);
+  }
+
+  /**
+   * Set the feed's view mode. Persisted with the rest of the record; the
+   * writable `homeViewMode` computed below funnels every direct write through
+   * here, so there is one path into the preference.
+   */
+  function setFeedViewMode(value) {
+    feedGridPrefs.viewMode = normalizeFeedGridViewMode(value);
+    _feedGridPrefsAdopted = true;
+    _feedGridPersistPrefs();
+  }
+
+  /** Pick a density preset (the panel's segments and the settings card's
+   *  preset select share this one action). */
+  function setFeedGridPreset(value) {
+    const result = applyFeedGridPresetToPrefs(feedGridPrefs, value);
+    _feedGridCommitPrefs(result.prefs, result.customOpen);
+  }
+
+  /** Pick an explicit column count (flips the preset to custom when explicit). */
+  function setFeedGridColumns(value) {
+    const result = applyFeedGridExplicitToPrefs(feedGridPrefs, { columns: value, gap: feedGridPrefs.gap });
+    _feedGridCommitPrefs(result.prefs, result.customOpen);
+  }
+
+  /** Pick an explicit gap tier (flips the preset to custom when explicit). */
+  function setFeedGridGap(value) {
+    const result = applyFeedGridExplicitToPrefs(feedGridPrefs, { columns: feedGridPrefs.columns, gap: value });
+    _feedGridCommitPrefs(result.prefs, result.customOpen);
+  }
+
+  // The view mode the feed renders in -- a view onto the persisted record, so
+  // both the display panel's cards and every consumer (the grid branches, the
+  // virtual window, the reader-return path) read ONE source, and a direct
+  // write (`this.homeViewMode = v`) lands in the record through the setter.
+  const homeViewMode = computed({
+    get: () => feedGridPrefs.viewMode,
+    set: (value) => { setFeedViewMode(value); },
+  });
   const homeSearchQuery = ref("");
   const imageSearchQuery = ref("");
   const homeSentinel = ref(null);
@@ -176,7 +277,6 @@ export const useDashboardStore = defineStore("dashboard", () => {
   let _configRef = null;
   let _getLang = () => "zh";
   let _getTab = () => "dashboard";
-  let _getRail = () => false;
   let _t = (k) => k;
   let _notify = () => {};
   let _formatDateMinute = (v) => String(v || "-");
@@ -193,9 +293,29 @@ export const useDashboardStore = defineStore("dashboard", () => {
     return homeLocal.value;
   });
 
+  // ZING-47: the dual-pane dock the dashboard page publishes -- `{ side,
+  // offsetPx }` or null outside the dual pane. Lives in the store because the
+  // stack is rendered by MainLayout, not by the page that owns the handedness.
+  const quickFabDock = ref(null);
+
   const quickFabStyle = computed(() => {
-    if (isMobile.value) return {};
-    return { left: `${_getRail() ? 92 : 292}px` };
+    // ZING-47: inside the dual pane the dashboard page publishes the dock --
+    // the side the stack hugs (the gallery panel's thumb-side corner, mirrored
+    // by handedness) plus its offset -- and it wins over the rail/drawer
+    // offsets AND the mobile no-position case, because the dual pane owns the
+    // positioning boundary there.
+    const dock = quickFabDock.value;
+    if (dock && dock.side === "right") {
+      return { left: "auto", right: `${Number(dock.offsetPx) || 24}px` };
+    }
+    if (dock) {
+      return { left: `${Number(dock.offsetPx) || 24}px`, right: "auto" };
+    }
+    // ZING-47 user round 3: the 960px-breakpoint / rail-preference GUESS is
+    // gone -- the dashboard page publishes the MEASURED gallery-boundary dock
+    // on mount and on every sidebar geometry change. Before that paints, the
+    // CSS home (22px) stands, which matches the overlay-state gallery edge.
+    return {};
   });
 
   const filteredHomeItems = computed(() => {
@@ -350,11 +470,22 @@ export const useDashboardStore = defineStore("dashboard", () => {
   }
 
   function init(deps = {}) {
-    if (deps.configRef) _configRef = deps.configRef;
+    if (deps.configRef) {
+      _configRef = deps.configRef;
+      // ZING-29: arm the one-shot display-prefs migration on the server
+      // config's arrival -- `loadConfigData` REPLACES the config object, so a
+      // shallow watch fires exactly then (in-place settings edits do not).
+      // The current value is checked too: a config that already arrived
+      // before this store was wired migrates immediately.
+      if (!_feedGridConfigWatchArmed) {
+        _feedGridConfigWatchArmed = true;
+        watch(_configRef, (cfg) => { _migrateFeedGridPrefsFromConfig(cfg); });
+        _migrateFeedGridPrefsFromConfig(_configRef.value);
+      }
+    }
     if (typeof deps.getConfig === "function") _getConfig = deps.getConfig;
     if (typeof deps.getLang === "function") _getLang = deps.getLang;
     if (typeof deps.getTab === "function") _getTab = deps.getTab;
-    if (typeof deps.getRail === "function") _getRail = deps.getRail;
     if (typeof deps.t === "function") _t = deps.t;
     if (typeof deps.notify === "function") _notify = deps.notify;
     if (typeof deps.formatDateMinute === "function") _formatDateMinute = deps.formatDateMinute;
@@ -418,16 +549,39 @@ export const useDashboardStore = defineStore("dashboard", () => {
     return "";
   }
 
-  function itemSubtitle(item) {
+  /**
+   * The row's metadata subtitle.
+   *
+   * ZING-23: list rows render the category as a coloured badge beside the
+   * metadata line, so they pass `omitCategory` and the text keeps only
+   * source / time / page count -- the truncation budget on narrow screens
+   * goes to the info the badge does not carry. Folder text is unchanged
+   * (a folder is a container, not a categorised work). The tag-explore
+   * overlay and every other default caller keep the old output verbatim
+   * (the grid card's full view joined the dedup callers in ZING-30).
+   *
+   * ZING-30: the second argument is an options object OR the historic
+   * boolean (`true` == `{ omitCategory: true }`). `omitSource` drops the
+   * constant "Local" source word; the grid card's FULL view and both list
+   * branches pass `{ omitCategory: true, omitSource: true }`, so a work
+   * reads as `time · page count` -- the category, progress and rating
+   * badges already carry the rest. Segments are joined from the non-empty
+   * parts only, so dropping either word leaves no stray or doubled
+   * separator, and a missing time keeps the "-" placeholder. Folders and
+   * every default / boolean call keep the old output verbatim.
+   */
+  function itemSubtitle(item, opts = false) {
+    const o = typeof opts === "boolean" ? { omitCategory: opts } : (opts || {});
     if (String(item?.source || "") === "folder") {
       const c = Number(item?.meta?.folder_gallery_count || 0);
       return c > 0 ? `${_t("home.local.folder_item")} · ${c} ${_t("home.local.folder_galleries")}` : _t("home.local.folder_item");
     }
-    const src = "Local";
     const epoch = item?.meta?.read_time || item?.meta?.posted || item?.meta?.date_added;
-    const cat = categoryLabel(item);
+    const cat = o.omitCategory ? "" : categoryLabel(item);
     const page = isLocalGalleryTab() && isLocalFolderMode() ? "" : pageCountText(item);
-    return `${src} · ${formatEpoch(epoch)}${cat ? ` · ${cat}` : ""}${page ? ` · ${page}` : ""}`;
+    return [o.omitSource ? "" : "Local", formatEpoch(epoch), cat, page]
+      .filter((part) => part !== "" && part != null)
+      .join(" · ");
   }
 
   function itemRatingValue(item) {
@@ -1479,6 +1633,15 @@ export const useDashboardStore = defineStore("dashboard", () => {
     homeTab,
     setHomeTab,
     homeViewMode,
+    // ZING-29: the browser-local display preferences, shared by BOTH settings
+    // entries. `feedGridCustomOpen` is the panel's session-only custom-area
+    // state (follows the linked preset, reset on every panel close).
+    feedGridPrefs,
+    feedGridCustomOpen,
+    setFeedViewMode,
+    setFeedGridPreset,
+    setFeedGridColumns,
+    setFeedGridGap,
     homeSearchQuery,
     imageSearchQuery,
     homeSentinel,
@@ -1513,6 +1676,7 @@ export const useDashboardStore = defineStore("dashboard", () => {
     isMobile,
     quickSearchOpen,
     showScrollQuickActions,
+    quickFabDock,
     longPressPickerActive,
     lastWindowScrollY,
     localCategoryDefs: categoryDefs,

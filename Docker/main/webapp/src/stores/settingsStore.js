@@ -23,7 +23,7 @@ import { useToastStore } from "./useToastStore";
 import { useControlStore } from "./controlStore";
 import { useAppStore } from "./appStore";
 import { parseCsv } from "../utils/helpers";
-import { normalizeHexColor } from "../utils/themePalette";
+import { normalizeHexColor, THEME_PRESETS } from "../utils/themePalette";
 import {
   BUILTIN_LOCAL_CATEGORY_DEFS,
   buildEffectiveCategoryDefs,
@@ -105,14 +105,30 @@ export const useSettingsStore = defineStore("settings", () => {
     "POSTGRES_SSLMODE",
   ]);
   const _noAutoSave = new Set(NO_AUTOSAVE_KEYS);
-  const themeOptions = [
-    { title: "Modern", value: "modern" },
-    { title: "Ocean", value: "ocean" },
-    { title: "Sunset", value: "sunset" },
-    { title: "Forest", value: "forest" },
-    { title: "Slate", value: "slate" },
-    { title: "Custom", value: "custom" },
-  ];
+
+  /**
+   * Keys whose truth now lives in the BROWSER (ZING-29): the gallery display
+   * prefs are owned by `dashboardStore`'s localStorage record, shared by both
+   * settings entries. The three FEED_GRID_* server keys survive only as the
+   * one-time migration source (and the backend spec is unchanged), so they
+   * must never travel in an auto-save payload -- not on a display change, not
+   * riding along when OTHER settings save. Same rule as the danger zone
+   * above: the exclusion lives in the DIFF, the one funnel every implicit
+   * save passes through.
+   */
+  const BROWSER_OWNED_KEYS = Object.freeze([
+    "FEED_GRID_DENSITY",
+    "FEED_GRID_COLUMNS",
+    "FEED_GRID_GAP",
+  ]);
+  const _browserOwned = new Set(BROWSER_OWNED_KEYS);
+  // ZING-35: the preset list carries the localized elegant names (the setup
+  // wizard's select keeps binding it); `custom` stays last so the wizard's
+  // inline colour pickers remain the only place it is reachable.
+  const themeOptions = computed(() => [
+    ...THEME_PRESETS.map((value) => ({ title: _t(`settings.ui.preset.${value}`), value })),
+    { title: _t("settings.ui.preset.custom"), value: "custom" },
+  ]);
   const timezoneOptions = ref(["UTC", "Asia/Shanghai", "Asia/Tokyo", "America/New_York", "Europe/Berlin"]);
 
   let _t = (k, _vars = {}) => k;
@@ -473,6 +489,17 @@ export const useSettingsStore = defineStore("settings", () => {
     if (config.value.LOCAL_LIB_CUSTOM_NAMESPACES === undefined || config.value.LOCAL_LIB_CUSTOM_NAMESPACES === null || config.value.LOCAL_LIB_CUSTOM_NAMESPACES === "") {
       config.value.LOCAL_LIB_CUSTOM_NAMESPACES = "[]";
     }
+    // ZING-24: gallery grid density keys. ZING-29 moved the live display prefs
+    // to the browser's localStorage record (`dashboardStore.feedGridPrefs`);
+    // these server values survive as the ONE-TIME migration source only
+    // (`dashboardStore` reads them on the config's first arrival). The
+    // MISSING-value fallback keeps the migration -- and any legacy reader --
+    // on well-defined strings, and `utils/feedGridDensity.js` normalizes case
+    // / out-of-range values again, so a hand-edited value degrades to "auto"
+    // instead of breaking anything.
+    if (!config.value.FEED_GRID_DENSITY) config.value.FEED_GRID_DENSITY = "auto";
+    if (!config.value.FEED_GRID_COLUMNS) config.value.FEED_GRID_COLUMNS = "auto";
+    if (!config.value.FEED_GRID_GAP) config.value.FEED_GRID_GAP = "auto";
     // Memory defaults
     if (config.value.MEMORY_SHORT_TERM_ENABLED === undefined) config.value.MEMORY_SHORT_TERM_ENABLED = true;
     if (config.value.MEMORY_LONG_TERM_ENABLED === undefined) config.value.MEMORY_LONG_TERM_ENABLED = true;
@@ -587,6 +614,10 @@ export const useSettingsStore = defineStore("settings", () => {
       // in the watcher) keeps the rule in one place: every path that saves
       // implicitly goes through this diff, so a new caller cannot forget it.
       if (_noAutoSave.has(key)) return;
+      // ZING-29: the browser-owned display prefs never travel in an auto-save
+      // payload either -- same diff funnel, same reasoning (see
+      // BROWSER_OWNED_KEYS above).
+      if (_browserOwned.has(key)) return;
       if (_configValueChanged(key, desired[key], base[key])) dirty.push(key);
     });
     return { desired, dirty };
@@ -1127,6 +1158,7 @@ export const useSettingsStore = defineStore("settings", () => {
     commitConfigKeys,
     acceptConfigKeysAsSaved,
     NO_AUTOSAVE_KEYS,
+    BROWSER_OWNED_KEYS,
     downloadAppConfigBackupAction,
     onAppConfigRestoreChange,
     reloadIngestModels,

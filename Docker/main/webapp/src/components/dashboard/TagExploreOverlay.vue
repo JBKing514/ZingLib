@@ -7,7 +7,7 @@
         :class="`mode-${presentationMode}`"
         @click.self="onBackdropSelf"
       >
-        <v-card class="tag-explore-shell" :class="shellClass" :style="shellStyle" variant="flat">
+        <v-card class="tag-explore-shell" :class="shellClass" :style="[shellStyle, occludedShellStyle]" variant="flat">
           <div class="tag-explore-toolbar">
             <div class="d-flex ga-2 align-center flex-shrink-0">
               <v-btn icon="mdi-arrow-left" variant="text" color="primary" @click="onBack" />
@@ -35,6 +35,7 @@
             <PreviewCard
               :item="previewItem"
               :is-mobile="presentationMode !== 'desktop'"
+              :presentation-mode="presentationMode === 'desktop' ? 'desktop-popover' : 'mobile-panel'"
               :hide-start-button="false"
               :t="t"
               :get-gallery-title="getGalleryTitle"
@@ -52,7 +53,7 @@
               @set-rating="emit('set-rating', $event)"
               @hydrated="onPreviewHydrated"
               @image-error="emit('image-error', $event)"
-              @quick-add-tag="emit('quick-add-tag', $event)"
+              @meta-updated="onMetaUpdated"
             />
           </div>
 
@@ -95,6 +96,7 @@
                           v-if="categoryLabel(item)"
                           class="cat-badge"
                           :style="categoryBadgeStyle(item)"
+                          :title="categoryLabel(item)"
                         >{{ categoryLabel(item) }}</div>
                       </div>
                     </div>
@@ -129,7 +131,7 @@
             </template>
           </div>
 
-          <v-dialog v-model="filtersOpen" max-width="680" :z-index="3200">
+          <v-dialog v-model="filtersOpen" :content-class="secondaryFilterContentClass" max-width="680" :z-index="3200">
             <v-card class="pa-4" variant="flat">
               <div class="text-subtitle-1 font-weight-medium mb-2">{{ t('home.filter.title') }}</div>
               <div class="text-caption text-medium-emphasis mb-3">{{ t('home.filter.hint') }}</div>
@@ -214,6 +216,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getHomeTagSuggest, searchByText } from "../../api";
 import { getCategoryLabel } from "../../utils/categoryPresets";
+import { mergeMetaEditIntoItem } from "../../utils/metaEditMerge";
+import { useDualScreen } from "../../composables/useDualScreen";
+import { useLayoutStore } from "../../stores/layoutStore";
+import { handednessSide, screenBounds } from "../../utils/dualPaneLayout";
 import PreviewCard from "./PreviewCard.vue";
 
 const props = defineProps({
@@ -222,6 +228,10 @@ const props = defineProps({
   isMobile: { type: Boolean, default: false },
   previewUiMode: { type: String, default: "phone" },
   previewDrawerSide: { type: String, default: "right" },
+  // ZING-48 review round: the RAW handedness side when a hinge band is present
+  // -- the preview-side prop goes through the desktop mapping (always right),
+  // which must not decide the occluded screen.
+  occludedSide: { type: String, default: "" },
   desktopAnchorX: { type: Number, default: 0 },
   desktopAnchorY: { type: Number, default: 0 },
   categoryDefs: { type: Array, default: () => [] },
@@ -247,7 +257,7 @@ const emit = defineEmits([
   "set-rating",
   "hydrated",
   "image-error",
-  "quick-add-tag",
+  "meta-updated",
 ]);
 
 const open = computed({
@@ -258,18 +268,30 @@ const open = computed({
 const presentationMode = computed(() => {
   const raw = String(props.previewUiMode || "phone").trim().toLowerCase();
   if (raw === "desktop") return "desktop";
-  if (raw === "tablet") return "tablet";
+  // ZING-47 review #2: the dual pane docks like the tablet drawer -- without
+  // this mapping the overlay fell back to the phone sheet on every duo device.
+  if (raw === "tablet" || raw === "duo") return "tablet";
   return "phone";
 });
+
+// The side an occluded window docks on: the RAW preference when a band is
+// present (the preview-side prop is the desktop-mapped handedness), else the
+// preview side as before.
+const occludedSide = computed(() =>
+  props.occludedSide || handednessSide(props.previewDrawerSide),
+);
 
 const shellClass = computed(() => {
   if (presentationMode.value === "desktop") return "tag-explore-shell-desktop";
   if (presentationMode.value === "tablet") {
-    return props.previewDrawerSide === "left"
-      ? "tag-explore-shell-tablet drawer-left"
-      : "tag-explore-shell-tablet drawer-right";
+    const side = occluded.value ? occludedSide.value : (props.previewDrawerSide === "left" ? "left" : "right");
+    return `tag-explore-shell-tablet drawer-${side}`;
   }
-  return "tag-explore-shell-phone";
+  // AB round: under a band the full-screen phone sheet still keeps its
+  // content column on the hand's screen (the scrim may span).
+  return occluded.value
+    ? `tag-explore-shell-phone tag-explore-shell-phone--${occludedSide.value}`
+    : "tag-explore-shell-phone";
 });
 
 const previewBodyClass = computed(() => {
@@ -290,6 +312,49 @@ const shellStyle = computed(() => {
   }
   return { right: "20px", top: "80px" };
 });
+
+// --- ZING-48: the drawer follows the PREVIEW's screen, measured ------------
+// The old tablet drawer reused the plain-tablet 520px / 56px assumptions and
+// ignored the band entirely: at 1101 / 27px a left-handed drawer ran from 56
+// to 576 and its filter button landed ON the seam. Under a band the drawer
+// docks to the screen the preview occupies (the handedness side -- the same
+// side the preview pane docks to) and spans that screen's REAL width, minus
+// the permanent sidebar rail when one is actually on (duo and mobile force
+// the rail to an overlay, so there it starts at the screen edge).
+const dualScreen = useDualScreen();
+const layoutStore = useLayoutStore();
+const occluded = computed(() => Boolean(dualScreen.state.occluded));
+const occlusionGeometry = computed(() => ({
+  gap: dualScreen.state.occlusionGap,
+  leftWidth: dualScreen.state.occlusionLeftWidth,
+  rightWidth: dualScreen.state.occlusionRightWidth,
+  viewport: dualScreen.state.viewport,
+}));
+const railOn = computed(() => Boolean(layoutStore.rail) && !props.isMobile && !dualScreen.state.active);
+const occludedShellStyle = computed(() => {
+  if (!occluded.value || presentationMode.value === "phone") return {};
+  const bounds = screenBounds(occlusionGeometry.value, occludedSide.value);
+  if (presentationMode.value === "tablet") {
+    const inset = railOn.value ? 56 : 0;
+    const width = Math.max(240, bounds.width - inset - 16);
+    if (occludedSide.value === "left") return { left: `${inset}px`, width: `${width}px` };
+    return { width: `${width}px` };
+  }
+  // ZING-48 review round: the desktop hover shell used to anchor at
+  // `right: 20px` / the hovered card and could cross the band; under it the
+  // shell keeps its <=560px width but parks inside the chosen screen.
+  const width = Math.min(560, Math.max(280, bounds.width - 32));
+  return occludedSide.value === "left"
+    ? { left: `${bounds.left + 16}px`, right: "auto", width: `${width}px` }
+    : { left: `${bounds.right - width - 16}px`, right: "auto", width: `${width}px` };
+});
+// The secondary filter is a sheet of the explore drawer: it parks on the same
+// screen as the drawer (the preview's screen), never centered over the band.
+const secondaryFilterContentClass = computed(() =>
+  occluded.value
+    ? [`tag-explore-filter-content`, `tag-explore-filter-content--${occludedSide.value}`]
+    : "tag-explore-filter-content",
+);
 
 const bodyRef = ref(null);
 const loading = ref(false);
@@ -596,6 +661,30 @@ function onPreviewHydrated(item) {
   emit("hydrated", item);
 }
 
+/**
+ * ZING-22: a PreviewCard edit-mode save landed inside the overlay. The overlay
+ * keeps its OWN search results (the feed behind it may not even contain these
+ * rows), so fold the deltas into the open preview and the result list here as
+ * well -- and pass the payload on to the page, which merges the feed row and
+ * re-points its own panes.
+ */
+function onMetaUpdated(payload) {
+  const arcid = String(payload?.arcid || "").trim();
+  const edit = (payload?.edit && typeof payload.edit === "object") ? payload.edit : null;
+  if (arcid && edit && edit.ok !== false) {
+    const ns = String(payload?.namespace || "").trim();
+    if (previewItem.value && String(previewItem.value?.arcid || "").trim() === arcid) {
+      previewItem.value = mergeMetaEditIntoItem(previewItem.value, { ...edit, namespace: ns });
+    }
+    items.value = (items.value || []).map((row) => (
+      String(row?.arcid || "").trim() === arcid
+        ? mergeMetaEditIntoItem(row, { ...edit, namespace: ns })
+        : row
+    ));
+  }
+  emit("meta-updated", payload);
+}
+
 async function onApplyTagFilter(payload) {
   const tag = String(typeof payload === "object" && payload !== null ? (payload.tag || "") : (payload || "")).trim();
   if (!tag) return;
@@ -802,6 +891,14 @@ watch(
 
 .tag-explore-item-card {
   cursor: pointer;
+}
+
+/* ZING-30 review AB (optional cleanup): the overlay card carries NO
+   progress capsule beside the category capsule, so the base rule's
+   72px reserve for it is dead weight here -- let the capsule use the
+   cover width minus symmetric insets, like the dense grid rules. */
+.tag-explore-item-card .cat-badge {
+  max-width: calc(100% - 12px);
 }
 
 .tag-explore-preview-body {

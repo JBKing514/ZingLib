@@ -10,6 +10,12 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
+## [1.3.1-beta] - 2027-01-01
+
+- deps(python): full runtime and test dependency refresh on top of v1.3.0 -- `fastapi` 0.165.0 -> 0.170.9, `uvicorn[standard]` 0.54.0 -> 0.58.0, `psycopg[binary]` 3.3.9 -> 3.3.11, `psycopg-pool` 3.3.3 -> 3.3.4, `apscheduler` 3.11.3 -> 3.11.4, `scikit-learn` 1.9.1 -> 1.10.0, `numpy` 2.5.5 -> 2.6.0, `python-multipart` 0.0.34 -> 0.0.37, `cryptography` 50.0.2 -> 51.0.1 (major; Fernet/HKDF secret-encryption path re-verified), test-only `httpx2` 2.16.2 -> 2.18.4; `requests`, `scipy` and `Pillow` were already at their latest pins.
+- deps(webui): WebUI dependency refresh -- `vue` -> 3.5.49, `vue-router` -> 5.7.7, `vuetify` -> 4.4.3, `pinia` -> 4.1.1, `axios` -> 1.23.0, `plotly.js-dist-min` -> 4.4.0, `vite` -> 8.4.6 and `@vitejs/plugin-vue` -> 6.1.2; vite 8 bundles with rolldown, so the `esbuild@0.28.2` install-script approval (`allowScripts`) is retired together with esbuild leaving the tree.
+- ci(dependabot): `.github/dependabot.yml` now pins `target-branch: "agent-dev"` for the `github-actions`, `npm` and `pip` ecosystems -- Dependabot had been opening PRs against the lagging default branch `main`, where `check_version_consistency.py` failed every `-beta` tag line (`tag v1.3.0-beta > package 1.2.6`); the ten stale `dependabot/*` PRs (#57-#66) and branches are superseded by this refresh and get closed/removed at release time.
+
 ## [1.3.0] - 2027-01-01
 
 - fix(webapp): gallery centre spacing and one-side settings options (ZING-51) -- `duoFeedGrid.js` paints explicit card/gutter tracks with zero CSS `column-gap`, so the centre two-card edge gap is exactly the ordinary card gap plus the effective hinge width: zero hinge stays visually continuous without a double gap around a zero-width hinge track, every other gap matches the resolved density, and cards pin to explicit odd tracks for one or two cards per panel. `DashboardScopePage.vue` reads the effective hinge raw (explicit `duo_hinge=0` never falls back to 27) and adds it to the virtual row-height layout key so same-window `0 -> 27 -> 54 -> 0` switches invalidate the measured cache; paged and virtual grids share the style, preview-open keeps plain equal columns, and handedness/long-press geometry is unchanged. Under `html.duo-occluded` the settings UI-template and grid-density five-card rows no longer escape across the seam: both groups wrap/shrink inside the settings side by available width, while zero hinge keeps the continuous responsive layout.

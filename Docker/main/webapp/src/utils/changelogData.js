@@ -20,6 +20,26 @@ export const CHANGELOG_GROUP_KEYS = ["features", "improvements", "fixes"];
 
 export const CHANGELOG_RELEASES = [
   {
+    version: "1.3.1-beta",
+    releasedAt: "2027-01-01",
+    groups: {
+      improvements: [
+        {
+          zh: "Python 运行时与测试依赖全量升级：fastapi 0.170.9、uvicorn 0.58.0、psycopg 3.3.11 / psycopg-pool 3.3.4、apscheduler 3.11.4、scikit-learn 1.10.0、numpy 2.6.0、python-multipart 0.0.37、cryptography 51.0.1（主版本，密钥加解密路径已复验）及 httpx2 2.18.4",
+          en: "Full Python runtime and test dependency refresh: fastapi 0.170.9, uvicorn 0.58.0, psycopg 3.3.11 / psycopg-pool 3.3.4, apscheduler 3.11.4, scikit-learn 1.10.0, numpy 2.6.0, python-multipart 0.0.37, cryptography 51.0.1 (major, secret-encryption path re-verified) and httpx2 2.18.4",
+        },
+        {
+          zh: "WebUI 依赖全量升级：vue 3.5.49、vue-router 5.7.7、vuetify 4.4.3、pinia 4.1.1、axios 1.23.0、plotly.js-dist-min 4.4.0、vite 8.4.6 与 @vitejs/plugin-vue 6.1.2；vite 8 改用 rolldown 构建，esbuild 安装脚本批准随其退出依赖树一并退役",
+          en: "Full WebUI dependency refresh: vue 3.5.49, vue-router 5.7.7, vuetify 4.4.3, pinia 4.1.1, axios 1.23.0, plotly.js-dist-min 4.4.0, vite 8.4.6 and @vitejs/plugin-vue 6.1.2; vite 8 bundles with rolldown, retiring the esbuild install-script approval along with esbuild leaving the tree",
+        },
+        {
+          zh: "Dependabot 治理：github-actions / npm / pip 三组配置显式指定 target-branch 为 agent-dev，修复 -beta 版本线下 Dependabot PR 因指向滞后 main 分支而批量红灯的问题；10 条历史 dependabot/* PR 与分支由本次全量升级覆盖收口",
+          en: "Dependabot governance: github-actions / npm / pip ecosystems now explicitly target agent-dev, fixing the batch-red Dependabot PRs caused by aiming at the lagging main branch on the -beta line; the ten stale dependabot/* PRs and branches are superseded by this refresh",
+        },
+      ],
+    },
+  },
+  {
     version: "1.3.0",
     releasedAt: "2027-01-01",
     groups: {

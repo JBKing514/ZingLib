@@ -5,10 +5,16 @@
 # repository's CI, with the Docker Hub token in scope. Pinning removes that, at
 # the cost of going stale -- which is what this file pays for. Dependabot opens a
 # PR that updates both the SHA and the `# vX` comment beside it.
+#
+# Every ecosystem targets `agent-dev` explicitly: the default target branch is
+# the repository's default branch (`main`), which lags a `-beta` tag line, so
+# Dependabot PRs aimed at `main` failed `check_version_consistency.py` (tag
+# newer than the package version) until the release caught up.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "agent-dev"
     schedule:
       interval: "weekly"
     commit-message:
@@ -16,6 +22,7 @@ updates:
 
   - package-ecosystem: "npm"
     directory: "/Docker/main/webapp"
+    target-branch: "agent-dev"
     schedule:
       interval: "weekly"
     commit-message:
@@ -23,6 +30,7 @@ updates:
 
   - package-ecosystem: "pip"
     directory: "/Docker/main"
+    target-branch: "agent-dev"
     schedule:
       interval: "weekly"
     commit-message:

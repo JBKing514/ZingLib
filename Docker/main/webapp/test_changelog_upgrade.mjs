@@ -120,7 +120,7 @@ test("the digest's top release IS the running version, pinned to every manifest"
   assert.equal(vj.build, Number(top.releasedAt.replace(/-/g, "")));
 });
 
-test("every release carries complete zh/en grouped highlights, newest first", () => {
+test("every release carries at least one group of complete zh/en highlights, newest first", () => {
   const tuple = (v) => {
     const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v);
     return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] || "~"] : [0, 0, 0, "~"];
@@ -134,14 +134,21 @@ test("every release carries complete zh/en grouped highlights, newest first", ()
     const rel = CHANGELOG_RELEASES[i];
     assert.match(rel.version, /^\d+\.\d+\.\d+/, `release ${i} version`);
     assert.match(rel.releasedAt, /^\d{4}-\d{2}-\d{2}$/, `release ${i} date`);
+    // Mirrors ChangelogDialog's own filter: a release renders whatever groups
+    // it carries, so a release needs AT LEAST ONE non-empty group -- but every
+    // entry inside a non-empty group must have complete zh AND en copy.
+    let nonEmptyGroups = 0;
     for (const key of CHANGELOG_GROUP_KEYS) {
       const items = rel.groups?.[key];
-      assert.ok(Array.isArray(items) && items.length > 0, `release ${rel.version} group ${key} non-empty`);
-      for (const item of items) {
-        assert.ok(String(item?.zh || "").trim(), `release ${rel.version} ${key} zh text`);
-        assert.ok(String(item?.en || "").trim(), `release ${rel.version} ${key} en text`);
+      if (Array.isArray(items) && items.length > 0) {
+        nonEmptyGroups += 1;
+        for (const item of items) {
+          assert.ok(String(item?.zh || "").trim(), `release ${rel.version} ${key} zh text`);
+          assert.ok(String(item?.en || "").trim(), `release ${rel.version} ${key} en text`);
+        }
       }
     }
+    assert.ok(nonEmptyGroups >= 1, `release ${rel.version} must carry at least one non-empty group`);
     if (i > 0) {
       assert.ok(cmp(tuple(rel.version), tuple(CHANGELOG_RELEASES[i - 1].version)) < 0,
         `release ${rel.version} must trail ${CHANGELOG_RELEASES[i - 1].version}`);

@@ -20,8 +20,8 @@ export const CHANGELOG_GROUP_KEYS = ["features", "improvements", "fixes"];
 
 export const CHANGELOG_RELEASES = [
   {
-    version: "1.3.0-beta",
-    releasedAt: "2026-12-23",
+    version: "1.3.0",
+    releasedAt: "2027-01-01",
     groups: {
       features: [
         {

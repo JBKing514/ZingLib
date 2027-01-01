@@ -10,7 +10,7 @@ versions follow Semantic Versioning:
 * `minor` -- new behaviour, no action needed
 * `patch` -- fixes only
 
-## [1.3.0-beta] - 2026-12-23
+## [1.3.0] - 2027-01-01
 
 - fix(webapp): gallery centre spacing and one-side settings options (ZING-51) -- `duoFeedGrid.js` paints explicit card/gutter tracks with zero CSS `column-gap`, so the centre two-card edge gap is exactly the ordinary card gap plus the effective hinge width: zero hinge stays visually continuous without a double gap around a zero-width hinge track, every other gap matches the resolved density, and cards pin to explicit odd tracks for one or two cards per panel. `DashboardScopePage.vue` reads the effective hinge raw (explicit `duo_hinge=0` never falls back to 27) and adds it to the virtual row-height layout key so same-window `0 -> 27 -> 54 -> 0` switches invalidate the measured cache; paged and virtual grids share the style, preview-open keeps plain equal columns, and handedness/long-press geometry is unchanged. Under `html.duo-occluded` the settings UI-template and grid-density five-card rows no longer escape across the seam: both groups wrap/shrink inside the settings side by available width, while zero hinge keeps the continuous responsive layout.
 - fix(webapp): reader, tools, XP and global hinge avoidance (ZING-49) -- `useOcclusionDock` and shared `occludedDockSide` dock reader surfaces (page wheel, progress slider/endpoints, top bar, quick settings and menus, long-press search, retry/end panels), toolbox dialogs and tables (file manager, metadata inline selects pinned to the trigger side while scrolling, tasks/logs), XP charts/tables, login/recovery/wizard, changelog, uploads, top-bar menus and toasts to one usable screen; double-page spreads use measured left/right segment widths.
